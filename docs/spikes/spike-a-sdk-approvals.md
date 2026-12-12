@@ -105,6 +105,8 @@ URL request (`kind: "url"`, `PermissionRequestUrl`, see `url-allow.01.url.reques
 
 `PermissionInvocation` carries `SessionId`, `ManagedSettingsEnabled: false`, `AssistedApprovalAssessment: { status: "not-run", reason: "inactive" }`, and `PromptRequest`. `PromptRequest` is the UI-oriented copy (`kind: "commands"` or `"url"`, `fullCommandText`, `intention`). In it `canOfferSessionApproval` is `false` and `commandIdentifiers` is empty.
 
+Fixture coverage by kind (the layout PR #120 proposes): **execute** (`shell`) and **URL fetch** (`url`) were captured. **File write: none.** In every planned run the marker append and the outside write arrived as one `shell` request with `hasWriteFileRedirection: true`, not as a `write` request, because the prompts asked for shell commands. No extra live run was added to force a `write` request. The SDK type `PermissionRequestWrite` exists (`fileName`, `diff`, `newFileContents`, `resolvedPath`, …), but no live payload for it was captured. The closest captured file-write payloads are `marker-allow.01.shell.request.json` and `outside-allow.01.shell.request.json`. WB-014 or WB-046 can capture a real `write` request in a run it already needs.
+
 Fields that exist in the SDK types but were absent (null) in every captured request: `resolvedPaths`, `resolvedWorkingDirectory`, `warning`, `sandboxPathGrant`, `requestSandboxBypass`. No `read` or `write` kind request was seen, because the prompts asked for shell commands only.
 
 ### 7. The three gates
