@@ -4,7 +4,7 @@ Working agreement 10 (spec 2.18) says live agent runs happen only in disposable 
 
 ## Requirements
 
-- Bash and git. On Windows, run the script from Git Bash.
+- Bash 3.2 or later and git 2.31 or later (the script uses `git rev-parse --path-format=absolute`). On Windows, run the script from Git Bash.
 - The Squad CLI 2.x on `PATH` (`squad --version`). The `plain` variant does not need it.
 
 The script runs only `git`, `squad init`, `squad health` and `squad --version`. It never starts an agent session. Start any live session yourself, inside the created project.
@@ -48,13 +48,22 @@ Everything goes under one base directory, by default `$TMPDIR/squad-workbench-di
 ```text
 squad-workbench-disposable/
   .squad-workbench-disposable      marker file
-  linked.Ab12Cd/
-    .disposable-manifest           what this run created
+  linked.0f3a9c1d2b7e6a45/       <variant>.<random token>
+    .disposable-manifest           what this run created, including the token
     team/
     project/
 ```
 
-Use `--base DIR` or the `SQUAD_DISPOSABLE_BASE` environment variable to put the base somewhere else. The script refuses, before creating anything, when the base is inside this repository (including its main checkout when you run from a worktree) or inside any other git working tree.
+Use `--base DIR` or the `SQUAD_DISPOSABLE_BASE` environment variable to put the base somewhere else. The script refuses, before creating anything, when:
+
+- the base is inside this repository (including its main checkout when you run from a worktree) or inside any other git working tree;
+- the base is `/`, is or contains `$HOME`, or contains this repository;
+- the part of the path that does not exist yet contains `.` or `..`;
+- the parent of the base does not exist (the script creates at most the base directory itself, never a chain of parents);
+- the base already exists, is not empty and has no `.squad-workbench-disposable` marker;
+- the script cannot work out this repository's root (for example, a copy of the script outside the repository, or git older than 2.31).
+
+After creating the base it resolves it again and repeats the checks before writing anything into it.
 
 ## List and clean up
 
@@ -64,6 +73,20 @@ scripts/disposable-repo.sh cleanup <run-directory> # remove one run
 scripts/disposable-repo.sh cleanup --all           # remove every run, then the base directory
 ```
 
-Cleanup only removes directories that have a valid manifest. Before deleting a run it removes, through git, any worktree that one of its repositories registered outside the run directory, so worktrees and their branches added during a spike do not survive. When the last run is gone, the base directory goes too. If a `create` fails halfway, the script removes the partial run itself.
+`list` and `cleanup` use the same base as `create` (`--base`, `SQUAD_DISPOSABLE_BASE` or the default), so pass the same `--base` you created with. `create` prints the exact cleanup command.
+
+Cleanup removes a directory only when all of these hold:
+
+- the base carries the `.squad-workbench-disposable` marker;
+- the directory is a direct child of the base and is not a symlink (symlinks are never followed);
+- its name is `<variant>.<token>` and its manifest has the same variant and token;
+- it is not `/`, does not contain `$HOME` or this repository, and is not inside a git working tree;
+- every repository its manifest names is inside it, and it contains no other git repository.
+
+Before deleting a run it removes, through git, any worktree that one of its repositories registered outside the run directory, so worktrees and their branches added during a spike do not survive. When the last run is gone, the base directory goes too. `cleanup --all` carries on past an entry it refuses, reports it and exits 1. If a `create` fails halfway, the script removes the partial run itself.
+
+## Tests
+
+`scripts/tests/disposable-repo.test.sh` checks the location guard and the cleanup refusals. It works entirely inside a scratch directory under `$TMPDIR` with fake repositories and a fake `$HOME`, and needs only bash and git (no Squad CLI). Set `DISPOSABLE_REPO_SCRIPT` to run it against another copy of the script.
 
 Branches such as `squad-state` live inside the disposable repositories, so deleting the run removes them. The script never changes this repository's branches or worktrees.
