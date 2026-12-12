@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Workbench.Core depends on nothing in the other projects and on no UI package (spec 2.8, NFR-01).
+    tests/Workbench.Tests/Architecture enforces this.
+  -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Workbench.Tests" />
+  </ItemGroup>
+
+</Project>
