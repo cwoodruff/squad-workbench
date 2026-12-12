@@ -19,7 +19,7 @@
 |---|---|---|---|---|---|---|
 | SEC-01 Never approve on its own | T-A1, T-A6 | `Sec01_PendingApproval_NeverAllowedWithoutDecision` (waits, then asserts still pending) | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-036, WB-040, WB-044, WB-045, WB-046, WB-007; review WB-047 | Not started |
 | SEC-02 No permission-opening flags | T-A2, T-R6 | `Sec02_LaunchArguments_ContainNoPermissionOpeningFlag` and `Sec02_FlagAddedByDependency_IsStripped` | Unit | WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | WB-036, WB-007; review WB-047 | Not started |
-| SEC-03 Never allowed by timeout | T-A3 | `Sec03_UnansweredApproval_StaysPending_WithControlledClock` and `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed` | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-045; review WB-047 | Not started |
+| SEC-03 Never allowed by timeout | T-A3 | `Sec03_PendingApproval_NeverResolvesToAllowed_WithoutDecision` (waits, then asserts not allowed) | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-045 (`Sec03_UnansweredApproval_StaysPending_WithControlledClock`, `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed`); review WB-047 | Not started |
 | SEC-04 No shell, argument list, absolute path | T-P1, T-P2, T-P7, T-R9 | `Sec04_ArgumentWithShellMetacharacters_ArrivesLiterally_NoSideEffect` and `Sec04_Locator_ResolvesAbsolutePath_IgnoresWorkingDirectory` | Core integration | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | WB-024, WB-078; review WB-061 | Not started |
 | SEC-05 No `.cmd`/`.bat` through `cmd.exe` on Windows | T-P3 | `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect` on `windows-latest`; interim `Sec05_OnlyShimPresent_ReportsUnavailable` | Core integration, Windows CI | WB-078 ([#78](https://github.com/cwoodruff/squad-workbench/issues/78)) | WB-049 (interim rule in M3); review WB-061 | Not started |
 | SEC-06 Documents named from a fixed list | T-R1 | `Sec06_MemberNotOnRoster_IsRefused` and `Sec06_DocumentProvider_AcceptsNoPathFromCaller` | Unit, architecture | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | review WB-061 | Not started |
@@ -48,7 +48,7 @@ Owning issue: WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/
 | `Sec01_DefaultPermissionHandler_IsReplaced`: the `Squad.Agents.AI` default handler, which approves everything (2.13), is never the active handler | No approving default from a dependency | WB-036 | Proposed (task in WB-036) |
 | `Sec01_EnterOnApprovalCard_DoesNotApprove` (headless) | Neither button is the default (2.11) | WB-040 ([#40](https://github.com/cwoodruff/squad-workbench/issues/40)) | From AC |
 | `Sec01_NoSettingExpiresIntoAllow` | No setting can create automatic approval | WB-045 ([#45](https://github.com/cwoodruff/squad-workbench/issues/45)) | From AC |
-| `Sec01_JournalHasNoDecisionWithoutRequest` | Every recorded allow has a matching human decision | WB-044 ([#44](https://github.com/cwoodruff/squad-workbench/issues/44)) | From AC |
+| `Sec01_JournalHasNoDecisionWithoutRequest` | No decision is recorded without a matching request | WB-044 ([#44](https://github.com/cwoodruff/squad-workbench/issues/44)) | From AC |
 | Side-effect acceptance: allow creates the marker, deny leaves it absent, for a project write, an outside write and a URL fetch. Local only, tagged out of CI | A deny is real, across all three gates | WB-046 ([#46](https://github.com/cwoodruff/squad-workbench/issues/46)) | From AC |
 
 ### SEC-02: no permission-opening flag reaches the Copilot CLI
@@ -68,9 +68,15 @@ Owning issue: WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/
 
 | Test | Proves | Issue | Source |
 |---|---|---|---|
-| `Sec03_UnansweredApproval_StaysPending_WithControlledClock`: advance a controlled clock by days with the deny-after setting off | Stays pending | WB-035, WB-045 | From AC |
-| `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed`: with the setting on, the approval becomes `Expired` and the runtime receives a deny | The only automatic outcome is a denial | WB-045 ([#45](https://github.com/cwoodruff/squad-workbench/issues/45)) | From AC |
-| `Sec03_SessionStop_CancelsPendingApprovals_AsDenied` | Cancellation does not leak an allow | WB-035 | From AC |
+| `Sec03_PendingApproval_NeverResolvesToAllowed_WithoutDecision`, with `[Trait("Security", "SEC-03")]`: start a request, wait well past any plausible timeout, assert it has not resolved to allowed | A pending approval never resolves to allowed without an explicit decision, proven by a test that waits | WB-035 | From AC |
+| `Sec03_SessionStop_CancelsPendingApprovals`: stopping a session moves its pending approvals to `Cancelled` (distinct from `Denied`, 2.9) and none resolves to allowed | Cancellation does not leak an allow | WB-035 | From AC |
+
+Also covered by WB-045 ([#45](https://github.com/cwoodruff/squad-workbench/issues/45)):
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec03_UnansweredApproval_StaysPending_WithControlledClock`: advance a controlled clock by days with the deny-after setting off | Stays pending | WB-045 | From AC |
+| `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed`: with the setting on, the approval becomes `Expired` and the runtime receives a deny | The only automatic outcome is a denial | WB-045 | From AC |
 
 ### SEC-04: no shell, argument list, absolute executable path
 
@@ -112,6 +118,7 @@ Owning issue: WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/
 |---|---|---|---|
 | `Sec07_SymlinkedSquadDirOutsideRoot_IsRefused` | A linked `.squad` that leaves the root is refused | WB-053 | From AC |
 | `Sec07_SymlinkedDocumentOutsideRoot_IsRefused` | A linked document that leaves the root is refused | WB-053 | From AC |
+| `Sec07_RosterWithTraversalMemberName_IsRefused`: a roster that itself lists a member named `../../.ssh` (or similar traversal); requesting that member's charter or history is refused by realpath confinement, and no file outside the root is opened | Confinement holds even when the roster is hostile (T-R1) | WB-053 | Proposed (see gaps) |
 | `Sec07_LinkedTeam_WithSettingOn_StillConfined`: with "follow external Squad state" on, a link inside the external root that leaves it is refused | Confinement holds for external roots too (2.14) | WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)) | Proposed (task in WB-055) |
 
 On Windows the symlink tests may need developer mode or a junction. If a system cannot create the link in CI, the test is skipped with a linked issue, as 2.19 requires.
@@ -203,4 +210,5 @@ Tests this checklist expects but the specification's issue text does not yet req
 | SEC-11 | Only WB-023 validates names. Model names from `.squad/config.json` (WB-051) and member names from the roster (WB-052) are shown in the Squad tab, and SEC-11 covers "shown" | Ripley: decide whether WB-051 and WB-052 apply the SEC-11 pattern |
 | SEC-04 | WB-024 and WB-049 list "without a shell" as a task, but neither has an acceptance criterion that tests it. WB-078's regression test covers Windows only | Ripley: add an AC to WB-049 for the metacharacter and working-directory tests |
 | SEC-02 | WB-024's AC tests that no flag is present, but not that a flag added by a dependency is stripped | Ripley: add the stripping test to WB-024's AC |
+| SEC-07 | WB-053's ACs cover symlinks only. No AC covers a roster that itself contains a traversal member name such as `../../.ssh`, which passes the "on the roster" check (SEC-06) and must be stopped by realpath confinement (T-R1) | Ripley: add `Sec07_RosterWithTraversalMemberName_IsRefused` to WB-053's AC |
 | SEC-01 | No AC names the `allow_always` option seen in ACP payloads (5.2) | Ripley: add to WB-036 if the runtime decision (WB-011) offers that option |

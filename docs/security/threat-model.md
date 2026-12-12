@@ -61,8 +61,9 @@ The core security claim of the product is goal 2 in section 2.3: every tool appr
                     |                                              defaults)      |
                     +-----------------------------+-------------------------------+
                                                   |
-                                 TB6: no listener, no telemetry. The agent
-                                 runtime talks to GitHub itself, outside the app.
+                                 TB6: no listener, no telemetry. [Inferred] The
+                                 agent runtime talks to GitHub itself, outside
+                                 the app (to be confirmed by WB-007/WB-011).
 ```
 
 | ID | Boundary | What crosses it | Direction of distrust |
@@ -72,7 +73,7 @@ The core security claim of the product is goal 2 in section 2.3: every tool appr
 | TB3 | App and agent runtime | Runtime events, transcript text, permission requests with commands, paths and URLs, the options offered | Agent to app |
 | TB4 | App and the processes it starts | Executable resolution through `PATH`, argument lists, the environment passed down, stdout and stderr, exit codes | Environment to app, and app to child (credentials) |
 | TB5 | App and its own files in the user profile | Settings, journal, process records, logs | Trusted, but must never be read from a project directory (WB-020) |
-| TB6 | Machine and network | Nothing from the app itself. The agent runtime's own traffic to GitHub is outside this model | Network to app: closed by SEC-15 |
+| TB6 | Machine and network | Nothing from the app itself. **[Inferred]** The agent runtime's own traffic to GitHub is outside this model; spec 2.13 does not state this, to be confirmed by WB-007 and WB-011 | Network to app: closed by SEC-15 |
 | TB7 | App and third-party packages | Permission handlers, launch flags, default behavior | Package defaults are treated as hostile to A2 |
 
 ## 5. Threats
@@ -199,8 +200,8 @@ The following is general knowledge about Windows, marked **[Inferred]** because 
 
 ### 7.5 What to learn from it
 
-- A rule that holds on two systems can fail on the third. SEC-04 alone would have looked complete.
-- The dangerous input was not user input. It was the environment. Threats from `PATH` and the working directory deserve the same suspicion as threats from repository files.
+- A rule that holds on two systems can fail on the third. **[Inferred]** On Windows, SEC-04 alone may look complete while a shim still hands its text to `cmd.exe`, which is why SEC-05 exists as a separate requirement.
+- WB-078's regression test puts the attack in a `PATH` directory whose name contains command separators, not in anything the user types. Threats from `PATH` and the working directory deserve the same suspicion as threats from repository files.
 - "Unavailable, and here is why" is an acceptable security outcome. SEC-05 makes it the default until a safe route is proven.
 
 ## 8. Out of scope, and why
@@ -219,7 +220,7 @@ These are deliberately not defended by v1. Each is tied to a non-goal in spec se
 | Safe rendering of Markdown or HTML | Transcripts and documents are plain text (SEC-10). Rendering would need a new threat review (WB-108) | Non-goal: Markdown or HTML rendering of transcripts |
 | What a command does after the human allows it | The human's "Allow once" is the authority. The app's job is to make the decision informed (literal command, paths, URLs) and real (deny leaves no side effect). A convincing but harmful command that the human allows is residual risk | Goal 2 in 2.3 |
 | Prompt injection of the agent itself (T-R10) | The app cannot control what the model decides to request. It contains the result through SEC-01 to SEC-03 and SEC-10 | Goal 2 in 2.3 |
-| The agent runtime's own network traffic, the Copilot service, and the user's GitHub account security | Outside the process boundary. The runtime authenticates and talks to GitHub without the app in the path | Constraints in 2.13 |
+| The agent runtime's own network traffic, the Copilot service, and the user's GitHub account security | **[Inferred]** Outside the process boundary. The runtime authenticates and talks to GitHub without the app in the path. Spec 2.13 does not state this; to be confirmed by WB-007 and WB-011 | Inferred; 2.13 constraints say only that the app starts the session and that live runs need a signed-in Copilot user |
 | Malware or another process already running as the user, or an administrator | It can read the user's files, settings and journal directly and inject into the app. No desktop app running as the user can defend against it | Follows from 2.1 (one person, one machine) |
 | Physical access to an unlocked machine | Same reason | Follows from 2.1 |
 | A compromised build of a pinned dependency or of the `copilot` or `squad` binaries themselves | Partly addressed by exact pins and lock files (NFR-07, 2.17) and by signing in M6, but not modeled further. The app trusts the binary it resolved, and defends only how it is started and what it is given | NFR-07, D6 |
@@ -247,6 +248,6 @@ These come from the specification and are not yet verified. If one fails, the mo
 |---|---|---|
 | A permission handler can hold a request for minutes without the runtime timing out | [Guessing], 2.13 | WB-007 |
 | The permission request carries the literal command and paths | [Guessing], 2.13 | WB-007, WB-037 |
-| With the SDK's bundled runtime, permissions flow through the SDK handler, so all three gates (tools, paths, URLs) are covered | [Certain] from a source comment, not run | WB-007, WB-036 |
-| The Copilot CLI has exactly the three gates and five opening flags named in 5.3 | [Certain] as a reading of `Squad.Agents.AI` source | WB-007, WB-024 |
+| With the SDK's bundled runtime, permissions flow through the SDK handler | [Certain] from a source comment, not run, 2.13. **[Inferred], unverified:** that this covers all three gates (tools, paths, URLs); to be verified by WB-007 | WB-007, WB-036 |
+| The Copilot CLI has the three gates and five opening flags named in 5.3 | [Certain] as a reading of `Squad.Agents.AI` source, 5.3. **[Inferred], unverified:** that these are the only gates and flags; 5.3 does not claim completeness. To be verified by WB-007 | WB-007, WB-024 |
 | `Process.Kill(entireProcessTree: true)` ends the whole tree on all three systems | [Certain], 2.12 | WB-013, WB-026 |
