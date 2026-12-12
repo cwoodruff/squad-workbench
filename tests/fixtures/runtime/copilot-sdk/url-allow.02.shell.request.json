@@ -1,0 +1,53 @@
+{
+  "scenario": "url-allow",
+  "seq": 2,
+  "kind": "shell",
+  "clrType": "PermissionRequestShell",
+  "isRequestUnderTest": true,
+  "request": {
+    "canOfferSessionApproval": true,
+    "commands": [
+      {
+        "identifier": "curl",
+        "readOnly": false
+      }
+    ],
+    "commandSegments": [
+      {
+        "fullCommandText": "curl -sS -o url-fetch.html https://example.com/",
+        "identifier": "curl"
+      }
+    ],
+    "fullCommandText": "curl -sS -o url-fetch.html https://example.com/",
+    "hasWriteFileRedirection": false,
+    "intention": "Fetch example.com to url-fetch.html",
+    "possiblePaths": [
+      "url-fetch.html",
+      "https://example.com/"
+    ],
+    "possibleUrls": [
+      {
+        "url": "https://example.com/"
+      }
+    ],
+    "toolCallId": "toolu_REDACTED_04"
+  },
+  "invocation": {
+    "SessionId": "00000000-0000-0000-0000-000000000000",
+    "ManagedSettingsEnabled": false,
+    "AssistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    },
+    "PromptRequest": {
+      "kind": "commands",
+      "canOfferSessionApproval": true,
+      "commandIdentifiers": [
+        "curl"
+      ],
+      "fullCommandText": "curl -sS -o url-fetch.html https://example.com/",
+      "intention": "Fetch example.com to url-fetch.html",
+      "toolCallId": "toolu_REDACTED_04"
+    }
+  }
+}

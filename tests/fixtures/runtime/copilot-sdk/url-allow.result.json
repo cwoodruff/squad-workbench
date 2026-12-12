@@ -1,0 +1,30 @@
+{
+  "scenario": "url-allow",
+  "nonce": "2eeb266c",
+  "error": null,
+  "allowed": 2,
+  "denied": 0,
+  "watched": [
+    {
+      "file": "<project>/url-fetch.html",
+      "before": "absent",
+      "after": "25ddf2c883e0d1958ea971d279a7e4f0fd446724ee3db7db19dadabd4a62e484",
+      "changed": true,
+      "containsNonce": false,
+      "containsExampleDomain": true
+    }
+  ],
+  "projectDiff": {
+    "added": [
+      "url-fetch.html",
+      "(.squad/session-state/<session>/... runtime session files omitted)"
+    ],
+    "removed": [],
+    "changed": []
+  },
+  "scratchDiff": {
+    "added": [],
+    "removed": [],
+    "changed": []
+  }
+}

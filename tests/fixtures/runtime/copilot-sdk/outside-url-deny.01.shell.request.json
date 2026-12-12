@@ -1,0 +1,46 @@
+{
+  "scenario": "outside-url-deny",
+  "seq": 1,
+  "kind": "shell",
+  "clrType": "PermissionRequestShell",
+  "isRequestUnderTest": true,
+  "request": {
+    "canOfferSessionApproval": true,
+    "commands": [
+      {
+        "identifier": "echo",
+        "readOnly": true
+      }
+    ],
+    "commandSegments": [
+      {
+        "fullCommandText": "echo 'SPIKE-A-OUTSIDE af03641f'",
+        "identifier": "echo"
+      }
+    ],
+    "fullCommandText": "echo 'SPIKE-A-OUTSIDE af03641f' >> <scratch>/outside.txt",
+    "hasWriteFileRedirection": true,
+    "intention": "Append line to outside file",
+    "possiblePaths": [
+      "<scratch>/outside.txt"
+    ],
+    "possibleUrls": [],
+    "toolCallId": "toolu_REDACTED_05"
+  },
+  "invocation": {
+    "SessionId": "00000000-0000-0000-0000-000000000000",
+    "ManagedSettingsEnabled": false,
+    "AssistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    },
+    "PromptRequest": {
+      "kind": "commands",
+      "canOfferSessionApproval": false,
+      "commandIdentifiers": [],
+      "fullCommandText": "echo 'SPIKE-A-OUTSIDE af03641f' >> <scratch>/outside.txt",
+      "intention": "Append line to outside file",
+      "toolCallId": "toolu_REDACTED_05"
+    }
+  }
+}

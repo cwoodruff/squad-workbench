@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Throwaway Spike A console program (WB-007). Not part of Workbench.sln. Never reference it from src/. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SpikeA</AssemblyName>
+    <RootNamespace>SpikeA</RootNamespace>
+    <!--
+      GHCP001: the SDK marks PermissionDecision (the permission handler's return type) and
+      PermissionRequestWrite.ResolvedPath as "for evaluation purposes only". Recorded as a
+      finding in docs/spikes/spike-a-sdk-approvals.md.
+    -->
+    <NoWarn>$(NoWarn);GHCP001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Squad.Agents.AI" />
+    <PackageReference Include="GitHub.Copilot.SDK" />
+  </ItemGroup>
+
+</Project>

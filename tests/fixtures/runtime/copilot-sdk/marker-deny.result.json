@@ -1,0 +1,29 @@
+{
+  "scenario": "marker-deny",
+  "nonce": "68e46e7b",
+  "error": null,
+  "allowed": 0,
+  "denied": 1,
+  "watched": [
+    {
+      "file": "<project>/marker.txt",
+      "before": "4b654bd1437066b13498661f3ca14774daf1066d072036beffaf06f0c014250e",
+      "after": "4b654bd1437066b13498661f3ca14774daf1066d072036beffaf06f0c014250e",
+      "changed": false,
+      "containsNonce": false,
+      "containsExampleDomain": false
+    }
+  ],
+  "projectDiff": {
+    "added": [
+      "(.squad/session-state/<session>/... runtime session files omitted)"
+    ],
+    "removed": [],
+    "changed": []
+  },
+  "scratchDiff": {
+    "added": [],
+    "removed": [],
+    "changed": []
+  }
+}
