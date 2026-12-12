@@ -1,0 +1,262 @@
+{
+  "schema": "squad-workbench-fixtures/v1",
+  "squadVersion": "2.0.0",
+  "captured": "2026-12-12",
+  "platform": "macOS",
+  "pathPlaceholder": "/workspace/<variant>/project (and /workspace/linked/team) replaces the disposable run directory",
+  "fixtures": [
+    {
+      "path": "health/pass.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": [
+        "scripts/disposable-repo.sh create copilot",
+        "squad cast --name Ripley --role lead",
+        "squad cast --name Parker --role backend",
+        "squad cast --name Kane --role tester",
+        "squad health --json"
+      ],
+      "handEdits": [],
+      "exitCode": 0
+    },
+    {
+      "path": "health/info.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": [
+        "(state of health/pass.json)",
+        "remove the Rai and Fact Checker rows from .squad/team.md",
+        "squad health --json"
+      ],
+      "handEdits": [".squad/team.md: deleted the two optional built-in rows; .squad/agents/rai and .squad/agents/fact-checker stay on disk"],
+      "exitCode": 0
+    },
+    {
+      "path": "health/warn.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": [
+        "(state of health/pass.json)",
+        "add the row '| Backend Developer | Kane | — |' after the Parker row in .squad/routing.md",
+        "squad health --json"
+      ],
+      "handEdits": [".squad/routing.md: one extra routing row that conflicts with an existing work type"],
+      "exitCode": 0
+    },
+    {
+      "path": "health/fail.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["scripts/disposable-repo.sh create copilot", "squad health --json"],
+      "handEdits": [],
+      "exitCode": 1
+    },
+    {
+      "path": "health/no-squad.json",
+      "squadVersion": "2.0.0",
+      "variant": "plain",
+      "commands": ["scripts/disposable-repo.sh create plain", "squad health --json"],
+      "handEdits": [],
+      "exitCode": 1
+    },
+    {
+      "path": "health/state-local.json",
+      "squadVersion": "2.0.0",
+      "variant": "plain",
+      "commands": [
+        "scripts/disposable-repo.sh create plain",
+        "squad init --client copilot --state-backend local --no-vscode-default",
+        "squad health --json"
+      ],
+      "handEdits": [],
+      "exitCode": 1
+    },
+    {
+      "path": "health/state-orphan.json",
+      "squadVersion": "2.0.0",
+      "variant": "orphan",
+      "commands": ["scripts/disposable-repo.sh create orphan", "squad health --json"],
+      "handEdits": [],
+      "exitCode": 1
+    },
+    {
+      "path": "health/state-two-layer.json",
+      "squadVersion": "2.0.0",
+      "variant": "two-layer",
+      "commands": ["scripts/disposable-repo.sh create two-layer", "squad health --json"],
+      "handEdits": [],
+      "exitCode": 1
+    },
+    {
+      "path": "health/linked.json",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": [
+        "scripts/disposable-repo.sh create linked",
+        "(in team/) squad cast --name Ripley --role lead",
+        "(in team/) squad cast --name Kane --role tester",
+        "(in project/) squad client sync",
+        "(in project/) squad health --json"
+      ],
+      "handEdits": [],
+      "exitCode": 0
+    },
+    {
+      "path": "config/default-copilot.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["scripts/disposable-repo.sh create copilot"],
+      "handEdits": []
+    },
+    {
+      "path": "config/state-local.json",
+      "squadVersion": "2.0.0",
+      "variant": "plain",
+      "commands": ["scripts/disposable-repo.sh create plain", "squad init --client copilot --state-backend local --no-vscode-default"],
+      "handEdits": []
+    },
+    {
+      "path": "config/state-orphan.json",
+      "squadVersion": "2.0.0",
+      "variant": "orphan",
+      "commands": ["scripts/disposable-repo.sh create orphan"],
+      "handEdits": []
+    },
+    {
+      "path": "config/state-two-layer.json",
+      "squadVersion": "2.0.0",
+      "variant": "two-layer",
+      "commands": ["scripts/disposable-repo.sh create two-layer"],
+      "handEdits": []
+    },
+    {
+      "path": "config/clients.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of health/pass.json)", "squad client add claude"],
+      "handEdits": []
+    },
+    {
+      "path": "config/models.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": [
+        "(state of config/clients.json)",
+        "squad config model claude-sonnet-5.5",
+        "squad config model claude-opus-5.5 --agent kane"
+      ],
+      "handEdits": []
+    },
+    {
+      "path": "config/model-profile.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of config/models.json)", "add \"modelProfile\": \"balanced\" to .squad/config.json"],
+      "handEdits": [".squad/config.json: modelProfile added; Squad 2.0.0 has no CLI command that writes it"]
+    },
+    {
+      "path": "config/economy-legacy.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of health/pass.json, before client add)", "squad economy on"],
+      "handEdits": []
+    },
+    {
+      "path": "config/cost-policy-flat.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of config/clients.json)", "add \"costPolicy\": { \"maxCategory\": \"versatile\" } to .squad/config.json"],
+      "handEdits": [".squad/config.json: costPolicy added; Squad 2.0.0 has no CLI command that writes it"]
+    },
+    {
+      "path": "config/cost-policy-nested.json",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of config/clients.json)", "add \"models\": { \"costPolicy\": { \"maxCategory\": \"lightweight\" } } to .squad/config.json"],
+      "handEdits": [".squad/config.json: models.costPolicy added; Squad 2.0.0 has no CLI command that writes it"]
+    },
+    {
+      "path": "config/linked-project.json",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": ["scripts/disposable-repo.sh create linked (squad init --client copilot --no-vscode-default --mode remote <team>)"],
+      "handEdits": []
+    },
+    {
+      "path": "capabilities/complete.squad.agent.md",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of health/pass.json)", "copy .github/agents/squad.agent.md"],
+      "handEdits": []
+    },
+    {
+      "path": "capabilities/pending.squad.agent.md",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": [
+        "scripts/disposable-repo.sh create copilot",
+        "overwrite .squad/casting/registry.json with the invalid JSON '{ not json'",
+        "squad upgrade",
+        "copy .github/agents/squad.agent.md"
+      ],
+      "handEdits": [".squad/casting/registry.json made unparsable so the capabilities refresh fails and the template's pending block stays"]
+    },
+    {
+      "path": "roster/team.md",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of health/pass.json)", "copy .squad/team.md"],
+      "handEdits": []
+    },
+    {
+      "path": "roster/team-empty.md",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["scripts/disposable-repo.sh create copilot", "copy .squad/team.md"],
+      "handEdits": []
+    },
+    {
+      "path": "roster/routing.md",
+      "squadVersion": "2.0.0",
+      "variant": "copilot",
+      "commands": ["(state of health/pass.json)", "copy .squad/routing.md"],
+      "handEdits": []
+    },
+    {
+      "path": "linked/tree.txt",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": ["(state of health/linked.json)", "find team project -name .git -prune -o -print, without skills/ and templates/ entries, sorted"],
+      "handEdits": []
+    },
+    {
+      "path": "linked/project/.squad/config.json",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": ["scripts/disposable-repo.sh create linked"],
+      "handEdits": []
+    },
+    {
+      "path": "linked/team/.squad/config.json",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": ["scripts/disposable-repo.sh create linked"],
+      "handEdits": []
+    },
+    {
+      "path": "linked/team/.squad/team.md",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": ["(state of health/linked.json)", "copy team/.squad/team.md"],
+      "handEdits": []
+    },
+    {
+      "path": "linked/health-before-cast.json",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": ["scripts/disposable-repo.sh create linked", "(in project/) squad health --json"],
+      "handEdits": [],
+      "exitCode": 1
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "schema": "squad-health/v1",
+  "metadata": {
+    "cliVersion": "2.0.0",
+    "sdkVersion": "2.0.0",
+    "stateBackend": "local",
+    "resolvedTeamDir": "/workspace/plain/project",
+    "resolvedTeamRoot": "/workspace/plain/project",
+    "resolvedSquadDir": "/workspace/plain/project/.squad",
+    "bridgeVersion": "2.0.0",
+    "launchMode": "cli"
+  },
+  "status": "fail",
+  "checks": [
+    {
+      "id": "team",
+      "status": "fail",
+      "message": "team.md has no parseable members",
+      "diagnostics": [
+        "Could not parse any agents from team.md"
+      ]
+    },
+    {
+      "id": "registry-charters",
+      "status": "fail",
+      "message": "casting/registry.json must contain at least one agent"
+    },
+    {
+      "id": "routing",
+      "status": "fail",
+      "message": "routing.md has no parseable routing rules",
+      "diagnostics": [
+        "Could not parse any routing rules from routing.md"
+      ]
+    },
+    {
+      "id": "state-backend",
+      "status": "pass",
+      "message": "Configured local state backend is reachable"
+    },
+    {
+      "id": "env-vars",
+      "status": "skip",
+      "message": "No required environment variables are declared by repository configuration"
+    }
+  ]
+}
