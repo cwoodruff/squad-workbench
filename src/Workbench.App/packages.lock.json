@@ -187,10 +187,7 @@
         "contentHash": "11YMr7FnAbL83bQmVxlhbIKHvSLxjO81D12Ej0QMSGXMDTxNA9MTOa4MQxx43nv5el/efuPHwzyrj6a5ha2gug=="
       },
       "workbench.core": {
-        "type": "Project",
-        "dependencies": {
-          "Avalonia": "[12.2.1, 12.2.1]"
-        }
+        "type": "Project"
       }
     }
   }
