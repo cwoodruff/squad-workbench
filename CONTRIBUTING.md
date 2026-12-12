@@ -27,6 +27,29 @@ From [specification section 2.17](docs/spec/squad-workbench-spec.md#217-technolo
 - **Pull requests are merged by squash** (section 2.19).
 - **Code**, once it exists: C# on .NET 10, file-scoped namespaces, nullable enabled, warnings as errors, `internal` by default, async all the way with cancellation tokens, no static mutable state, no service locator. Central package management with exact versions and committed lock files.
 
+## Continuous integration
+
+The [CI workflow](.github/workflows/ci.yml) runs on every pull request and every push to `main`, on `macos-latest`, `windows-latest` and `ubuntu-latest` (specification section 2.16, NFR-03). Each job restores in locked mode, checks formatting with `dotnet format --verify-no-changes`, builds in Release with warnings as errors, runs the tests and uploads the results. Run the same checks locally before you push:
+
+```sh
+dotnet restore Workbench.sln -p:ContinuousIntegrationBuild=true
+dotnet format Workbench.sln --verify-no-changes --no-restore
+dotnet build Workbench.sln --configuration Release --no-restore -p:ContinuousIntegrationBuild=true
+dotnet test --solution Workbench.sln --configuration Release --no-build --filter-not-trait "Category=Live"
+```
+
+### Live tests
+
+Section 2.15 says a test that needs Copilot or the Squad CLI is tagged and excluded from CI. Team convention, not specification text: tag such a test with the xUnit trait `Category=Live`, using the constants in `tests/Workbench.Tests/Conventions/TestCategories.cs`:
+
+```csharp
+[Fact]
+[Trait(TestCategories.Category, TestCategories.Live)]
+public async Task AllowCreatesTheMarkerFile() { ... }
+```
+
+CI passes `--filter-not-trait "Category=Live"`, so these tests never run there. Run them locally. A live test points the agent only at a disposable test repository, never at this working tree (working agreement 10). `LiveTestExclusionTests` is a canary: it carries the trait and fails if it ever runs on GitHub Actions.
+
 ## Definition of done
 
 An issue is done when every item in [specification section 2.19](docs/spec/squad-workbench-spec.md#219-definition-of-done) holds. The [pull request template](.github/pull_request_template.md) repeats that list as a checklist.

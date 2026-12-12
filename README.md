@@ -1,5 +1,7 @@
 # Squad Workbench
 
+[![CI](https://github.com/cwoodruff/squad-workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cwoodruff/squad-workbench/actions/workflows/ci.yml?query=branch%3Amain)
+
 Squad Workbench is a planned desktop app for one person on one machine. It is meant to start GitHub Copilot CLI sessions for Squad projects, keep them running while its window is closed, show what each session is doing, and put every tool approval in front of a human with the literal command on screen. It is also meant to show Squad 2.0 team state next to each session.
 
 It is planned as a C# app on .NET 10 with Avalonia, for macOS, Windows and Linux.
