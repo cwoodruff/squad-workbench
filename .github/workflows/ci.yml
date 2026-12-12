@@ -1,0 +1,80 @@
+# Builds and tests on macOS, Windows and Ubuntu (spec 2.16, NFR-03, WB-004).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Build and test telemetry opt-out (Product Owner decision, 2026-12-12).
+  AVALONIA_TELEMETRY_OPTOUT: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  build-test:
+    name: build-test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Show SDK
+        run: dotnet --version
+
+      # ContinuousIntegrationBuild=true turns on RestoreLockedMode (Directory.Build.props),
+      # so restore fails if a committed packages.lock.json is out of date.
+      - name: Restore (locked mode)
+        run: dotnet restore Workbench.sln -p:ContinuousIntegrationBuild=true
+
+      - name: Check formatting and analyzers
+        run: dotnet format Workbench.sln --verify-no-changes --no-restore
+
+      # Warnings are errors (Directory.Build.props), so analyzer and code-style findings fail here.
+      - name: Build (Release)
+        run: dotnet build Workbench.sln --configuration Release --no-restore -p:ContinuousIntegrationBuild=true
+
+      # Tests tagged Category=Live need Copilot or the Squad CLI and never run in CI (spec 2.15).
+      - name: Test
+        run: >-
+          dotnet test --solution Workbench.sln
+          --configuration Release
+          --no-build
+          --results-directory "${{ github.workspace }}/TestResults"
+          --report-xunit-trx
+          --filter-not-trait "Category=Live"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.os }}
+          path: TestResults/
+          if-no-files-found: error
+          retention-days: 14
