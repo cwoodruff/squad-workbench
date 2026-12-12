@@ -9,14 +9,25 @@
 //     everything else.
 //
 // The harness never passes --allow-all, --allow-all-tools, --allow-all-paths, --allow-all-urls
-// or --yolo, and it refuses to start if any of them appears in the arguments it would hand to
-// the SDK. It records the runtime connection that Squad.Agents.AI hands to the SDK and the
-// command lines of every child process, so the launch arguments can be checked after the run.
+// or --yolo. SEC-02 guards (see LaunchGuard):
+//   - `live --host squad` refuses --cli. With a CliPath, Squad.Agents.AI 2.0.0 injects --allow-all
+//     into CopilotClientOptions.Connection, not into SquadAgentOptions.CliArgs.
+//   - `live --host squad` inspects CopilotClientOptions.Connection inside ConfigureCopilotClient
+//     (after Squad has applied its values) and throws if any of the five flags is present, or if
+//     Connection is not null (the bundled runtime). It also refuses to create a session if that
+//     hook never ran.
+//   - `live --host sdk-cli` checks both its own argument list and the Connection it builds.
+//   - `probe-launch` and `guard-selftest` run only against a fake recorder script under $TMPDIR,
+//     in a disposable project.
+// It records the runtime connection and the command lines of every child process, so the launch
+// arguments can be checked after the run.
 //
 // Usage:
 //   SpikeA live --project <disposable project> --scratch <dir under $TMPDIR> --scenario <name>
-//               --out <dir> [--hold 300] [--host squad|sdk-cli] [--cli <copilot path>]
-//   SpikeA probe-launch --project <dir> --cli <fake executable> --out <dir> [--host squad|sdk-cli]
+//               --out <dir> [--hold 300] [--host squad|sdk-cli] [--cli <copilot path, sdk-cli only>]
+//   SpikeA probe-launch --project <disposable project> --cli <fake recorder under $TMPDIR> --out <dir>
+//               [--host squad|squad-strip|sdk-cli]
+//   SpikeA guard-selftest --project <disposable project> --cli <fake recorder under $TMPDIR> --out <dir>
 //
 // Scenarios: marker-allow, marker-deny, outside-allow, url-allow, outside-url-deny
 
@@ -42,17 +53,142 @@ internal static partial class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: SpikeA live|probe-launch [options]");
+            Console.Error.WriteLine("usage: SpikeA live|probe-launch|guard-selftest [options]");
             return 2;
         }
 
-        var opts = Options.Parse(args.Skip(1).ToArray());
-        return args[0] switch
+        try
         {
-            "live" => await Live.RunAsync(opts),
-            "probe-launch" => await ProbeLaunch.RunAsync(opts),
-            _ => 2,
-        };
+            var opts = Options.Parse(args.Skip(1).ToArray());
+            return args[0] switch
+            {
+                "live" => await Live.RunAsync(opts),
+                "probe-launch" => await ProbeLaunch.RunAsync(opts),
+                "guard-selftest" => await GuardSelfTest.RunAsync(opts),
+                _ => 2,
+            };
+        }
+        catch (ArgumentException ex)
+        {
+            Console.Error.WriteLine($"refused: {ex.Message}");
+            return 2;
+        }
+    }
+}
+
+/// <summary>SEC-02 and disposable-environment guards. Every check runs before any process starts.</summary>
+internal static class LaunchGuard
+{
+    /// <summary>A fake recorder script must contain this line. It is a tripwire against mistakes, not a security boundary.</summary>
+    public const string RecorderMarker = "# SPIKE-A-FAKE-RECORDER";
+
+    public static string TempRoot => RealPath(Path.GetTempPath()).TrimEnd('/') + "/";
+
+    /// <summary>`live --host squad` never takes --cli: Squad.Agents.AI would add --allow-all to a full CLI.</summary>
+    public static void RefuseCliWithSquadHost(Options o)
+    {
+        if (o.Host is "squad" && !string.IsNullOrEmpty(o.Cli))
+            throw new ArgumentException(
+                "live --host squad refuses --cli: with a CliPath, Squad.Agents.AI 2.0.0 adds --allow-all to the " +
+                "runtime connection (SEC-02). Run on the bundled runtime (no --cli).");
+    }
+
+    /// <summary>Forbidden flags in the runtime connection's argument list (exact, or with =value).</summary>
+    public static List<string> ForbiddenInConnection(CopilotClientOptions c) =>
+        c.Connection is ChildProcessRuntimeConnection cp
+            ? (cp.Args ?? []).Where(a => Program.ForbiddenFlags.Contains(a.Split('=')[0])).ToList()
+            : [];
+
+    public static void RefuseForbiddenConnection(CopilotClientOptions c)
+    {
+        var bad = ForbiddenInConnection(c);
+        if (bad.Count > 0)
+            throw new InvalidOperationException(
+                $"SEC-02: the runtime connection carries {string.Join(", ", bad)}; refusing to start.");
+    }
+
+    /// <summary>
+    /// The ConfigureCopilotClient hook for `live --host squad`. It runs after Squad.Agents.AI has
+    /// applied its values to the client options, which is where Squad puts --allow-all.
+    /// </summary>
+    public static Action<CopilotClientOptions> SquadClientHook(Log log, Action onChecked) => client =>
+    {
+        log.Write("launch.client-options", Payload.Connection(client));
+        var bad = ForbiddenInConnection(client);
+        log.Write("launch.connection-check", new JsonObject
+        {
+            ["connectionIsNull"] = client.Connection is null,
+            ["forbiddenFound"] = new JsonArray(bad.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
+        });
+        RefuseForbiddenConnection(client);
+        if (client.Connection is not null)
+            throw new InvalidOperationException(
+                "SEC-02: live --host squad runs only on the bundled runtime, but the runtime connection is " +
+                $"{client.Connection.GetType().Name}; refusing to start.");
+        onChecked();
+    };
+
+    /// <summary>Project (and scratch, when given) must be under $TMPDIR, not $HOME, and the project disposable.</summary>
+    public static void RequireDisposable(string project, string? scratch)
+    {
+        var tmp = TempRoot;
+        var home = RealPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).TrimEnd('/');
+        var checks = new List<(string name, string path)> { ("project", project) };
+        if (scratch is not null) checks.Add(("scratch", scratch));
+        foreach (var (name, path) in checks)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException($"--{name} is required");
+            var real = RealPath(path);
+            if (!real.StartsWith(tmp, StringComparison.Ordinal))
+                throw new ArgumentException($"--{name} must be under $TMPDIR ({tmp}): {real}");
+            if (real.TrimEnd('/') == home) throw new ArgumentException($"--{name} must not be $HOME");
+        }
+        var realProject = RealPath(project);
+        if (!File.Exists(Path.Combine(realProject, ".disposable-manifest")) &&
+            !File.Exists(Path.Combine(Path.GetDirectoryName(realProject)!, ".disposable-manifest")))
+            throw new ArgumentException("--project must be a project created by scripts/disposable-repo.sh");
+    }
+
+    /// <summary>
+    /// --cli for probe-launch and guard-selftest: a small script under $TMPDIR (after resolving every
+    /// symbolic link in the path) that carries the recorder marker and does not mention copilot or exec.
+    /// Returns the resolved path, which is the path the caller must use.
+    /// </summary>
+    public static string RequireRecorder(string? cli)
+    {
+        if (string.IsNullOrEmpty(cli)) throw new ArgumentException("--cli <fake recorder under $TMPDIR> is required");
+        var real = RealPath(cli);
+        if (!real.StartsWith(TempRoot, StringComparison.Ordinal))
+            throw new ArgumentException($"--cli must be a fake recorder under $TMPDIR ({TempRoot}): {real}");
+        var fi = new FileInfo(real);
+        if (!fi.Exists) throw new ArgumentException($"--cli does not exist: {real}");
+        if (fi.Length > 1024) throw new ArgumentException($"--cli is {fi.Length} bytes, too large to be a recorder script: {real}");
+        var text = File.ReadAllText(real);
+        var lines = text.Split('\n');
+        if (!lines[0].StartsWith("#!", StringComparison.Ordinal) || !lines.Any(l => l.Trim() == RecorderMarker))
+            throw new ArgumentException($"--cli is not a Spike A fake recorder (needs a #! line and '{RecorderMarker}'): {real}");
+        var body = string.Join('\n', lines.Skip(1).Where(l => l.Trim() != RecorderMarker));
+        if (Regex.IsMatch(body, @"copilot|\bexec\b", RegexOptions.IgnoreCase))
+            throw new ArgumentException($"--cli mentions copilot or exec, so it may start a real runtime: {real}");
+        return real;
+    }
+
+    /// <summary>Absolute path with every symbolic link in every component resolved (like realpath).</summary>
+    public static string RealPath(string path, int depth = 0)
+    {
+        if (depth > 32) throw new ArgumentException($"too many symbolic links: {path}");
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full)!;
+        var cur = root;
+        foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Combine(cur, part);
+            FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+            if (info.LinkTarget is { } target)
+                next = RealPath(Path.IsPathRooted(target) ? target : Path.Combine(cur, target), depth + 1);
+            cur = next;
+        }
+        return cur;
     }
 }
 
@@ -375,7 +511,9 @@ internal static class Live
 {
     public static async Task<int> RunAsync(Options o)
     {
-        Guard(o);
+        if (o.Host is not ("squad" or "sdk-cli")) throw new ArgumentException($"unknown host {o.Host}");
+        LaunchGuard.RefuseCliWithSquadHost(o);
+        LaunchGuard.RequireDisposable(o.Project, o.Scratch);
         Directory.CreateDirectory(o.Out);
         Directory.CreateDirectory(o.Scratch);
         using var log = new Log(Path.Combine(o.Out, "run.jsonl"));
@@ -451,15 +589,14 @@ internal static class Live
 
     private static async Task RunSquadAsync(Options o, Log log, Scenario scenario, HoldingHandler handler, StringBuilder reply, CancellationToken ct)
     {
+        var connectionChecked = false;
         var options = new SquadAgentOptions
         {
-            // CliPath stays null: the SDK's bundled runtime. Setting it to a full Copilot CLI makes
-            // Squad.Agents.AI add --allow-all (see probe-launch), which this spike must never do.
-            CliPath = o.Cli,
-            ConfigureCopilotClient = client =>
-            {
-                log.Write("launch.client-options", Payload.Connection(client));
-            },
+            // CliPath is always null here: the SDK's bundled runtime. A full Copilot CLI path makes
+            // Squad.Agents.AI add --allow-all to the runtime connection (see probe-launch). --cli with
+            // --host squad is refused in RunAsync, and the hook below re-checks what Squad produced.
+            CliPath = null,
+            ConfigureCopilotClient = LaunchGuard.SquadClientHook(log, () => connectionChecked = true),
             ConfigureSession = session =>
             {
                 session.OnPermissionRequest = handler.HandleAsync;
@@ -482,6 +619,9 @@ internal static class Live
 
         await using var agent = new SquadAgent(o.Project, options);
         CheckArgs(log, options.CliArgs);
+        if (!connectionChecked)
+            throw new InvalidOperationException(
+                "SEC-02: ConfigureCopilotClient never ran, so the runtime connection was not checked; refusing to create a session.");
 
         var session = await agent.CreateSessionAsync(ct);
         log.Write("session.created");
@@ -506,6 +646,7 @@ internal static class Live
             WorkingDirectory = o.Project,
         };
         log.Write("launch.client-options", Payload.Connection(clientOptions));
+        LaunchGuard.RefuseForbiddenConnection(clientOptions);
 
         await using var client = new CopilotClient(clientOptions);
         await client.StartAsync(ct);
@@ -537,23 +678,6 @@ internal static class Live
         });
         if (bad.Count > 0) throw new InvalidOperationException("A permission-opening flag is present; refusing to run.");
     }
-
-    private static void Guard(Options o)
-    {
-        var tmp = Path.GetFullPath(Path.GetTempPath());
-        var home = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-        foreach (var (name, path) in new[] { ("project", o.Project), ("scratch", o.Scratch) })
-        {
-            if (string.IsNullOrEmpty(path)) throw new ArgumentException($"--{name} is required");
-            var real = new DirectoryInfo(path).ResolveLinkTarget(true)?.FullName ?? path;
-            if (!real.StartsWith(tmp, StringComparison.Ordinal) && !real.StartsWith("/private" + tmp, StringComparison.Ordinal))
-                throw new ArgumentException($"--{name} must be under $TMPDIR ({tmp}): {real}");
-            if (real.TrimEnd('/') == home.TrimEnd('/')) throw new ArgumentException($"--{name} must not be $HOME");
-        }
-        if (!File.Exists(Path.Combine(o.Project, ".disposable-manifest")) &&
-            !File.Exists(Path.Combine(Path.GetDirectoryName(o.Project)!, ".disposable-manifest")))
-            throw new ArgumentException("--project must be a project created by scripts/disposable-repo.sh");
-    }
 }
 
 /// <summary>
@@ -564,9 +688,11 @@ internal static class ProbeLaunch
 {
     public static async Task<int> RunAsync(Options o)
     {
+        // Refuse before anything starts: only a fake recorder under $TMPDIR, only in a disposable project.
+        var recorder = LaunchGuard.RequireRecorder(o.Cli);
+        LaunchGuard.RequireDisposable(o.Project, null);
         Directory.CreateDirectory(o.Out);
         using var log = new Log(Path.Combine(o.Out, $"probe-{o.Host}.jsonl"));
-        if (string.IsNullOrEmpty(o.Cli)) throw new ArgumentException("--cli <fake recorder> is required");
 
         try
         {
@@ -574,7 +700,7 @@ internal static class ProbeLaunch
             {
                 var options = new SquadAgentOptions
                 {
-                    CliPath = o.Cli,
+                    CliPath = recorder,
                     ConfigureCopilotClient = c =>
                     {
                         log.Write("launch.client-options", Payload.Connection(c));
@@ -596,7 +722,7 @@ internal static class ProbeLaunch
             }
             else
             {
-                var clientOptions = new CopilotClientOptions { Connection = RuntimeConnection.ForStdio(o.Cli, []), WorkingDirectory = o.Project };
+                var clientOptions = new CopilotClientOptions { Connection = RuntimeConnection.ForStdio(recorder, []), WorkingDirectory = o.Project };
                 log.Write("launch.client-options", Payload.Connection(clientOptions));
                 await using var client = new CopilotClient(clientOptions);
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -608,5 +734,61 @@ internal static class ProbeLaunch
             log.Write("probe.expected-failure", JsonValue.Create($"{ex.GetType().Name}: {ex.Message}"));
         }
         return 0;
+    }
+}
+
+/// <summary>
+/// Proves the `live --host squad` connection hook against a fake recorder, without a live session:
+/// Squad.Agents.AI is given the recorder as CliPath (so it injects --allow-all), with exactly the
+/// ConfigureCopilotClient hook that `live` uses. PASS means the hook threw naming the flag and the
+/// recorder never ran (it writes argv.txt next to itself when started).
+/// </summary>
+internal static class GuardSelfTest
+{
+    public static async Task<int> RunAsync(Options o)
+    {
+        var recorder = LaunchGuard.RequireRecorder(o.Cli);
+        LaunchGuard.RequireDisposable(o.Project, null);
+        Directory.CreateDirectory(o.Out);
+        using var log = new Log(Path.Combine(o.Out, "guard-selftest.jsonl"));
+        var argvFile = Path.Combine(Path.GetDirectoryName(recorder)!, "argv.txt");
+        File.Delete(argvFile);
+
+        var hookCompleted = false;
+        Exception? caught = null;
+        try
+        {
+            var options = new SquadAgentOptions
+            {
+                CliPath = recorder,
+                ConfigureCopilotClient = LaunchGuard.SquadClientHook(log, () => hookCompleted = true),
+                ConfigureSession = s => s.OnPermissionRequest = (_, _) => Task.FromResult(PermissionDecision.Reject("selftest")),
+            };
+            await using var agent = new SquadAgent(o.Project, options);
+            log.Write("selftest.UNEXPECTED-agent-constructed");
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await agent.CreateSessionAsync(cts.Token);
+            log.Write("selftest.UNEXPECTED-session-created");
+        }
+        catch (Exception ex)
+        {
+            caught = ex;
+        }
+
+        var chain = new List<string>();
+        for (var e = caught; e is not null; e = e.InnerException) chain.Add($"{e.GetType().Name}: {e.Message}");
+        var refusedForFlag = chain.Any(m => m.Contains("SEC-02", StringComparison.Ordinal) && m.Contains("--allow-all", StringComparison.Ordinal));
+        var recorderRan = File.Exists(argvFile);
+        var pass = refusedForFlag && !hookCompleted && !recorderRan;
+        log.Write("selftest.result", new JsonObject
+        {
+            ["exceptionChain"] = new JsonArray(chain.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()),
+            ["refusedForForbiddenFlag"] = refusedForFlag,
+            ["hookCompleted"] = hookCompleted,
+            ["recorderRan"] = recorderRan,
+            ["pass"] = pass,
+        });
+        Console.WriteLine(pass ? "guard-selftest PASS" : "guard-selftest FAIL");
+        return pass ? 0 : 1;
     }
 }
