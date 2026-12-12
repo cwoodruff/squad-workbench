@@ -1,3 +1,18 @@
+# Line endings: normalize text to LF in the repository and on checkout.
+# This default comes first so the more specific rules below override it.
+* text=auto eol=lf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.snk binary
+*.dll binary
+*.exe binary
+*.nupkg binary
+
 # Squad: merge and line-ending rules for team state files
 .squad/decisions.md merge=union
 .squad/agents/*/history.md merge=union
