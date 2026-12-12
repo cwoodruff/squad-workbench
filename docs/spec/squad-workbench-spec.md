@@ -958,7 +958,7 @@ The whole product depends on a permission request waiting for a human. Section 2
 - [ ] A written result exists at `docs/spikes/spike-a-sdk-approvals.md` with observations for each task
 - [ ] The result states pass or fail against the decision rule in section 2.13
 - [ ] Captured request payloads are saved as fixtures with secrets removed
-- [ ] Committed permission payload fixtures under `tests/fixtures/runtime/copilot-sdk/` include at least one execute, one file-write and one URL-fetch request, with secrets removed
+- [ ] Committed permission payload fixtures under `tests/fixtures/runtime/copilot-sdk/` include at least one execute (`shell`) request, one execute request that writes a file (including a path outside the project, shown in `possiblePaths`), and one URL-fetch (`url`) request, with secrets removed
 - [ ] No permission-opening flag was used in any run
 
 ### [WB-008] Spike B: read the session event stream and identify the working member
@@ -1040,7 +1040,7 @@ Fallback for the runtime decision. Do this only if Spike A fails the decision ru
 
 - [ ] A written result exists at `docs/spikes/spike-d-acp.md`
 - [ ] The result states pass or fail against the decision rule in section 2.13
-- [ ] Committed permission payload fixtures under `tests/fixtures/runtime/acp/` include at least one execute, one file-write and one URL-fetch request, with secrets removed
+- [ ] Committed permission payload fixtures under `tests/fixtures/runtime/acp/` include at least one execute, one file-write and one URL-fetch request, as the Agent Client Protocol represents them, with secrets removed
 - [ ] An estimate of the work to make this a production adapter is included
 
 ### [WB-011] Record the runtime decision
@@ -1738,7 +1738,7 @@ Note: payloads on the Copilot SDK route may have a different shape from the Agen
 
 - [ ] The command on the card is byte-for-byte what the runtime reported, with control characters shown visibly
 - [ ] A request with no command still produces a card that says what is being asked
-- [ ] Fixture tests use the fixtures of the runtime route WB-011 selects and cover execute, file write and URL fetch requests
+- [ ] Fixture tests use the fixtures of the runtime route WB-011 selects and cover execute, execute-with-write and URL fetch requests as that route represents them
 
 ### [WB-038] Detect awaiting input and send follow-up input
 
