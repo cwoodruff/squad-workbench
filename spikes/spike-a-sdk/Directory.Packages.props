@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+    Spike A package versions (WB-007). Both packages are named in spec 2.17, but they stay out of
+    the root Directory.Packages.props and out of src/ until WB-011 records the runtime decision.
+    Because this file exists, MSBuild does not import the root one for this project.
+
+    Versions read from nuget.org on 2026-12-12:
+      Squad.Agents.AI      latest stable 2.0.0 (its nuspec depends on GitHub.Copilot.SDK >= 1.0.29)
+      GitHub.Copilot.SDK   latest stable 1.0.34
+    The spike pins the SDK at 1.0.29, the version Squad.Agents.AI 2.0.0 was built against and the
+    one its buildTransitive props selects for the bundled runtime download.
+    See docs/spikes/spike-a-sdk-approvals.md.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Squad.Agents.AI" Version="[2.0.0]" />
+    <PackageVersion Include="GitHub.Copilot.SDK" Version="[1.0.29]" />
+  </ItemGroup>
+
+</Project>

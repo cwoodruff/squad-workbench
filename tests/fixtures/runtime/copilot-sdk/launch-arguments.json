@@ -1,0 +1,432 @@
+{
+  "bundledRuntime_squadAgentsAI": [
+    {
+      "run": "marker-allow",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "marker-allow",
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "null (SDK default: stdio, bundled runtime)",
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "marker-allow",
+      "type": "launch.session-config",
+      "data": {
+        "permissionHandlerReplaced": true,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "marker-allow",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "marker-allow",
+      "type": "processes.while-pending",
+      "data": [
+        {
+          "pid": 14825,
+          "ppid": 14820,
+          "args": "<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio"
+        },
+        {
+          "pid": 14929,
+          "ppid": 14820,
+          "args": "/bin/ps -A -o pid=,ppid=,args="
+        }
+      ]
+    },
+    {
+      "run": "marker-deny",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "marker-deny",
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "null (SDK default: stdio, bundled runtime)",
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "marker-deny",
+      "type": "launch.session-config",
+      "data": {
+        "permissionHandlerReplaced": true,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "marker-deny",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "marker-deny",
+      "type": "processes.while-pending",
+      "data": [
+        {
+          "pid": 18536,
+          "ppid": 18526,
+          "args": "<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio"
+        },
+        {
+          "pid": 18914,
+          "ppid": 18526,
+          "args": "/bin/ps -A -o pid=,ppid=,args="
+        }
+      ]
+    },
+    {
+      "run": "outside-allow",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "outside-allow",
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "null (SDK default: stdio, bundled runtime)",
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "outside-allow",
+      "type": "launch.session-config",
+      "data": {
+        "permissionHandlerReplaced": true,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "outside-allow",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "outside-allow",
+      "type": "processes.while-pending",
+      "data": [
+        {
+          "pid": 18535,
+          "ppid": 18527,
+          "args": "<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio"
+        },
+        {
+          "pid": 18925,
+          "ppid": 18527,
+          "args": "/bin/ps -A -o pid=,ppid=,args="
+        }
+      ]
+    },
+    {
+      "run": "url-allow",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "url-allow",
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "null (SDK default: stdio, bundled runtime)",
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "url-allow",
+      "type": "launch.session-config",
+      "data": {
+        "permissionHandlerReplaced": true,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "url-allow",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "url-allow",
+      "type": "processes.while-pending",
+      "data": [
+        {
+          "pid": 18538,
+          "ppid": 18528,
+          "args": "<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio"
+        },
+        {
+          "pid": 18920,
+          "ppid": 18528,
+          "args": "/bin/ps -A -o pid=,ppid=,args="
+        }
+      ]
+    },
+    {
+      "run": "url-allow",
+      "type": "processes.while-pending",
+      "data": [
+        {
+          "pid": 18538,
+          "ppid": 18528,
+          "args": "<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio"
+        },
+        {
+          "pid": 19831,
+          "ppid": 18528,
+          "args": "/bin/ps -A -o pid=,ppid=,args="
+        }
+      ]
+    },
+    {
+      "run": "outside-url-deny",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "outside-url-deny",
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "null (SDK default: stdio, bundled runtime)",
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "outside-url-deny",
+      "type": "launch.session-config",
+      "data": {
+        "permissionHandlerReplaced": true,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "run": "outside-url-deny",
+      "type": "launch.args-check",
+      "data": {
+        "args": [],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "run": "outside-url-deny",
+      "type": "processes.while-pending",
+      "data": [
+        {
+          "pid": 18537,
+          "ppid": 18529,
+          "args": "<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio"
+        },
+        {
+          "pid": 18930,
+          "ppid": 18529,
+          "args": "/bin/ps -A -o pid=,ppid=,args="
+        }
+      ]
+    },
+    {
+      "run": "outside-url-deny",
+      "type": "processes.while-pending",
+      "data": [
+        {
+          "pid": 18537,
+          "ppid": 18529,
+          "args": "<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio"
+        },
+        {
+          "pid": 20264,
+          "ppid": 18529,
+          "args": "/bin/ps -A -o pid=,ppid=,args="
+        }
+      ]
+    }
+  ],
+  "probe_squad_fullCli": [
+    {
+      "t": 0.007,
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "StdioRuntimeConnection",
+        "path": "<fake-recorder-dir>/copilot",
+        "args": [
+          "--allow-all",
+          "--agent",
+          "squad"
+        ],
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "t": 0.028,
+      "type": "launch.options-cliargs",
+      "data": []
+    },
+    {
+      "t": 0.201,
+      "type": "probe.expected-failure",
+      "data": "IOException: Communication error with Copilot CLI: The JSON-RPC connection was lost."
+    }
+  ],
+  "probe_squad_fullCli_stripAttempt": [
+    {
+      "t": 0.006,
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "StdioRuntimeConnection",
+        "path": "<fake-recorder-dir>/copilot",
+        "args": [
+          "--allow-all",
+          "--agent",
+          "squad"
+        ],
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "t": 0.015,
+      "type": "launch.strip-attempted",
+      "data": {
+        "connectionType": "StdioRuntimeConnection",
+        "path": "<fake-recorder-dir>/copilot",
+        "args": [
+          "--agent",
+          "squad"
+        ],
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "t": 0.025,
+      "type": "launch.options-cliargs",
+      "data": []
+    },
+    {
+      "t": 0.076,
+      "type": "probe.expected-failure",
+      "data": "IOException: Communication error with Copilot CLI: The JSON-RPC connection was lost."
+    }
+  ],
+  "probe_sdkOnly_fullCli": [
+    {
+      "t": 0.004,
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "StdioRuntimeConnection",
+        "path": "<fake-recorder-dir>/copilot",
+        "args": [],
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "t": 0.06,
+      "type": "probe.expected-failure",
+      "data": "IOException: Communication error with Copilot CLI: The JSON-RPC connection was lost."
+    }
+  ],
+  "sdkOnly_fullCli_live": [
+    {
+      "t": 0.035,
+      "type": "launch.args-check",
+      "data": {
+        "args": [
+          "--agent",
+          "squad"
+        ],
+        "forbiddenFound": []
+      }
+    },
+    {
+      "t": 0.036,
+      "type": "launch.client-options",
+      "data": {
+        "connectionType": "StdioRuntimeConnection",
+        "path": "/opt/homebrew/bin/copilot",
+        "args": [
+          "--agent",
+          "squad"
+        ],
+        "mode": "CopilotCli",
+        "useLoggedInUser": null,
+        "workingDirectory": "<project>"
+      }
+    },
+    {
+      "t": 1.865,
+      "type": "run.error",
+      "data": "InvalidOperationException: SDK protocol version mismatch: SDK supports versions 3-3, but server reports version 4. Please update your SDK or server to ensure compatibility."
+    }
+  ],
+  "fakeRecorderArgv": {
+    "squadAgentsAI_with_CliPath": [
+      "--allow-all",
+      "--agent",
+      "squad",
+      "--headless",
+      "--no-auto-update",
+      "--stdio"
+    ],
+    "squadAgentsAI_with_CliPath_after_strip_attempt": [
+      "--allow-all",
+      "--agent",
+      "squad",
+      "--headless",
+      "--no-auto-update",
+      "--stdio"
+    ],
+    "sdkOnly_with_CliPath": [
+      "--headless",
+      "--no-auto-update",
+      "--stdio"
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "scenario": "outside-url-deny",
+  "seq": 2,
+  "kind": "url",
+  "clrType": "PermissionRequestUrl",
+  "isRequestUnderTest": true,
+  "request": {
+    "intention": "Fetch example.com to file",
+    "toolCallId": "toolu_REDACTED_06",
+    "url": "https://example.com/"
+  },
+  "invocation": {
+    "SessionId": "00000000-0000-0000-0000-000000000000",
+    "ManagedSettingsEnabled": false,
+    "AssistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    },
+    "PromptRequest": {
+      "kind": "url",
+      "intention": "Fetch example.com to file",
+      "toolCallId": "toolu_REDACTED_06",
+      "url": "https://example.com/"
+    }
+  }
+}

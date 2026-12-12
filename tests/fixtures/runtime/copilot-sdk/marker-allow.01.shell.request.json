@@ -1,0 +1,46 @@
+{
+  "scenario": "marker-allow",
+  "seq": 1,
+  "kind": "shell",
+  "clrType": "PermissionRequestShell",
+  "isRequestUnderTest": true,
+  "request": {
+    "canOfferSessionApproval": true,
+    "commands": [
+      {
+        "identifier": "echo",
+        "readOnly": true
+      }
+    ],
+    "commandSegments": [
+      {
+        "fullCommandText": "echo 'SPIKE-A-MARKER 4e96c389'",
+        "identifier": "echo"
+      }
+    ],
+    "fullCommandText": "echo 'SPIKE-A-MARKER 4e96c389' >> marker.txt",
+    "hasWriteFileRedirection": true,
+    "intention": "Append marker line to marker.txt",
+    "possiblePaths": [
+      "marker.txt"
+    ],
+    "possibleUrls": [],
+    "toolCallId": "toolu_REDACTED_01"
+  },
+  "invocation": {
+    "SessionId": "00000000-0000-0000-0000-000000000000",
+    "ManagedSettingsEnabled": false,
+    "AssistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    },
+    "PromptRequest": {
+      "kind": "commands",
+      "canOfferSessionApproval": false,
+      "commandIdentifiers": [],
+      "fullCommandText": "echo 'SPIKE-A-MARKER 4e96c389' >> marker.txt",
+      "intention": "Append marker line to marker.txt",
+      "toolCallId": "toolu_REDACTED_01"
+    }
+  }
+}
