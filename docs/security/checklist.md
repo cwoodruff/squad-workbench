@@ -1,0 +1,214 @@
+# Security test checklist
+
+- Issue: WB-015 ([#15](https://github.com/cwoodruff/squad-workbench/issues/15))
+- Source of truth: [specification](../spec/squad-workbench-spec.md) section 2.7 (SEC-01 to SEC-15), section 2.15 (every security requirement has a named test) and section 2.19 (security requirements touched by a change have a named test).
+- Threats referenced here (T-xx) are defined in the [threat model](threat-model.md).
+- In this repository WB-nnn is GitHub issue #nnn.
+
+## How to use this checklist
+
+- Each SEC requirement has one row in the summary table, with one owning issue. The owning issue is the one whose pull request must land the test that proves the requirement. Other issues listed add further tests or depend on the requirement.
+- Test names are proposals. The implementing engineer may rename a test, but every security test carries the trait `[Trait("Security", "SEC-nn")]` so that `grep -r 'SEC-nn' tests/` finds it. A test that proves several requirements carries one trait per requirement.
+- "From AC" means the test is already an acceptance criterion or task of the owning or supporting issue in the specification. "Proposed" means this checklist adds it, and the owning issue's pull request is expected to include it. Proposed tests that the issue text does not yet require are listed in [Gaps](#gaps) for the Lead.
+- Status is one of: Not started, Test written, Passing. A row moves to Passing only when the named test is merged and green in CI (or, for local-only tests, when a run is recorded in the pull request).
+- The security reviews update this file: WB-047 ([#47](https://github.com/cwoodruff/squad-workbench/issues/47)) must show SEC-01, SEC-02, SEC-03 and SEC-10 as Passing, and WB-061 ([#61](https://github.com/cwoodruff/squad-workbench/issues/61)) must show SEC-04 to SEC-08 and SEC-12 as Passing.
+
+## Summary
+
+| Requirement | Threats | Test that will prove it | Layer (2.15) | Owning issue | Also covered by | Status |
+|---|---|---|---|---|---|---|
+| SEC-01 Never approve on its own | T-A1, T-A6 | `Sec01_PendingApproval_NeverAllowedWithoutDecision` (waits, then asserts still pending) | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-036, WB-040, WB-044, WB-045, WB-046, WB-007; review WB-047 | Not started |
+| SEC-02 No permission-opening flags | T-A2, T-R6 | `Sec02_LaunchArguments_ContainNoPermissionOpeningFlag` and `Sec02_FlagAddedByDependency_IsStripped` | Unit | WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | WB-036, WB-007; review WB-047 | Not started |
+| SEC-03 Never allowed by timeout | T-A3 | `Sec03_PendingApproval_NeverResolvesToAllowed_WithoutDecision` (waits, then asserts not allowed) | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-045 (`Sec03_UnansweredApproval_StaysPending_WithControlledClock`, `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed`); review WB-047 | Not started |
+| SEC-04 No shell, argument list, absolute path | T-P1, T-P2, T-P7, T-R9 | `Sec04_ArgumentWithShellMetacharacters_ArrivesLiterally_NoSideEffect` and `Sec04_Locator_ResolvesAbsolutePath_IgnoresWorkingDirectory` | Core integration | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | WB-024, WB-078; review WB-061 | Not started |
+| SEC-05 No `.cmd`/`.bat` through `cmd.exe` on Windows | T-P3 | `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect` on `windows-latest`; interim `Sec05_OnlyShimPresent_ReportsUnavailable` | Core integration, Windows CI | WB-078 ([#78](https://github.com/cwoodruff/squad-workbench/issues/78)) | WB-049 (interim rule in M3); review WB-061 | Not started |
+| SEC-06 Documents named from a fixed list | T-R1 | `Sec06_MemberNotOnRoster_IsRefused` and `Sec06_DocumentProvider_AcceptsNoPathFromCaller` | Unit, architecture | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | review WB-061 | Not started |
+| SEC-07 Realpath confinement | T-R1, T-R2 | `Sec07_SymlinkedSquadDirOutsideRoot_IsRefused` and `Sec07_SymlinkedDocumentOutsideRoot_IsRefused` | Core integration (real symlinks) | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | WB-055; review WB-061 | Not started |
+| SEC-08 Outside state only by user setting | T-R3, T-R7 | `Sec08_SettingOff_NoFileOutsideProjectIsOpened` and `Sec08_RepositoryFile_CannotEnableFollowExternalState` | Core integration | WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)) | WB-020; review WB-061 | Not started |
+| SEC-09 256 KB cap, truncation stated | T-R4 | `Sec09_OversizedDocument_TruncatedAt256KB_AndFlagged` | Unit | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | WB-056 (shows the flag) | Not started |
+| SEC-10 Rendered as text, never markup | T-R5, T-A4, T-A5 | `Sec10_TranscriptMarkup_ShownLiterally` (headless) | Headless UI | WB-033 ([#33](https://github.com/cwoodruff/squad-workbench/issues/33)) | WB-037, WB-040, WB-056; review WB-047 | Not started |
+| SEC-11 Agent and model names validated | T-R6 | `Sec11_InvalidAgentName_NeverReachesRuntime` | Unit | WB-023 ([#23](https://github.com/cwoodruff/squad-workbench/issues/23)) | WB-024, WB-051 (see gaps) | Not started |
+| SEC-12 Reduced environment for health probe | T-P4, T-R9 | `Sec12_TokenLikeVariables_AbsentFromChildEnvironment` | Core integration | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | WB-050; review WB-061 | Not started |
+| SEC-13 Diagnostics stay local | T-L1 | `Sec13_HealthDiagnostics_OnlyReachUiAndLocalLog` and `Sec13_NoProjectReferencesOutboundTelemetry` | Unit, architecture | WB-050 ([#50](https://github.com/cwoodruff/squad-workbench/issues/50)) | WB-021, WB-029 (see gaps) | Not started |
+| SEC-14 Repository config: agent and model only | T-R7 | `Sec14_ProjectFileWithExtraKeys_ExtraKeysRejected` and `Sec14_SettingsNeverReadFromProjectDirectory` | Unit | WB-023 ([#23](https://github.com/cwoodruff/squad-workbench/issues/23)) | WB-020, WB-055 | Not started |
+| SEC-15 No listening port | T-N1 | `Sec15_NoListenerOrWebServerReference` (passes, and fails when a listener is added) | Architecture | WB-029 ([#29](https://github.com/cwoodruff/squad-workbench/issues/29)) | WB-097, M7 issues (see threat model section 9) | Not started |
+
+## Detail per requirement
+
+### SEC-01: the app never approves a permission request on its own
+
+Owning issue: WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec01_PendingApproval_NeverAllowedWithoutDecision`: start a request with the fake runtime, wait well past any plausible timeout, assert the state is still `Pending` and the runtime has received no result | The broker has no approving default | WB-035 | From AC |
+| `Sec01_BrokerException_ResultsInDeny` | Failure modes deny | WB-036 ([#36](https://github.com/cwoodruff/squad-workbench/issues/36)) | From AC |
+| `Sec01_NoCodePathReturnsAllowWithoutBrokerDecision`: every exit of the permission handler is covered, including cancellation | No bypass in the adapter | WB-036 | From AC |
+| `Sec01_AllowAlwaysOption_IsNeverSelected`: a permission request that offers `allow_always` (spec 5.2) is answered only with the allow-once option or a deny | No "always allow" | WB-036 | Proposed |
+| `Sec01_DefaultPermissionHandler_IsReplaced`: the `Squad.Agents.AI` default handler, which approves everything (2.13), is never the active handler | No approving default from a dependency | WB-036 | Proposed (task in WB-036) |
+| `Sec01_EnterOnApprovalCard_DoesNotApprove` (headless) | Neither button is the default (2.11) | WB-040 ([#40](https://github.com/cwoodruff/squad-workbench/issues/40)) | From AC |
+| `Sec01_NoSettingExpiresIntoAllow` | No setting can create automatic approval | WB-045 ([#45](https://github.com/cwoodruff/squad-workbench/issues/45)) | From AC |
+| `Sec01_JournalHasNoDecisionWithoutRequest` | No decision is recorded without a matching request | WB-044 ([#44](https://github.com/cwoodruff/squad-workbench/issues/44)) | From AC |
+| Side-effect acceptance: allow creates the marker, deny leaves it absent, for a project write, an outside write and a URL fetch. Local only, tagged out of CI | A deny is real, across all three gates | WB-046 ([#46](https://github.com/cwoodruff/squad-workbench/issues/46)) | From AC |
+
+### SEC-02: no permission-opening flag reaches the Copilot CLI
+
+Owning issue: WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec02_LaunchArguments_ContainNoPermissionOpeningFlag`: inspect the launch arguments and fail on any of `--allow-all`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls`, `--yolo` (5.3) | The adapter never passes them | WB-024 | From AC |
+| `Sec02_FlagAddedByDependency_IsStripped`: simulate a dependency that adds `--allow-all` (as `Squad.Agents.AI` does when no permission flag was passed, 2.13) and assert it is removed before launch | "Removes them if a dependency adds them" | WB-024 | Proposed (task in WB-024) |
+| `Sec02_AgentOrModelNameShapedLikeFlag_IsRejected`: an agent named `--allow-all` never reaches the argument list | Repository text cannot smuggle a flag | WB-023 / WB-024 | Proposed (follows from SEC-11) |
+| Spike record: no permission-opening flag was used in any run | Baseline for the runtime decision | WB-007 ([#7](https://github.com/cwoodruff/squad-workbench/issues/7)) | From AC |
+
+### SEC-03: an unanswered approval is never allowed by timeout
+
+Owning issue: WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec03_PendingApproval_NeverResolvesToAllowed_WithoutDecision`, with `[Trait("Security", "SEC-03")]`: start a request, wait well past any plausible timeout, assert it has not resolved to allowed | A pending approval never resolves to allowed without an explicit decision, proven by a test that waits | WB-035 | From AC |
+| `Sec03_SessionStop_CancelsPendingApprovals`: stopping a session moves its pending approvals to `Cancelled` (distinct from `Denied`, 2.9) and none resolves to allowed | Cancellation does not leak an allow | WB-035 | From AC |
+
+Also covered by WB-045 ([#45](https://github.com/cwoodruff/squad-workbench/issues/45)):
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec03_UnansweredApproval_StaysPending_WithControlledClock`: advance a controlled clock by days with the deny-after setting off | Stays pending | WB-045 | From AC |
+| `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed`: with the setting on, the approval becomes `Expired` and the runtime receives a deny | The only automatic outcome is a denial | WB-045 | From AC |
+
+### SEC-04: no shell, argument list, absolute executable path
+
+Owning issue: WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec04_ArgumentWithShellMetacharacters_ArrivesLiterally_NoSideEffect`: start a fake child with an argument containing `; & \| $( )` and backticks, assert the child received it as one literal argument and no marker file was created | No shell parses the arguments | WB-049 | Proposed |
+| `Sec04_Locator_ResolvesAbsolutePath_IgnoresWorkingDirectory`: put a fake `squad` in the working directory and a relative or empty `PATH` entry, assert the locator returns an absolute path that is not the planted file, or reports not found | Absolute resolution, no working-directory planting (T-P2) | WB-049 | Proposed (task in WB-049, probed in WB-061) |
+| `Sec04_HangingChild_EndedAtTimeout_NoProcessLeft` | Timeout and tree termination | WB-049 | From AC |
+| `Sec04_AgentLaunch_UsesNoShell`: the Copilot launch path starts its executable directly with an argument list | Same rule for the agent | WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | Proposed (task in WB-024) |
+| `Sec04_ProcessTreeKill_UsesDotNetApi_NotBareName` | No `taskkill` or `kill` resolved by name (T-P7) | WB-078 ([#78](https://github.com/cwoodruff/squad-workbench/issues/78)) | Proposed (task in WB-078) |
+
+### SEC-05: no `.cmd` or `.bat` shim through `cmd.exe` on Windows
+
+Owning issue: WB-078 ([#78](https://github.com/cwoodruff/squad-workbench/issues/78)). Worked example in [threat model section 7](threat-model.md#7-worked-example-the-windows-npm-cmd-shim-injection).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec05_OnlyShimPresent_ReportsUnavailable`: on Windows with only `squad.cmd` on `PATH`, the result is "unavailable" with a reason and nothing is executed | The M3 interim rule | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | From AC |
+| `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect`: on `windows-latest`, a `PATH` directory whose name contains command separators holds the shim; run health and assert the marker the injected command would create does not exist | The attack from 2.20 does not work | WB-078 | From AC |
+| `Sec05_NpmInstall_RunsNodeWithEntryScript_NeverTheShim` | The safe route for npm installs | WB-078 | From AC (task) |
+| `Sec05_NoCodePathPassesRepositoryOrPathTextToCmdExe` (architecture or code search test) | No other route reopens it | WB-078 | From AC |
+
+### SEC-06: Squad documents are named from a fixed list
+
+Owning issue: WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec06_MemberNotOnRoster_IsRefused`, including names such as `../x`, `a/b`, an absolute path and an empty string | No request text becomes a path | WB-053 | From AC |
+| `Sec06_DocumentProvider_AcceptsNoPathFromCaller`: architecture test that `ISquadDocumentProvider` and the UI take a document kind from a closed set and a roster member, never a string path | Fixed list by construction | WB-053 | Proposed |
+
+### SEC-07: realpath confinement for every Squad-tab read
+
+Owning issue: WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec07_SymlinkedSquadDirOutsideRoot_IsRefused` | A linked `.squad` that leaves the root is refused | WB-053 | From AC |
+| `Sec07_SymlinkedDocumentOutsideRoot_IsRefused` | A linked document that leaves the root is refused | WB-053 | From AC |
+| `Sec07_RosterWithTraversalMemberName_IsRefused`: a roster that itself lists a member named `../../.ssh` (or similar traversal); requesting that member's charter or history is refused by realpath confinement, and no file outside the root is opened | Confinement holds even when the roster is hostile (T-R1) | WB-053 | Proposed (see gaps) |
+| `Sec07_LinkedTeam_WithSettingOn_StillConfined`: with "follow external Squad state" on, a link inside the external root that leaves it is refused | Confinement holds for external roots too (2.14) | WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)) | Proposed (task in WB-055) |
+
+On Windows the symlink tests may need developer mode or a junction. If a system cannot create the link in CI, the test is skipped with a linked issue, as 2.19 requires.
+
+### SEC-08: outside state only through the user's own setting
+
+Owning issue: WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec08_SettingOff_NoFileOutsideProjectIsOpened`: with `teamRoot` pointing outside, record every file opened and assert none is outside the project | Default reads stay inside | WB-055 | From AC |
+| `Sec08_RepositoryFile_CannotEnableFollowExternalState`: put the setting's key in `.squad-workbench.json`, `.squad/config.json` and any other repository file, assert the effective setting stays off | A repository cannot set it | WB-055 | Proposed (task in WB-055) |
+| `Sec14_SettingsNeverReadFromProjectDirectory` (shared with SEC-14) | Settings live in the user profile only | WB-020 ([#20](https://github.com/cwoodruff/squad-workbench/issues/20)) | From AC |
+
+### SEC-09: documents capped at 256 KB with truncation stated
+
+Owning issue: WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec09_OversizedDocument_TruncatedAt256KB_AndFlagged`, including a file whose 256 KB boundary falls inside a multi-byte character | The cap and the flag | WB-053 | From AC (boundary case proposed) |
+| `Sec09_TruncationFlag_IsShown` (headless) | The user is told | WB-056 ([#56](https://github.com/cwoodruff/squad-workbench/issues/56)) | Proposed |
+
+### SEC-10: rendered as text, never interpreted as markup
+
+Owning issue: WB-033 ([#33](https://github.com/cwoodruff/squad-workbench/issues/33)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec10_TranscriptMarkup_ShownLiterally` (headless): transcript text containing XAML-like, HTML and Markdown markup is displayed character for character | Transcripts | WB-033 | From AC |
+| `Sec10_ApprovalCommand_ByteForByte_ControlCharactersVisible`: fixture commands with carriage returns, ANSI escapes and bidirectional override characters appear on the card with those characters made visible | Cards cannot hide the command (T-A4) | WB-037 ([#37](https://github.com/cwoodruff/squad-workbench/issues/37)) | From AC (character list proposed) |
+| `Sec10_ApprovalCommand_NeverTruncated` (headless) | The full command is visible | WB-040 ([#40](https://github.com/cwoodruff/squad-workbench/issues/40)) | From AC |
+| `Sec10_SquadDocumentMarkup_ShownLiterally` (headless) | Squad documents | WB-056 ([#56](https://github.com/cwoodruff/squad-workbench/issues/56)) | From AC |
+
+### SEC-11: agent and model names validated
+
+Owning issue: WB-023 ([#23](https://github.com/cwoodruff/squad-workbench/issues/23)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec11_InvalidAgentName_NeverReachesRuntime`: names with spaces, a leading `-`, control characters, path separators and 65 characters are ignored with a warning | Validation before use as an argument | WB-023 | From AC |
+| `Sec11_ValidNames_Accepted`: boundary cases for `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (1 and 64 characters) | The pattern is applied exactly | WB-023 | Proposed |
+| `Sec11_InvalidModelNameFromSquadConfig_NotShown`: `defaultModel` and `agentModelOverrides` from `.squad/config.json` that fail the pattern are not shown or used | Validation before display | WB-051 ([#51](https://github.com/cwoodruff/squad-workbench/issues/51)) | Proposed (see gaps) |
+
+### SEC-12: reduced environment for the health probe
+
+Owning issue: WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec12_TokenLikeVariables_AbsentFromChildEnvironment`: set variables such as `GITHUB_TOKEN`, `MY_SECRET`, `DB_PASSWORD`, `API_KEY` and mixed-case variants, run a fake `squad` that prints its environment, assert none appear | The filter works | WB-049 | From AC (variable list proposed) |
+| `Sec12_HealthRunner_UsesLocatorEnvironment`: the health runner cannot start `squad` with the full environment | No second route | WB-050 ([#50](https://github.com/cwoodruff/squad-workbench/issues/50)) | Proposed |
+
+### SEC-13: health diagnostics stay on the machine
+
+Owning issue: WB-050 ([#50](https://github.com/cwoodruff/squad-workbench/issues/50)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec13_HealthDiagnostics_OnlyReachUiAndLocalLog`: the parsed health result is consumed only by view models and the local logger | No outbound sink exists for diagnostics | WB-050 | Proposed (see gaps) |
+| `Sec13_NoProjectReferencesOutboundTelemetry`: architecture test that no project references a telemetry or HTTP client package, and that `HttpClient` is not constructed outside an allowed list that starts empty | Nothing leaves the machine (with NFR-06) | WB-029 ([#29](https://github.com/cwoodruff/squad-workbench/issues/29)) | Proposed (see gaps) |
+| `Sec13_TokenLikeValue_MaskedInLog` | Logs do not add a leak (related, NFR-10) | WB-021 ([#21](https://github.com/cwoodruff/squad-workbench/issues/21)) | From AC |
+
+### SEC-14: repository configuration selects agent or model only
+
+Owning issue: WB-023 ([#23](https://github.com/cwoodruff/squad-workbench/issues/23)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec14_ProjectFileWithExtraKeys_ExtraKeysRejected`: `.squad-workbench.json` with a token field, a flag list, a deny-after value and a follow-external-state value. Only agent and model take effect | No credentials, no security settings | WB-023 | From AC |
+| `Sec14_SettingsNeverReadFromProjectDirectory` | Security settings come from the user profile only | WB-020 ([#20](https://github.com/cwoodruff/squad-workbench/issues/20)) | From AC |
+| `Sec08_RepositoryFile_CannotEnableFollowExternalState` (shared with SEC-08) | The setting most likely to be targeted | WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)) | Proposed |
+
+### SEC-15: no listening network port
+
+Owning issue: WB-029 ([#29](https://github.com/cwoodruff/squad-workbench/issues/29)).
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec15_NoListenerOrWebServerReference`: fails if any project references a web server package or opens a listening socket, and is shown to fail when a listener is added | No listener | WB-029 | From AC |
+
+## Gaps
+
+Tests this checklist expects but the specification's issue text does not yet require. The issue text is part of the specification (Part 4), so closing these needs the Lead to decide whether to add acceptance criteria through a `spec-change` pull request or to accept the proposed tests as part of the owning issue's normal review. Bishop does not change the specification.
+
+| Requirement | Gap | Suggested owner of the fix |
+|---|---|---|
+| SEC-13 | No issue has an acceptance criterion that tests SEC-13. WB-050 cites it but only tests parsing | Ripley: add an AC to WB-050, or name WB-029's architecture test as the proof |
+| SEC-11 | Only WB-023 validates names. Model names from `.squad/config.json` (WB-051) and member names from the roster (WB-052) are shown in the Squad tab, and SEC-11 covers "shown" | Ripley: decide whether WB-051 and WB-052 apply the SEC-11 pattern |
+| SEC-04 | WB-024 and WB-049 list "without a shell" as a task, but neither has an acceptance criterion that tests it. WB-078's regression test covers Windows only | Ripley: add an AC to WB-049 for the metacharacter and working-directory tests |
+| SEC-02 | WB-024's AC tests that no flag is present, but not that a flag added by a dependency is stripped | Ripley: add the stripping test to WB-024's AC |
+| SEC-07 | WB-053's ACs cover symlinks only. No AC covers a roster that itself contains a traversal member name such as `../../.ssh`, which passes the "on the roster" check (SEC-06) and must be stopped by realpath confinement (T-R1) | Ripley: add `Sec07_RosterWithTraversalMemberName_IsRefused` to WB-053's AC |
+| SEC-01 | No AC names the `allow_always` option seen in ACP payloads (5.2) | Ripley: add to WB-036 if the runtime decision (WB-011) offers that option |
