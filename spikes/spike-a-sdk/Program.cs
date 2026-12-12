@@ -13,9 +13,11 @@
 //   - `live --host squad` refuses --cli. With a CliPath, Squad.Agents.AI 2.0.0 injects --allow-all
 //     into CopilotClientOptions.Connection, not into SquadAgentOptions.CliArgs.
 //   - `live --host squad` inspects CopilotClientOptions.Connection inside ConfigureCopilotClient
-//     (after Squad has applied its values) and throws if any of the five flags is present, or if
-//     Connection is not null (the bundled runtime). It also refuses to create a session if that
-//     hook never ran.
+//     (after Squad has applied its values) and throws if any of the five flags is present, if
+//     Connection is not null, or if COPILOT_CLI_PATH or COPILOT_SDK_DEFAULT_CONNECTION is set in the
+//     process environment or CopilotClientOptions.Environment. A null Connection means the bundled
+//     runtime only while those two variables are unset: SDK 1.0.29 starts the executable that
+//     COPILOT_CLI_PATH names. It also refuses to create a session if that hook never ran.
 //   - `live --host sdk-cli` checks both its own argument list and the Connection it builds.
 //   - `probe-launch` and `guard-selftest` run only against a fake recorder script under $TMPDIR,
 //     in a disposable project.
@@ -28,6 +30,7 @@
 //   SpikeA probe-launch --project <disposable project> --cli <fake recorder under $TMPDIR> --out <dir>
 //               [--host squad|squad-strip|sdk-cli]
 //   SpikeA guard-selftest --project <disposable project> --cli <fake recorder under $TMPDIR> --out <dir>
+//               [--case allow-all|runtime-env|options-env]
 //
 // Scenarios: marker-allow, marker-deny, outside-allow, url-allow, outside-url-deny
 
@@ -108,23 +111,55 @@ internal static class LaunchGuard
     }
 
     /// <summary>
+    /// Environment variables that make SDK 1.0.29 start something other than the bundled runtime
+    /// although Connection is null: COPILOT_CLI_PATH (read from the connection's environment, then
+    /// CopilotClientOptions.Environment, then the process environment) names the executable to start,
+    /// and COPILOT_SDK_DEFAULT_CONNECTION (ResolveDefaultConnection) picks the default transport.
+    /// </summary>
+    internal static readonly string[] RuntimeOverrideVariables = ["COPILOT_CLI_PATH", "COPILOT_SDK_DEFAULT_CONNECTION"];
+
+    /// <summary>
+    /// Which runtime-override variables are set, by name only. Values are never read into the log or
+    /// returned; only whether each name is present.
+    /// </summary>
+    public static List<string> RuntimeOverridesSet(CopilotClientOptions c)
+    {
+        var found = new List<string>();
+        foreach (var name in RuntimeOverrideVariables)
+        {
+            if (System.Environment.GetEnvironmentVariable(name) is not null) found.Add($"{name} (process environment)");
+            if (c.Environment is { } env && env.ContainsKey(name)) found.Add($"{name} (CopilotClientOptions.Environment)");
+        }
+        return found;
+    }
+
+    /// <summary>
     /// The ConfigureCopilotClient hook for `live --host squad`. It runs after Squad.Agents.AI has
-    /// applied its values to the client options, which is where Squad puts --allow-all.
+    /// applied its values to the client options, which is where Squad puts --allow-all. It is
+    /// effectively final: after it returns, Squad restores only Connection and WorkingDirectory.
+    /// A null Connection means the bundled runtime only when COPILOT_CLI_PATH and
+    /// COPILOT_SDK_DEFAULT_CONNECTION are unset, so the hook refuses to start when either is set.
     /// </summary>
     public static Action<CopilotClientOptions> SquadClientHook(Log log, Action onChecked) => client =>
     {
         log.Write("launch.client-options", Payload.Connection(client));
         var bad = ForbiddenInConnection(client);
+        var overrides = RuntimeOverridesSet(client);
         log.Write("launch.connection-check", new JsonObject
         {
             ["connectionIsNull"] = client.Connection is null,
             ["forbiddenFound"] = new JsonArray(bad.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
+            ["runtimeOverridesSet"] = new JsonArray(overrides.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
         });
         RefuseForbiddenConnection(client);
         if (client.Connection is not null)
             throw new InvalidOperationException(
-                "SEC-02: live --host squad runs only on the bundled runtime, but the runtime connection is " +
-                $"{client.Connection.GetType().Name}; refusing to start.");
+                "SEC-02: live --host squad runs only on the bundled runtime (null Connection, no runtime-override " +
+                $"variables), but the runtime connection is {client.Connection.GetType().Name}; refusing to start.");
+        if (overrides.Count > 0)
+            throw new InvalidOperationException(
+                "SEC-02: live --host squad runs only on the bundled runtime, but " + string.Join(", ", overrides) +
+                " is set, so a null Connection would not mean the bundled runtime; refusing to start.");
         onChecked();
     };
 
@@ -167,7 +202,8 @@ internal static class LaunchGuard
         var lines = text.Split('\n');
         if (!lines[0].StartsWith("#!", StringComparison.Ordinal) || !lines.Any(l => l.Trim() == RecorderMarker))
             throw new ArgumentException($"--cli is not a Spike A fake recorder (needs a #! line and '{RecorderMarker}'): {real}");
-        var body = string.Join('\n', lines.Skip(1).Where(l => l.Trim() != RecorderMarker));
+        // Line 0 (the #! line) is checked too: a `#!/.../copilot` shebang would start a real runtime.
+        var body = string.Join('\n', lines.Where(l => l.Trim() != RecorderMarker));
         if (Regex.IsMatch(body, @"copilot|\bexec\b", RegexOptions.IgnoreCase))
             throw new ArgumentException($"--cli mentions copilot or exec, so it may start a real runtime: {real}");
         return real;
@@ -200,6 +236,7 @@ internal sealed class Options
     public string Out { get; private set; } = "";
     public string Host { get; private set; } = "squad";
     public string? Cli { get; private set; }
+    public string Case { get; private set; } = "allow-all";
     public int HoldSeconds { get; private set; } = 300;
     public int TimeoutMinutes { get; private set; } = 40;
 
@@ -217,6 +254,7 @@ internal sealed class Options
                 case "--out": o.Out = Path.GetFullPath(v); i++; break;
                 case "--host": o.Host = v; i++; break;
                 case "--cli": o.Cli = v; i++; break;
+                case "--case": o.Case = v; i++; break;
                 case "--hold": o.HoldSeconds = int.Parse(v); i++; break;
                 case "--timeout-minutes": o.TimeoutMinutes = int.Parse(v); i++; break;
                 default: throw new ArgumentException($"unknown option {args[i]}");
@@ -447,10 +485,10 @@ internal static class Payload
     public static JsonObject Connection(CopilotClientOptions c)
     {
         var conn = c.Connection;
-        var o = new JsonObject { ["connectionType"] = conn?.GetType().Name ?? "null (SDK default: stdio, bundled runtime)" };
+        var o = new JsonObject { ["connectionType"] = conn?.GetType().Name ?? "null (SDK default: stdio, bundled runtime unless COPILOT_CLI_PATH or COPILOT_SDK_DEFAULT_CONNECTION is set)" };
         if (conn is ChildProcessRuntimeConnection cp)
         {
-            o["path"] = cp.Path ?? "null (bundled runtime)";
+            o["path"] = cp.Path ?? "null (bundled runtime unless COPILOT_CLI_PATH is set)";
             o["args"] = new JsonArray((cp.Args ?? []).Select(a => (JsonNode?)JsonValue.Create(a)).ToArray());
         }
         o["mode"] = c.Mode.ToString();
@@ -592,7 +630,8 @@ internal static class Live
         var connectionChecked = false;
         var options = new SquadAgentOptions
         {
-            // CliPath is always null here: the SDK's bundled runtime. A full Copilot CLI path makes
+            // CliPath is always null here: the SDK's bundled runtime, provided COPILOT_CLI_PATH and
+            // COPILOT_SDK_DEFAULT_CONNECTION are unset (the hook refuses otherwise). A full Copilot CLI path makes
             // Squad.Agents.AI add --allow-all to the runtime connection (see probe-launch). --cli with
             // --host squad is refused in RunAsync, and the hook below re-checks what Squad produced.
             CliPath = null,
@@ -738,57 +777,92 @@ internal static class ProbeLaunch
 }
 
 /// <summary>
-/// Proves the `live --host squad` connection hook against a fake recorder, without a live session:
-/// Squad.Agents.AI is given the recorder as CliPath (so it injects --allow-all), with exactly the
-/// ConfigureCopilotClient hook that `live` uses. PASS means the hook threw naming the flag and the
-/// recorder never ran (it writes argv.txt next to itself when started).
+/// Proves the `live --host squad` connection hook against a fake recorder, without a live session.
+/// Case allow-all (default): Squad.Agents.AI is given the recorder as CliPath (so it injects
+/// --allow-all), with exactly the ConfigureCopilotClient hook that `live` uses. PASS means the hook
+/// threw naming the flag and the recorder never ran (it writes argv.txt next to itself when started).
+/// Case runtime-env: CliPath is null, as in `live`, and the caller sets COPILOT_CLI_PATH or
+/// COPILOT_SDK_DEFAULT_CONNECTION in this process's environment only. The agent is constructed (which
+/// runs the hook) but no session is ever created, so no runtime can start even if the hook passed.
+/// PASS means the hook threw naming every variable that is set, the recorder never ran and no child
+/// process exists. Case options-env: as runtime-env, but COPILOT_CLI_PATH (pointing at the recorder)
+/// is put into CopilotClientOptions.Environment just before the same hook runs.
 /// </summary>
 internal static class GuardSelfTest
 {
     public static async Task<int> RunAsync(Options o)
     {
+        if (o.Case is not ("allow-all" or "runtime-env" or "options-env")) throw new ArgumentException($"unknown case {o.Case}");
         var recorder = LaunchGuard.RequireRecorder(o.Cli);
         LaunchGuard.RequireDisposable(o.Project, null);
         Directory.CreateDirectory(o.Out);
-        using var log = new Log(Path.Combine(o.Out, "guard-selftest.jsonl"));
+        using var log = new Log(Path.Combine(o.Out, $"guard-selftest-{o.Case}.jsonl"));
         var argvFile = Path.Combine(Path.GetDirectoryName(recorder)!, "argv.txt");
         File.Delete(argvFile);
 
+        // Names only: which override variables are set in this process. Values are never read.
+        var setVariables = LaunchGuard.RuntimeOverrideVariables
+            .Where(n => System.Environment.GetEnvironmentVariable(n) is not null).ToList();
+        if (o.Case == "options-env" && !setVariables.Contains("COPILOT_CLI_PATH")) setVariables.Add("COPILOT_CLI_PATH");
+        log.Write("selftest.start", new JsonObject
+        {
+            ["case"] = o.Case,
+            ["overrideVariablesSet"] = new JsonArray(setVariables.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()),
+        });
+
         var hookCompleted = false;
         Exception? caught = null;
+        JsonArray? children = null;
         try
         {
+            var hook = LaunchGuard.SquadClientHook(log, () => hookCompleted = true);
             var options = new SquadAgentOptions
             {
-                CliPath = recorder,
-                ConfigureCopilotClient = LaunchGuard.SquadClientHook(log, () => hookCompleted = true),
+                CliPath = o.Case == "allow-all" ? recorder : null,
+                ConfigureCopilotClient = o.Case != "options-env" ? hook : client =>
+                {
+                    client.Environment = new Dictionary<string, string> { ["COPILOT_CLI_PATH"] = recorder };
+                    hook(client);
+                },
                 ConfigureSession = s => s.OnPermissionRequest = (_, _) => Task.FromResult(PermissionDecision.Reject("selftest")),
             };
             await using var agent = new SquadAgent(o.Project, options);
             log.Write("selftest.UNEXPECTED-agent-constructed");
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            await agent.CreateSessionAsync(cts.Token);
-            log.Write("selftest.UNEXPECTED-session-created");
+            children = Procs.Descendants();
+            if (o.Case == "allow-all")
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await agent.CreateSessionAsync(cts.Token);
+                log.Write("selftest.UNEXPECTED-session-created");
+            }
         }
         catch (Exception ex)
         {
             caught = ex;
         }
+        children ??= Procs.Descendants();
+        // The /bin/ps that Procs.Descendants starts lists itself; it is not a runtime.
+        var others = children.Where(c => c?["args"]?.GetValue<string>().StartsWith("/bin/ps ", StringComparison.Ordinal) != true).ToList();
 
         var chain = new List<string>();
         for (var e = caught; e is not null; e = e.InnerException) chain.Add($"{e.GetType().Name}: {e.Message}");
-        var refusedForFlag = chain.Any(m => m.Contains("SEC-02", StringComparison.Ordinal) && m.Contains("--allow-all", StringComparison.Ordinal));
+        var refused = o.Case == "allow-all"
+            ? chain.Any(m => m.Contains("SEC-02", StringComparison.Ordinal) && m.Contains("--allow-all", StringComparison.Ordinal))
+            : setVariables.Count > 0 && chain.Any(m => m.Contains("SEC-02", StringComparison.Ordinal) &&
+                setVariables.All(n => m.Contains(n, StringComparison.Ordinal)));
         var recorderRan = File.Exists(argvFile);
-        var pass = refusedForFlag && !hookCompleted && !recorderRan;
+        var pass = refused && !hookCompleted && !recorderRan && others.Count == 0;
         log.Write("selftest.result", new JsonObject
         {
+            ["case"] = o.Case,
             ["exceptionChain"] = new JsonArray(chain.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()),
-            ["refusedForForbiddenFlag"] = refusedForFlag,
+            ["refused"] = refused,
             ["hookCompleted"] = hookCompleted,
             ["recorderRan"] = recorderRan,
+            ["childProcesses"] = new JsonArray(others.Select(c => c?.DeepClone()).ToArray()),
             ["pass"] = pass,
         });
-        Console.WriteLine(pass ? "guard-selftest PASS" : "guard-selftest FAIL");
+        Console.WriteLine(pass ? $"guard-selftest {o.Case} PASS" : $"guard-selftest {o.Case} FAIL");
         return pass ? 0 : 1;
     }
 }
