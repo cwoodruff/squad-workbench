@@ -5,7 +5,7 @@ internal static class RepositoryLayout
 {
     private const string SolutionFileName = "Workbench.sln";
 
-      public static string Root { get; }   =  FindRoot();
+    public static string Root { get; } = FindRoot();
 
     public static string PathOf(params string[] relativeSegments) =>
         Path.Combine([Root, .. relativeSegments]);
