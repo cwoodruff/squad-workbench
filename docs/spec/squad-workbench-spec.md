@@ -1398,6 +1398,7 @@ The first real adapter behind `ISessionRuntime`, built on the runtime chosen in 
 
 - [ ] A live local test starts a session in a disposable repository and receives output
 - [ ] A test inspects the launch arguments and fails if any permission-opening flag is present
+- [ ] The agent process is started without a shell, proven by a test that inspects the launch
 - [ ] The architecture test confirms no SDK type leaks outside the adapter
 
 ### [WB-025] Map runtime events to transcript entries with a bounded buffer
@@ -2041,6 +2042,8 @@ Health and doctor both run the `squad` command. Finding and starting it safely i
 - [ ] A hanging fake `squad` is ended at the timeout with no process left
 - [ ] Token-like environment variables are absent from the child environment, proven by test
 - [ ] On Windows with only a shim present the result is "unavailable" with a reason, not an execution
+- [ ] No shell is used on any system. Arguments containing shell metacharacters are passed literally and cause no side effect, proven by test
+- [ ] An executable planted in the working directory or in a relative PATH entry is not executed, proven by test
 
 ### [WB-050] Run and parse Squad health
 
@@ -2068,6 +2071,7 @@ Squad 2.0 health is the app's source for check results and for resolved paths. s
 - [ ] Every health fixture from WB-014 parses to the expected result
 - [ ] A report with a made-up status still renders, with that check shown as unknown
 - [ ] Session start time is unaffected when `squad` hangs
+- [ ] Health diagnostics and messages containing local paths are shown locally only and never written to anything that leaves the machine, proven by test
 
 ### [WB-051] Read Squad configuration: models, profile, hosts and backend
 
@@ -2075,7 +2079,7 @@ Squad 2.0 health is the app's source for check results and for resolved paths. s
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:squad`, `area:core`
 - Owner role: core
 - Depends on: WB-014, WB-023
-- Spec refs: 2.14, FR-15, FR-17, FR-18
+- Spec refs: 2.14, FR-15, FR-17, FR-18, SEC-11
 
 **Context**
 
@@ -2088,12 +2092,14 @@ The model summary, host list and backend label all come from `.squad/config.json
 - [ ] Ignore unrecognized values without echoing them
 - [ ] Expose a typed, read-only view
 - [ ] Never throw on a malformed file. Report it as unreadable
+- [ ] Validate model names against the pattern in SEC-11 before they are shown or used, and ignore invalid ones with a warning
 
 **Acceptance criteria**
 
 - [ ] All config fixtures parse to the expected view
 - [ ] A malformed config yields "unreadable" and the rest of the Squad tab still works
 - [ ] An unknown `maxCategory` is not shown
+- [ ] A model name that fails the SEC-11 pattern is neither shown nor used, and a warning is recorded, proven by test
 
 ### [WB-052] Parse the team roster from the capabilities block or team.md
 
@@ -2101,7 +2107,7 @@ The model summary, host list and backend label all come from `.squad/config.json
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:squad`, `area:core`
 - Owner role: core
 - Depends on: WB-014, WB-023
-- Spec refs: 2.14, FR-13
+- Spec refs: 2.14, FR-13, SEC-11
 
 **Context**
 
@@ -2114,12 +2120,14 @@ Squad derives the authoritative roster into a generated block. The app prefers i
 - [ ] Parse the roster table in `team.md` by header names, not column positions
 - [ ] Record which source produced the roster
 - [ ] Tolerate both line ending styles
+- [ ] Validate member names against the pattern in SEC-11 and refuse invalid ones
 
 **Acceptance criteria**
 
 - [ ] Complete, pending and malformed block fixtures each behave as specified
 - [ ] A `team.md` with reordered or extra columns still parses
 - [ ] The roster source is exposed for the UI
+- [ ] A member name that fails the SEC-11 pattern is refused, proven by a test that includes a traversal name such as `../../.ssh`
 
 ### [WB-053] Provide Squad documents by name with confinement
 
