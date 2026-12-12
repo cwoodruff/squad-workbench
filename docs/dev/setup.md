@@ -26,6 +26,8 @@ You can build the app, run it and run the CI test suite with only Git and the .N
 
 Install everything for your operating system, then open a new terminal so `PATH` changes take effect.
 
+A few commands below download an install script and run it straight away. Read [About the install scripts](#about-the-install-scripts) before you use one of them.
+
 ### macOS
 
 The commands below use [Homebrew](https://brew.sh).
@@ -51,7 +53,7 @@ npm install -g @bradygaster/squad-cli
 # GitHub Copilot CLI (npm needs Node.js 22 or later)
 npm install -g @github/copilot
 
-# Claude Code
+# Claude Code (the curl line runs a remote script; see "About the install scripts")
 curl -fsSL https://claude.ai/install.sh | bash
 # or: brew install --cask claude-code
 ```
@@ -83,7 +85,7 @@ npm install -g @bradygaster/squad-cli
 npm install -g @github/copilot
 # or: winget install GitHub.Copilot
 
-# Claude Code
+# Claude Code (the irm line runs a remote script; see "About the install scripts")
 irm https://claude.ai/install.ps1 | iex
 # or: winget install Anthropic.ClaudeCode
 ```
@@ -114,9 +116,9 @@ npm install -g @bradygaster/squad-cli
 
 # GitHub Copilot CLI
 npm install -g @github/copilot
-# or: curl -fsSL https://gh.io/copilot-install | bash
+# or: curl -fsSL https://gh.io/copilot-install | bash   (runs a remote script; see "About the install scripts")
 
-# Claude Code
+# Claude Code (the curl line runs a remote script; see "About the install scripts")
 curl -fsSL https://claude.ai/install.sh | bash
 # or the apt, dnf or apk repositories: https://code.claude.com/docs/en/setup
 ```
@@ -125,11 +127,11 @@ To run the app itself on Linux you need a graphical desktop session. Building an
 
 ### Check the .NET SDK version (all systems)
 
-Run `dotnet --list-sdks`. You need a 10.0 SDK at 10.0.402 or later (feature band 4xx or higher). An installer or package can give you an older 10.0 feature band, such as 10.0.1xx. If so, install the version that `global.json` asks for with Microsoft's install script, run from the repository root after you clone it (step 4):
+Run `dotnet --list-sdks`. You need a 10.0 SDK at 10.0.402 or later (feature band 4xx or higher). An installer or package can give you an older 10.0 feature band, such as 10.0.1xx. If so, install the version that `global.json` asks for with Microsoft's install script, run from the repository root after you clone it (step 4). See [About the install scripts](#about-the-install-scripts) first.
 
 ```sh
 # macOS, Linux: installs to ~/.dotnet
-curl -sSL https://dot.net/v1/dotnet-install.sh -o dotnet-install.sh
+curl -fsSL https://dot.net/v1/dotnet-install.sh -o dotnet-install.sh
 bash dotnet-install.sh --jsonfile global.json
 rm dotnet-install.sh
 ```
@@ -142,6 +144,20 @@ Remove-Item dotnet-install.ps1
 ```
 
 The script does not change your permanent `PATH`. Add the install folder to `PATH` and set `DOTNET_ROOT` to it in your shell profile or user environment variables, as described in [the script's documentation](https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script#set-environment-variables). The prerequisite check in step 4 tells you whether the SDK it finds satisfies `global.json`.
+
+### About the install scripts
+
+Some commands in this step download a script from the vendor and run it as-is, with your user's permissions, without a chance to read it first:
+
+- `curl -fsSL https://claude.ai/install.sh | bash` and `irm https://claude.ai/install.ps1 | iex` (Claude Code)
+- `curl -fsSL https://gh.io/copilot-install | bash` (GitHub Copilot CLI)
+- `dotnet-install.sh` and `dotnet-install.ps1` (.NET SDK fallback above)
+
+These are the vendors' documented install commands, and the URLs are the vendors' own. If you prefer not to run a remote script, use the package-manager route listed next to each one: Homebrew, WinGet, npm, or the apt and dnf repositories. Those install signed or checksummed packages through a tool you already trust. If you do use a script, you can download it, read it, and then run the local copy, as the .NET fallback does.
+
+`curl -fsSL` makes `curl` fail on an HTTP error instead of passing an error page to the shell (`-f`), print nothing but errors (`-sS`), and follow redirects (`-L`).
+
+`powershell -ExecutionPolicy Bypass -File .\dotnet-install.ps1` turns off PowerShell's script execution policy check for that one run only; it does not change your policy setting. It is used there because the default policy on Windows client (`Restricted`) runs no scripts at all, and `RemoteSigned` blocks an unsigned script marked as downloaded from the internet. The same applies to the prerequisite check in step 4 when you run it with Windows PowerShell 5.1.
 
 ## 2. Sign in
 
@@ -267,7 +283,7 @@ If you run the tests from inside a sandboxed agent session (for example the Clau
 - Side-effect acceptance tests are **local only**. A real agent is asked to create a marker file; allow must create it and deny must not. They need the GitHub Copilot CLI, signed in with a Copilot entitlement, and they spend Copilot usage, so they cannot run in CI.
 - Manual smoke tests (a full approval cycle on each supported system) are local and run once per release.
 
-Any test that needs Copilot or the Squad CLI is tagged and excluded from CI (section 2.15). The tag and the command to include or exclude those tests are defined by the CI work in [WB-004](https://github.com/cwoodruff/squad-workbench/issues/4); this guide will name them once that lands. No such tests exist yet.
+Any test that needs Copilot or the Squad CLI is tagged and excluded from CI (section 2.15). The tag is the xUnit trait `Category=Live`, and CI skips it with `--filter-not-trait "Category=Live"`; see [CONTRIBUTING.md, "Live tests"](../../CONTRIBUTING.md#live-tests) for how to tag such a test.
 
 Live agent runs happen only in disposable test repositories, never in this repository's working tree ([working agreement 10](../spec/squad-workbench-spec.md#218-working-agreements)). A helper script for creating those repositories is planned in WB-006.
 
