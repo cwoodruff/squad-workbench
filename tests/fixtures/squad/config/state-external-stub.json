@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "stateBackend": "external-stub",
+  "clients": [
+    "copilot"
+  ]
+}

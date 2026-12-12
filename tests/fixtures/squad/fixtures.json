@@ -88,6 +88,21 @@
       "exitCode": 1
     },
     {
+      "path": "health/state-external-stub.json",
+      "squadVersion": "2.0.0",
+      "variant": "plain",
+      "commands": [
+        "scripts/disposable-repo.sh create plain",
+        "squad init --client copilot --state-backend external-stub --no-vscode-default",
+        "squad cast --name Ripley --role lead",
+        "squad cast --name Parker --role backend",
+        "squad cast --name Kane --role tester",
+        "squad health --json"
+      ],
+      "handEdits": [],
+      "exitCode": 0
+    },
+    {
       "path": "health/linked.json",
       "squadVersion": "2.0.0",
       "variant": "linked",
@@ -130,6 +145,19 @@
       "handEdits": []
     },
     {
+      "path": "config/state-external-stub.json",
+      "squadVersion": "2.0.0",
+      "variant": "plain",
+      "commands": [
+        "scripts/disposable-repo.sh create plain",
+        "squad init --client copilot --state-backend external-stub --no-vscode-default",
+        "squad cast --name Ripley --role lead",
+        "squad cast --name Parker --role backend",
+        "squad cast --name Kane --role tester"
+      ],
+      "handEdits": []
+    },
+    {
       "path": "config/clients.json",
       "squadVersion": "2.0.0",
       "variant": "copilot",
@@ -152,7 +180,7 @@
       "squadVersion": "2.0.0",
       "variant": "copilot",
       "commands": ["(state of config/models.json)", "add \"modelProfile\": \"balanced\" to .squad/config.json"],
-      "handEdits": [".squad/config.json: modelProfile added; Squad 2.0.0 has no CLI command that writes it"]
+      "handEdits": [".squad/config.json: modelProfile added; no Squad 2.0.0 CLI command writes it, the SDK reads it"]
     },
     {
       "path": "config/economy-legacy.json",
@@ -166,14 +194,14 @@
       "squadVersion": "2.0.0",
       "variant": "copilot",
       "commands": ["(state of config/clients.json)", "add \"costPolicy\": { \"maxCategory\": \"versatile\" } to .squad/config.json"],
-      "handEdits": [".squad/config.json: costPolicy added; Squad 2.0.0 has no CLI command that writes it"]
+      "handEdits": [".squad/config.json: costPolicy added; no Squad 2.0.0 CLI command writes it, the SDK reads it"]
     },
     {
       "path": "config/cost-policy-nested.json",
       "squadVersion": "2.0.0",
       "variant": "copilot",
       "commands": ["(state of config/clients.json)", "add \"models\": { \"costPolicy\": { \"maxCategory\": \"lightweight\" } } to .squad/config.json"],
-      "handEdits": [".squad/config.json: models.costPolicy added; Squad 2.0.0 has no CLI command that writes it"]
+      "handEdits": [".squad/config.json: models.costPolicy added; no Squad 2.0.0 CLI command writes it, the SDK reads it"]
     },
     {
       "path": "config/linked-project.json",
@@ -248,6 +276,19 @@
       "squadVersion": "2.0.0",
       "variant": "linked",
       "commands": ["(state of health/linked.json)", "copy team/.squad/team.md"],
+      "handEdits": []
+    },
+    {
+      "path": "linked/project/.github/agents/squad.agent.md",
+      "squadVersion": "2.0.0",
+      "variant": "linked",
+      "commands": [
+        "scripts/disposable-repo.sh create linked",
+        "(in team/) squad cast --name Ripley --role lead",
+        "(in team/) squad cast --name Kane --role tester",
+        "(in project/) squad client sync",
+        "copy project/.github/agents/squad.agent.md"
+      ],
       "handEdits": []
     },
     {

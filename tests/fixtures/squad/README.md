@@ -29,6 +29,7 @@ All files: Squad 2.0.0.
 | `health/state-local.json` | fail | state-backend `pass` (configured) | 1 | `create plain`, then `squad init --client copilot --state-backend local --no-vscode-default` |
 | `health/state-orphan.json` | fail | state-backend `pass`, `metadata.stateBackend` `orphan` | 1 | `create orphan` |
 | `health/state-two-layer.json` | fail | state-backend `pass`, `metadata.stateBackend` `two-layer` | 1 | `create two-layer` |
+| `health/state-external-stub.json` | pass | state-backend `pass` ("Configured external-stub state backend is reachable") but `metadata.stateBackend` `local` | 0 | `create plain`, then `squad init --client copilot --state-backend external-stub --no-vscode-default`, then `squad cast` Ripley (lead), Parker (backend), Kane (tester) |
 | `health/linked.json` | pass | none besides `skip` | 0 | `create linked`, `squad cast` Ripley and Kane in `team/`, `squad client sync` in `project/`, health run in `project/` |
 
 ### Configuration (`.squad/config.json`)
@@ -39,6 +40,7 @@ All files: Squad 2.0.0.
 | `config/state-local.json` | `stateBackend: local` | `squad init --client copilot --state-backend local` |
 | `config/state-orphan.json` | `stateBackend: orphan` | `create orphan` (`--state-backend orphan`) |
 | `config/state-two-layer.json` | `stateBackend: two-layer` | `create two-layer` (`--state-backend two-layer`) |
+| `config/state-external-stub.json` | `stateBackend: external-stub` | `squad init --client copilot --state-backend external-stub` (unchanged by the three casts) |
 | `config/clients.json` | `clients: [copilot, claude]` | `squad client add claude` |
 | `config/models.json` | `defaultModel`, `agentModelOverrides` | `squad config model claude-sonnet-5.5`, `squad config model claude-opus-5.5 --agent kane` |
 | `config/model-profile.json` | `modelProfile: balanced` plus the keys above | **Hand edit**: Squad 2.0.0 has no CLI command that writes `modelProfile` (the SDK's `writeModelProfile` has no CLI caller) |
@@ -47,7 +49,7 @@ All files: Squad 2.0.0.
 | `config/cost-policy-nested.json` | `models.costPolicy.maxCategory: lightweight` | **Hand edit**: no CLI command writes `models.costPolicy` |
 | `config/linked-project.json` | `teamRoot: "../team"`, `projectKey: null` | `create linked` (`squad init --mode remote <team>`) |
 
-After each hand edit `squad health --json` still exited 0, so Squad 2.0.0 accepted the file.
+No Squad 2.0.0 CLI command writes `modelProfile` or `costPolicy` (flat or nested); the SDK reads them. These three files show the shape the SDK reads, not a file any CLI command produced.
 
 ### Capabilities blocks (`.github/agents/squad.agent.md`)
 
@@ -74,6 +76,7 @@ Both are full files, so a parser can be tested on finding the block inside the r
 | `linked/project/.squad/config.json` | The project's config with `teamRoot: "../team"` |
 | `linked/team/.squad/config.json` | The team repository's own config |
 | `linked/team/.squad/team.md` | The team's roster (Ripley, Kane) |
+| `linked/project/.github/agents/squad.agent.md` | The project's own agent file after the team was cast (Ripley, Kane in `team/`) and after `squad client sync` in `project/`. Its block is still `<!-- squad:capabilities schema=1 specialists=0 taskTypes=0 hints=0 -->`, while the team repository's own file at the same point reads `specialists=2 taskTypes=2 hints=2` |
 | `linked/health-before-cast.json` | Health from `project/` before the team was cast (exit 1) |
 
 ## What the captures showed
@@ -83,8 +86,10 @@ Both are full files, so a parser can be tested on finding the block inside the r
 - `info` in 2.0.0 comes only from the `team` check: an optional built-in (`rai`, `fact-checker`) has an `agents/<id>` directory but no row in `team.md`. `squad cast` adds those rows itself, so a CLI-only project never shows `info` without the edit above.
 - `warn` comes from `routing` (duplicate or conflicting work types) or from `registry-charters` (a charter without the 2.0 `## Identity` block). The routing case is captured. The charter case was tried by renaming the `## Identity` heading and still reported `pass`, so no charter `warn` fixture exists.
 - With `info` or `warn` the top-level status stays `pass` and the exit code is 0.
+- `external-stub` is accepted by `squad init --state-backend external-stub` and written to `config.json` as `"stateBackend": "external-stub"`, although `squad init --help` lists only `local|orphan|two-layer`. Health then reports a mismatch: the `state-backend` check message names the configured backend ("Configured external-stub state backend is reachable") while `metadata.stateBackend` is `local` (`health/state-external-stub.json`). Read the configured backend from `config.json` or the check message, not only from the metadata, when they disagree.
+- Legacy `external` normalises to `external-stub`: `squad init --state-backend external` writes `"stateBackend": "external-stub"`, and a `config.json` edited to `"stateBackend": "external"` gives the same health report (check message names `external-stub`, metadata `local`). Neither of these was kept as a fixture; they differ from the captured files only as described.
 - `orphan` and `two-layer` init create a `squad-state` branch and report `metadata.stateBackend` accordingly. A linked project reports `metadata.stateBackend: local` and resolves `resolvedTeamRoot` and `resolvedSquadDir` to the team repository.
-- A linked project has no `team.md`, `routing.md`, `agents/` or `casting/` of its own (see `linked/tree.txt`), matching spec 2.14. Its own `squad.agent.md` kept `specialists=0` after the team was cast, even after `squad client sync`, so the project's capabilities block can be stale for a linked team.
+- A linked project has no `team.md`, `routing.md`, `agents/` or `casting/` of its own (see `linked/tree.txt`), matching spec 2.14. Its own `squad.agent.md` kept `specialists=0` after the team was cast, even after `squad client sync` (`linked/project/.github/agents/squad.agent.md`), so the project's capabilities block can be stale for a linked team: `specialists=0` there does not mean the team is empty.
 
 ## Not captured
 
