@@ -1,0 +1,63 @@
+{
+  "schema": "squad-agent-provenance/v1",
+  "schema_version": 1,
+  "revision": 7,
+  "generated_at": "2026-12-12T17:50:20.448Z",
+  "agents": {
+    "ripley": {
+      "display_name": "Ripley",
+      "persistent_name": "Ripley",
+      "role": "Lead / Architect",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-12T17:50:19.487Z",
+      "updated_at": "2026-12-12T17:50:19.487Z"
+    },
+    "parker": {
+      "display_name": "Parker",
+      "persistent_name": "Parker",
+      "role": "Core Engineer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-12T17:50:19.672Z",
+      "updated_at": "2026-12-12T17:50:19.672Z"
+    },
+    "lambert": {
+      "display_name": "Lambert",
+      "persistent_name": "Lambert",
+      "role": "UI Engineer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-12T17:50:19.862Z",
+      "updated_at": "2026-12-12T17:50:19.862Z"
+    },
+    "brett": {
+      "display_name": "Brett",
+      "persistent_name": "Brett",
+      "role": "Platform Engineer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-12T17:50:20.052Z",
+      "updated_at": "2026-12-12T17:50:20.052Z"
+    },
+    "kane": {
+      "display_name": "Kane",
+      "persistent_name": "Kane",
+      "role": "Test Engineer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-12T17:50:20.226Z",
+      "updated_at": "2026-12-12T17:50:20.226Z"
+    },
+    "bishop": {
+      "display_name": "Bishop",
+      "persistent_name": "Bishop",
+      "role": "Security Reviewer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-12T17:50:20.448Z",
+      "updated_at": "2026-12-12T17:50:20.448Z"
+    }
+  },
+  "transaction_id": "79101f64-0eef-47df-b278-d86297f0727d"
+}
