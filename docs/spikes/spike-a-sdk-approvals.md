@@ -43,7 +43,7 @@ For 2.17 ("exact versions pinned by the Spike A result"): `Squad.Agents.AI` **[2
 
 ## What was run
 
-The console program (`SpikeA live`) creates a `SquadAgent` for a disposable project and replaces the permission handler through `SquadAgentOptions.ConfigureSession`. It then sends one prompt asking for one exact shell command or two. It leaves `CliPath` unset, so the SDK's bundled runtime is used. The permission handler is a test harness:
+The console program (`SpikeA live`) creates a `SquadAgent` for a disposable project and replaces the permission handler through `SquadAgentOptions.ConfigureSession`. It then sends one prompt asking for one exact shell command or two. It leaves `CliPath` unset, so the SDK's bundled runtime is used (provided `COPILOT_CLI_PATH` and `COPILOT_SDK_DEFAULT_CONNECTION` are unset; see section 8). The permission handler is a test harness:
 
 - It logs every request in full (`request-NN.json`, `run.jsonl`).
 - It holds every request for 300 seconds.
@@ -83,7 +83,7 @@ See "Packages read from NuGet" above.
 - The handler signature is `Func<PermissionRequest, PermissionInvocation, Task<PermissionDecision>>`. `PermissionDecision` and `PermissionRequestWrite.ResolvedPath` raise GHCP001 (experimental). The spike suppresses GHCP001 in its project file.
 - Bundled runtime launch: the SDK starts a child process with no shell, using an absolute path and an argument list:
   `<spike-bin>/runtimes/osx-arm64/native/copilot-runtime --headless --no-auto-update --stdio`
-  This was captured from `ps` while a request was pending, 7 times over 5 runs, with no other descendants. `CopilotClientOptions.Connection` was `null` (the SDK default) and `SquadAgentOptions.CliArgs` was empty before and after the agent was constructed. For SEC-04 that means the SDK owns the executable path and the argument list. WB-024 has to rely on the SDK for it and can check it only by watching the process, as here.
+  This was captured from `ps` while a request was pending, 7 times over 5 runs, with no other descendants. `CopilotClientOptions.Connection` was `null` (the SDK default) and `SquadAgentOptions.CliArgs` was empty before and after the agent was constructed. A `null` `Connection` selects the bundled runtime only while `COPILOT_CLI_PATH` and `COPILOT_SDK_DEFAULT_CONNECTION` are unset (see the trust model in section 8); that the bundled runtime actually ran is shown by the `ps` capture above, not by the `null`. For SEC-04 that means the SDK owns the executable path and the argument list. WB-024 has to rely on the SDK for it and can check it only by watching the process, as here.
 
 ### 3-5. Hold, allow, repeat and deny
 
@@ -109,7 +109,12 @@ Shell request (`kind: "shell"`, CLR type `PermissionRequestShell`, see `marker-a
 
 URL request (`kind: "url"`, `PermissionRequestUrl`, see `url-allow.01.url.request.json`): `url: "https://example.com/"`, `intention`, `toolCallId`. The `curl` command produced this request first and the `shell` request second, with the same `toolCallId`. Both have to be approved for the command to run.
 
-`PermissionInvocation` carries `SessionId`, `ManagedSettingsEnabled: false`, `AssistedApprovalAssessment: { status: "not-run", reason: "inactive" }`, and, for `shell` requests, `PromptRequest`. `PromptRequest` is the UI-oriented copy (`kind: "commands"`, `fullCommandText`, `intention`, `toolCallId`). Its `canOfferSessionApproval` and `commandIdentifiers` vary: in the four echo fixtures (`marker-allow.01`, `marker-deny.01`, `outside-allow.01`, `outside-url-deny.01`) they are `false` and `[]`, but in `url-allow.02.shell.request.json` (the `curl` command) they are `true` and `["curl"]`. The two `url` fixtures have no `PromptRequest`. The adapter must not rely on `PromptRequest.canOfferSessionApproval` being `false`; SEC-01 (limit 4) applies whatever it says.
+`PermissionInvocation` carries `SessionId`, `ManagedSettingsEnabled: false`, `AssistedApprovalAssessment: { status: "not-run", reason: "inactive" }` and `PromptRequest`, the UI-oriented copy of the request. Its shape depends on the kind:
+
+- `shell` requests: `PromptRequest` is `{ kind: "commands", fullCommandText, intention, toolCallId, canOfferSessionApproval, commandIdentifiers }`. Its `canOfferSessionApproval` and `commandIdentifiers` vary: in the four echo fixtures (`marker-allow.01`, `marker-deny.01`, `outside-allow.01`, `outside-url-deny.01`) they are `false` and `[]`, but in `url-allow.02.shell.request.json` (the `curl` command) they are `true` and `["curl"]`.
+- `url` requests: both `url` fixtures (`url-allow.01.url.request.json`, `outside-url-deny.02.url.request.json`) have a `PromptRequest` `{ kind: "url", intention, toolCallId, url }`. It has no `canOfferSessionApproval` and no `commandIdentifiers`.
+
+The adapter must not rely on `PromptRequest.canOfferSessionApproval` being `false`, or on its absence; SEC-01 (limit 4) applies whatever it says.
 
 Fixture coverage by kind (the layout PR #120 proposes): **execute** (`shell`) and **URL fetch** (`url`) were captured. **File write: none.** In every planned run the marker append and the outside write arrived as one `shell` request with `hasWriteFileRedirection: true`, not as a `write` request, because the prompts asked for shell commands. No extra live run was added to force a `write` request. The SDK type `PermissionRequestWrite` exists (`fileName`, `diff`, `newFileContents`, `resolvedPath`, …), but no live payload for it was captured. The closest captured file-write payloads are `marker-allow.01.shell.request.json` and `outside-allow.01.shell.request.json`. WB-014 or WB-046 can capture a real `write` request in a run it already needs.
 
@@ -136,6 +141,13 @@ Trust model of that download, as the SDK 1.0.29 build targets implement it (WB-0
 - `COPILOT_CLI_DOWNLOAD_BASE_URL` (environment) or the MSBuild property `CopilotCliReleaseBaseUrl` redirects **both** the archive and the checksum file. Anyone who can set either during a build chooses the runtime binary and the hash it is checked against.
 - The extracted runtime is cached under `obj/`. A later build trusts that cache because a completion marker file exists; it does not re-verify the hash.
 - NuGet lock files (`packages.lock.json`) cover the packages, not this download. A lock file does not pin the runtime binary.
+
+The build is not the only point where the runtime can be swapped. At run time, SDK 1.0.29 can start a different executable even though `CopilotClientOptions.Connection` is `null` and `CliPath` is unset:
+
+- `CopilotClient` reads `COPILOT_CLI_PATH`, from the connection's environment, then `CopilotClientOptions.Environment`, then the process environment, and starts that executable instead of the bundled runtime.
+- `CopilotClient.ResolveDefaultConnection`, which picks the transport when `Connection` is `null`, honours `COPILOT_SDK_DEFAULT_CONNECTION` (`inprocess` or `stdio`).
+
+So "`Connection` is `null`" means "the bundled runtime" only while both variables are unset. Anyone who can set either in the host's environment, or in `CopilotClientOptions.Environment`, chooses what runs, and what runs is not checked against any hash. Statements in this document that a `null` `Connection` means the bundled runtime carry that condition.
 
 **Full Copilot CLI through `Squad.Agents.AI` (not run live, on purpose):** with `CliPath` pointing at a fake recorder, the process received
 `--allow-all --agent squad --headless --no-auto-update --stdio`.
@@ -165,19 +177,20 @@ WB-011 should raise a `spec-change` PR to update these rows (ADR-0004 states tha
 
 The evidence that no live session received a permission-opening flag is what was observed, not the harness's argument check:
 
-- What `Squad.Agents.AI` actually handed the SDK (logged from `ConfigureCopilotClient`, after Squad applied its values): `Connection` = `null` (SDK default, bundled runtime, no extra arguments) in all 5 live sessions.
+- What `Squad.Agents.AI` actually handed the SDK (logged from `ConfigureCopilotClient`, after Squad applied its values): `Connection` = `null` (SDK default, no extra arguments) in all 5 live sessions. `null` selects the bundled runtime only while `COPILOT_CLI_PATH` and `COPILOT_SDK_DEFAULT_CONNECTION` are unset; the next point, not the `null`, shows which executable ran.
 - What actually ran: `copilot-runtime --headless --no-auto-update --stdio`, captured from `ps` 7 times while a request was pending. No other descendant processes existed.
 - Run 6 (full CLI, SDK only, no `Squad.Agents.AI`) built its own `Connection` with `args: ["--agent","squad"]`. The SDK adds only `--headless --no-auto-update --stdio`, as the recorder probe showed. The handshake failed before any session.
 - The only time `--allow-all` appeared anywhere was on the fake recorder script during the probes, which is how the spike proved that `Squad.Agents.AI` adds it. No real Copilot process ever received it.
 
-The `launch.args-check` entries with `forbiddenFound: []` in the run logs are **not** evidence for SEC-02 on the Squad host. That check read `SquadAgentOptions.CliArgs`, but `Squad.Agents.AI` puts `--allow-all` into `CopilotClientOptions.Connection`, so the check would have passed even if the flag had been added. The live runs were safe because `CliPath` was not set, not because of that check.
+The `launch.args-check` entries with `forbiddenFound: []` in the run logs are **not** evidence for SEC-02 on the Squad host. That check read `SquadAgentOptions.CliArgs`, but `Squad.Agents.AI` puts `--allow-all` into `CopilotClientOptions.Connection`, so the check would have passed even if the flag had been added. The live runs were safe because `CliPath` was not set and the process that started was the bundled `copilot-runtime` (the `ps` capture), not because of that check.
 
 Guards added after review (Kane's revision of PR #121; no live run was made to add or test them):
 
 - `live --host squad` refuses `--cli` before anything starts, and always sets `CliPath = null`.
 - `live --host squad` inspects `CopilotClientOptions.Connection` inside `ConfigureCopilotClient`, after Squad has applied its values. It throws if the connection's arguments contain any of `--allow-all`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` or `--yolo` (alone or with `=value`), and also if `Connection` is not `null`. If the hook never ran, the harness refuses to create a session.
+- Brett's revision (after Bishop's second review): the same hook also refuses to start when `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is set in the process environment or in `CopilotClientOptions.Environment`, because then a `null` `Connection` would not mean the bundled runtime. It checks only whether each name is present and never reads or logs a value. The hook is effectively final: after it returns, `Squad.Agents.AI` restores only `Connection` and `WorkingDirectory` (to the values it set, which the hook has already seen), so what the hook checks is what the client is built with. The same restore is why the hook cannot strip a flag from `Connection`.
 - `live --host sdk-cli` checks its own argument list and the `Connection` it builds.
-- `probe-launch` and the new `guard-selftest` run only when `--cli` resolves (every symbolic link in the path resolved) to a script under `$TMPDIR` of at most 1 KB that starts with `#!`, carries the line `# SPIKE-A-FAKE-RECORDER` and does not mention `copilot` or `exec`, and only in a project created by `scripts/disposable-repo.sh` under `$TMPDIR`. This is a tripwire against using a real CLI by mistake, not a boundary against someone who edits the script on purpose.
+- `probe-launch` and the new `guard-selftest` run only when `--cli` resolves (every symbolic link in the path resolved) to a script under `$TMPDIR` of at most 1 KB that starts with `#!`, carries the line `# SPIKE-A-FAKE-RECORDER` and does not mention `copilot` or `exec` on any line, the `#!` line included (Brett's revision; before it, a `#!/…/copilot` line passed), and only in a project created by `scripts/disposable-repo.sh` under `$TMPDIR`. This is a tripwire against using a real CLI by mistake, not a boundary against someone who edits the script on purpose.
 - The `$TMPDIR` check now resolves symbolic links in every path component, not only the last one.
 
 Proof with a fake recorder (a four-line shell script that writes its arguments to `argv.txt` and exits; no Copilot process, no credentials):
@@ -188,12 +201,16 @@ Proof with a fake recorder (a four-line shell script that writes its arguments t
 | `guard-selftest`: `SquadAgent` with the recorder as `CliPath` and the exact `ConfigureCopilotClient` hook that `live` uses | Squad injected `--allow-all` into `Connection`. The hook logged `forbiddenFound: ["--allow-all"]` and threw `InvalidOperationException: SEC-02: the runtime connection carries --allow-all; refusing to start.` during `SquadAgent` construction. The recorder did not run |
 | `probe-launch --cli /bin/echo`, a script without the marker, a `$TMPDIR` symlink to `/bin/sh`, a marked wrapper that `exec`s `copilot`, a non-disposable project | All refused before the output directory was created. The recorder did not run |
 | `probe-launch --cli <recorder> --host squad` (positive control) | Still runs, and the recorder received `--allow-all --agent squad --headless --no-auto-update --stdio`, as before |
+| `guard-selftest --case runtime-env` with `COPILOT_CLI_PATH=<recorder>`, with `COPILOT_SDK_DEFAULT_CONNECTION=stdio`, and with both, each set only in that one command's environment. `CliPath` is `null` as in `live`; the agent is constructed (which runs the hook) and no session is ever created | Each refused during `SquadAgent` construction with `SEC-02: … but <name> (process environment) is set, so a null Connection would not mean the bundled runtime; refusing to start.`, naming every variable that was set. The recorder did not run and no child process existed (Brett's revision) |
+| `guard-selftest --case options-env`: `COPILOT_CLI_PATH=<recorder>` put into `CopilotClientOptions.Environment` just before the same hook | Refused with `… COPILOT_CLI_PATH (CopilotClientOptions.Environment) is set …`. The recorder did not run (Brett's revision) |
+| `guard-selftest --case runtime-env` with neither variable set (control) | The hook completed (`hookCompleted: true`), so the self-test reports FAIL as designed. No session was created and no child process existed |
+| `guard-selftest` and `probe-launch` with a marked recorder whose first line is `#!/usr/local/bin/copilot` | Refused (`--cli mentions copilot or exec …`, exit 2) before the output directory was created (Brett's revision) |
 
 Evidence: [`tests/fixtures/runtime/copilot-sdk/launch-arguments.json`](../../tests/fixtures/runtime/copilot-sdk/launch-arguments.json), and the guard output in the PR #121 revision comment.
 
 ## Secrets and redaction
 
-The harness never reads `GitHubToken` or `Environment` and never lists process environments (`ps -o args` only). It passes every log line through a token-pattern redactor before writing. Before commit, fixture paths, session IDs and tool call IDs were replaced (see the fixture README). A check for `/Users/`, `/var/folders`, the account name and GitHub token prefixes finds nothing in the fixtures.
+The harness never reads `GitHubToken` or any environment value and never lists process environments (`ps -o args` only). The runtime-override guard only checks whether the names `COPILOT_CLI_PATH` and `COPILOT_SDK_DEFAULT_CONNECTION` are present. It passes every log line through a token-pattern redactor before writing. Before commit, fixture paths, session IDs and tool call IDs were replaced (see the fixture README). A check for `/Users/`, `/var/folders`, the account name and GitHub token prefixes finds nothing in the fixtures.
 
 ## Clean-up
 
@@ -202,7 +219,7 @@ All disposable runs were removed with `scripts/disposable-repo.sh cleanup --all`
 ## Follow-ups for other issues
 
 - WB-011: record Option 1, bundled runtime only, with the ten limits above. Update the 2.13 rows through a spec-change PR. Decide whether Spike D still runs, given that the full CLI route is closed. Decide whether the runtime download's trust model (section 8) is acceptable, or whether the hash is pinned in the repository or the runtime is supplied through `CopilotCliBinaryPath`.
-- WB-024 (SEC-02, SEC-04): with the bundled runtime there is nothing to strip. The test can assert `CliPath` is never set and that `Connection` is null or has no forbidden argument, checked on `CopilotClientOptions` after `Squad.Agents.AI` has applied its values, not on `SquadAgentOptions.CliArgs`. The routing-guard finding means "strip a flag a dependency adds" cannot be done through `ConfigureCopilotClient`. The adapter must never set `CliPath`.
+- WB-024 (SEC-02, SEC-04): with the bundled runtime there is nothing to strip. The test can assert `CliPath` is never set and that `Connection` is null or has no forbidden argument, checked on `CopilotClientOptions` after `Squad.Agents.AI` has applied its values, not on `SquadAgentOptions.CliArgs`. That is not enough on its own: a `null` `Connection` means the bundled runtime only while `COPILOT_CLI_PATH` and `COPILOT_SDK_DEFAULT_CONNECTION` are unset (section 8). The adapter must control or refuse both variables: either set `CopilotClientOptions.Environment` itself without them, or refuse to start when either is present in the process environment or in `CopilotClientOptions.Environment`, as the spike's hook does. A test must cover each variable. WB-024 should also check whether any environment variable can open permissions the way `--allow-all` does. The routing-guard finding means "strip a flag a dependency adds" cannot be done through `ConfigureCopilotClient`. The adapter must never set `CliPath`.
 - WB-036 (handler routing, all three gates): the adapter's handler is set on every session, and a test asserts it is not Squad's default `ApproveAll` (limit 8). Tool calls, paths outside the project and URL fetches all go to it, including in team-member sessions (limit 10, with WB-008). Each request is decided on its own; no approval carries across requests that share a `toolCallId` (limit 7). Handler exceptions and session cancellation while a request is held fail closed (limit 9, SEC-03).
 - WB-037 (approval card): the card shows `possiblePaths`, `possibleUrls` and the `url` request's `url` next to `fullCommandText`, labels `possiblePaths` as the runtime's parse rather than a guarantee (limit 6), and does not show `readOnly` (limit 5).
 - WB-008: whether the event stream identifies the team member, and whether delegated team-member sessions use the custom handler (limit 10).
