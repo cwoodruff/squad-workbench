@@ -2073,7 +2073,7 @@ Squad 2.0 health is the app's source for check results and for resolved paths. s
 - [ ] A report with a made-up status still renders, with that check shown as unknown
 - [ ] Session start time is unaffected when `squad` hangs
 - [ ] A test proves parsed health results and messages reach only the Squad tab view models and the local log
-- [ ] The no-listener and no-outbound test from WB-029 is the proof that health diagnostics never leave the machine
+- [ ] An architecture test fails if any project directly references a telemetry or HTTP client package, or constructs HttpClient outside an allowed list that starts empty, and passes when the reference is removed
 
 ### [WB-051] Read Squad configuration: models, profile, hosts and backend
 
