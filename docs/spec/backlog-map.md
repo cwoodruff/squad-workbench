@@ -19,7 +19,7 @@ Generated during bootstrap from `docs/spec/squad-workbench-spec.md`, Part 4.
 | WB-013 | #13 | Build the fake runtime and scenario scripts for tests | M0 Foundations and spikes | tester | Kane |
 | WB-014 | #14 | Capture real fixtures from Squad 2.0 projects | M0 Foundations and spikes | tester | Kane |
 | WB-015 | #15 | Write the threat model and the security test checklist | M0 Foundations and spikes | security | Bishop |
-| WB-016 | #16 | Add license, notice, contribution and security files | M0 Foundations and spikes | docs | Scribe |
+| WB-016 | #16 | Add license, notice, contribution and security files | M0 Foundations and spikes | docs | Ripley |
 | WB-017 | #17 | Product Owner: tell the squad-hub maintainer and report the health bug | M0 Foundations and spikes | human | Chris Woodruff |
 | WB-018 | #18 | Milestone M0 exit review | M0 Foundations and spikes | human | Chris Woodruff |
 | WB-019 | #19 | Implement the session domain model and state machine | M1 Walking skeleton | core | Parker |
