@@ -1,0 +1,21 @@
+Squad Workbench
+Copyright (c) 2026 Chris Woodruff
+
+This product is licensed under the MIT License. See the LICENSE file.
+
+Third-party attribution
+-----------------------
+
+Squad Workbench is an independent project. It reuses ideas from squad-hub
+(https://github.com/swigerb/squad-hub, MIT License), but it is not a fork.
+
+Rule (decision D12, docs/adr/0012-relationship-to-squad-hub.md): any code
+ported from squad-hub keeps its original MIT copyright notice and permission
+notice, reproduced in full in this file. Each entry names the source
+repository, the commit it was taken from, and the files in this repository
+that contain the ported code.
+
+Entries
+-------
+
+None. No code has been ported from squad-hub.
