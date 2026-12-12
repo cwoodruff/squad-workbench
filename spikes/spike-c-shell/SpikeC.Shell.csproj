@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Throwaway Spike C app (WB-009). Not part of Workbench.sln. Never reference it from src/. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>SpikeC</AssemblyName>
+    <RootNamespace>SpikeC</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Labs.Notifications" />
+    <PackageReference Include="DesktopNotifications" />
+    <PackageReference Include="DesktopNotifications.Apple" />
+  </ItemGroup>
+
+</Project>
