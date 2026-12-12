@@ -14,7 +14,7 @@ M0 settles the open decisions, runs the technical spikes, and sets up the reposi
 
 - [Specification](docs/spec/squad-workbench-spec.md): the source of truth for scope, requirements, milestones and the backlog.
 - [Architecture decision records](docs/adr/README.md): decisions D1 to D12 from specification section 2.4.
-- [Developer setup guide](docs/dev/setup.md): not written yet. It arrives with [WB-005](https://github.com/cwoodruff/squad-workbench/issues/5). Until then, see specification section 0.1 for what to install.
+- [Developer setup guide](docs/dev/setup.md): what to install on macOS, Windows and Linux, a script that checks it, and how to build, run and test.
 
 ## Contributing
 

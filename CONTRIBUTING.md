@@ -33,7 +33,7 @@ An issue is done when every item in [specification section 2.19](docs/spec/squad
 
 ## Getting set up
 
-The developer setup guide, `docs/dev/setup.md`, arrives with [WB-005](https://github.com/cwoodruff/squad-workbench/issues/5). Until then, see [specification section 0.1](docs/spec/squad-workbench-spec.md#01-what-you-need-installed) for what to install.
+Follow the [developer setup guide](docs/dev/setup.md). It covers what to install (from [specification section 0.1](docs/spec/squad-workbench-spec.md#01-what-you-need-installed)), the prerequisite check script in `scripts/`, and how to build, run and test.
 
 ## Security problems
 
