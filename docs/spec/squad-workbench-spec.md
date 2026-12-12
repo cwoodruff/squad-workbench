@@ -1717,7 +1717,7 @@ Connects the runtime permission mechanism to the broker so the agent really wait
 - Milestone: M2 Approvals
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:core`, `area:runtime`, `area:security`
 - Owner role: core
-- Depends on: WB-036, WB-014
+- Depends on: WB-036, WB-007
 - Spec refs: FR-07, SEC-10, 5.2
 
 **Context**
@@ -1729,7 +1729,7 @@ The human can only decide well if the card shows exactly what will run.
 - [ ] Map the runtime permission request to tool kind, title, literal command or target, paths and URLs
 - [ ] Preserve the command text exactly, including whitespace and control characters made visible
 - [ ] Mark fields the runtime did not supply as unknown, never as empty
-- [ ] Test against the permission fixtures captured in the spikes
+- [ ] Test against the permission payload fixtures captured in WB-007 and, if it runs, WB-010
 
 **Acceptance criteria**
 
@@ -2081,7 +2081,7 @@ Squad 2.0 health is the app's source for check results and for resolved paths. s
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:squad`, `area:core`
 - Owner role: core
 - Depends on: WB-014, WB-023
-- Spec refs: 2.14, FR-15, FR-17, FR-18, SEC-11
+- Spec refs: 2.14, FR-15, FR-17, FR-18, SEC-07, SEC-11
 
 **Context**
 
@@ -2095,6 +2095,7 @@ The model summary, host list and backend label all come from `.squad/config.json
 - [ ] Expose a typed, read-only view
 - [ ] Never throw on a malformed file. Report it as unreadable
 - [ ] Validate agent names (the keys of `agentModelOverrides`) and model names (`defaultModel` and override values) against the pattern in SEC-11 before they are shown or used, and ignore invalid ones with a warning
+- [ ] Resolve `.squad/config.json` with realpath and refuse it if it leaves the accepted root (SEC-07)
 
 **Acceptance criteria**
 
@@ -2102,6 +2103,7 @@ The model summary, host list and backend label all come from `.squad/config.json
 - [ ] A malformed config yields "unreadable" and the rest of the Squad tab still works
 - [ ] An unknown `maxCategory` is not shown
 - [ ] An agent name or model name that fails the SEC-11 pattern, in `defaultModel` or in an `agentModelOverrides` key or value, is neither shown nor used, and a warning is recorded, proven by test
+- [ ] A `.squad/config.json` that is a symlink pointing outside the accepted root is refused and not read, proven by test
 
 ### [WB-052] Parse the team roster from the capabilities block or team.md
 
@@ -2109,7 +2111,7 @@ The model summary, host list and backend label all come from `.squad/config.json
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:squad`, `area:core`
 - Owner role: core
 - Depends on: WB-014, WB-023
-- Spec refs: 2.14, FR-13, SEC-11
+- Spec refs: 2.14, FR-13, SEC-07, SEC-11
 
 **Context**
 
@@ -2125,6 +2127,7 @@ Squad derives the authoritative roster into a generated block. The app prefers i
 - [ ] Validate each member's identifier, the `agents/<member>/` directory name used in paths and arguments, against the pattern in SEC-11
 - [ ] Keep display names as written and show them as plain text (SEC-10)
 - [ ] Exclude a member whose identifier fails from document access with a warning, and still load the rest of the roster
+- [ ] Resolve `.github/agents/squad.agent.md` and `team.md` with realpath and refuse either if it leaves the accepted root (SEC-07)
 
 **Acceptance criteria**
 
@@ -2133,6 +2136,7 @@ Squad derives the authoritative roster into a generated block. The app prefers i
 - [ ] The roster source is exposed for the UI
 - [ ] A member whose identifier fails the SEC-11 pattern, including a traversal identifier such as `../../.ssh`, is excluded from document access with a warning, and no other member is affected, proven by test
 - [ ] A roster with display names containing spaces or `@`, such as "Fact Checker" and "@copilot", loads in full, proven by test
+- [ ] A `.github/agents/squad.agent.md` or `team.md` that is a symlink pointing outside the accepted root is refused and not read, proven by test
 
 ### [WB-053] Provide Squad documents by name with confinement
 
@@ -2829,12 +2833,14 @@ The Windows implementation of the notification service, using the approach Spike
 - [ ] Handle the registration the operating system requires
 - [ ] Open the Needs you screen when the notification is activated
 - [ ] Report unsupported cleanly when registration fails
+- [ ] Verify Avalonia.Labs.Notifications on Windows: toast app name and icon, registry and COM side effects, and the click callback. If it fails, fall back to a direct toast implementation
 
 **Acceptance criteria**
 
 - [ ] A pending approval raises one Windows notification
 - [ ] Activating it opens the app on the inbox
 - [ ] Failure to register degrades to tray only with a Doctor warning
+- [ ] The Avalonia.Labs.Notifications check on Windows is recorded, and the shipped implementation is either that package or the direct toast fallback
 
 ### [WB-081] Windows: tray, window and single-instance behavior
 
@@ -2854,6 +2860,7 @@ Tray conventions differ on Windows: left click acts, right click opens the menu.
 - [ ] Verify hide to tray, quit flow and operating system shutdown handling
 - [ ] Verify single instance and bring-to-front
 - [ ] Fix scaling and theme issues found on Windows
+- [ ] Complete Spike C's Windows tray checks (H9 in docs/spikes/spike-c-shell.md) if not done earlier
 
 **Acceptance criteria**
 
@@ -3548,7 +3555,7 @@ The values above are illustrative. Capture real reports in WB-014 and treat thos
 
 ## 5.2 Permission request shape on the Agent Client Protocol
 
-Observed in squad-hub's `spike/q1-permission-payload.json` (MIT, copyright Brian Swiger). [Certain] for the fields listed, which are the ones that were read. Capture a fresh payload in WB-014 before relying on anything else.
+Observed in squad-hub's `spike/q1-permission-payload.json` (MIT, copyright Brian Swiger). [Certain] for the fields listed, which are the ones that were read. Capture fresh payloads in WB-007 (Copilot SDK route) and WB-010 (Agent Client Protocol route, if it runs) before relying on anything else.
 
 | Field | Meaning |
 |---|---|
