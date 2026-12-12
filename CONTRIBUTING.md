@@ -22,7 +22,7 @@ From [specification section 2.18](docs/spec/squad-workbench-spec.md#218-working-
 From [specification section 2.17](docs/spec/squad-workbench-spec.md#217-technology-and-conventions):
 
 - **Branches** are named `squad/{issue-number}-{slug}`, for example `squad/16-repo-files`.
-- **One issue per pull request.** The pull request body says `Closes #N` and checks off each acceptance criterion with how it is met.
+- **One issue per pull request.** Working agreement 4 (section 2.18) adds that the pull request links the issue and lists which acceptance criteria it meets, and the definition of done (section 2.19) requires each criterion to be checked off in the pull request. Team convention, not specification text: link the issue with `Closes #N`.
 - **Commit messages** follow [Conventional Commits](https://www.conventionalcommits.org/), for example `docs: add contribution guide`.
 - **Pull requests are merged by squash** (section 2.19).
 - **Code**, once it exists: C# on .NET 10, file-scoped namespaces, nullable enabled, warnings as errors, `internal` by default, async all the way with cancellation tokens, no static mutable state, no service locator. Central package management with exact versions and committed lock files.
