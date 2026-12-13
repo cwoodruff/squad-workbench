@@ -4,11 +4,12 @@ namespace Workbench.App.Services;
 /// Where the app writes its logs, for the "Open log folder" command (M1 design review, G4).
 /// </summary>
 /// <remarks>
-/// A seam on the App side. The log location belongs to WB-021 (<c>ILogLocation</c> in
-/// <c>Workbench.Core.Diagnostics</c>), which was not on main when WB-029 was written. Until it
-/// is wired, <see cref="NoLogFolderSource"/> is registered and the command says logging is
-/// not set up. Wiring WB-021 replaces that one registration in <c>AppHost</c> with an
-/// implementation that reads <c>ILogLocation</c>.
+/// A temporary seam on the App side. The log location belongs to WB-021 (<c>ILogLocation</c> in
+/// <c>Workbench.Core.Diagnostics</c>), but its registration is internal to Core and reaches the
+/// App only through <c>AddWorkbenchCore</c>, which WB-030 wires into <c>AppHost</c>. Until then
+/// <see cref="NoLogFolderSource"/> is registered and the command says logging is not set up.
+/// WB-030 deletes this seam and <see cref="NoLogFolderSource"/> and makes
+/// <see cref="LogFolderOpener"/> take <c>ILogLocation</c> directly (Ripley, PR #139 review, Q1).
 /// </remarks>
 internal interface ILogFolderSource
 {

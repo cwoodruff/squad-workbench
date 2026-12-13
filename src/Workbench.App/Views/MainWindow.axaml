@@ -26,47 +26,80 @@
     </DataTemplate>
   </Window.DataTemplates>
 
+  <Window.Styles>
+    <!--
+      The banner's look follows ErrorSurface.Severity, with the Fluent theme's own notification
+      severity brushes: error for errors, information for information. (Avalonia's Fluent theme
+      has no SystemFillColorCritical* resources, so the first version's banner had no background.)
+    -->
+    <Style Selector="Border#ErrorBanner TextBlock#ErrorMessage">
+      <Setter Property="Foreground" Value="{DynamicResource NotificationCardForegroundBrush}" />
+    </Style>
+    <Style Selector="Border#ErrorBanner">
+      <Setter Property="Background" Value="{DynamicResource NotificationCardErrorBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+    </Style>
+    <Style Selector="Border#ErrorBanner.info">
+      <Setter Property="Background" Value="{DynamicResource NotificationCardInformationBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+    </Style>
+    <Style Selector="Border#ErrorBanner TextBlock#ErrorMessage">
+      <Setter Property="AutomationProperties.LiveSetting" Value="Assertive" />
+    </Style>
+    <Style Selector="Border#ErrorBanner.info TextBlock#ErrorMessage">
+      <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
+    </Style>
+  </Window.Styles>
+
   <DockPanel>
     <!-- Non-fatal error banner (WB-029). -->
     <Border x:Name="ErrorBanner"
             DockPanel.Dock="Top"
             IsVisible="{Binding ErrorSurface.HasError}"
-            Background="{DynamicResource SystemFillColorCriticalBackgroundBrush}"
-            BorderBrush="{DynamicResource SystemFillColorCriticalBrush}"
+            Classes.info="{Binding ErrorSurface.IsInformational}"
             BorderThickness="0,0,0,1"
             Padding="16,8">
       <DockPanel>
         <Button DockPanel.Dock="Right"
                 Content="Dismiss"
                 Command="{Binding ErrorSurface.DismissCommand}"
-                AutomationProperties.Name="Dismiss error" />
+                AutomationProperties.Name="Dismiss message" />
         <TextBlock x:Name="ErrorMessage"
                    Text="{Binding ErrorSurface.Message}"
                    TextWrapping="Wrap"
                    VerticalAlignment="Center"
-                   Margin="0,0,12,0"
-                   AutomationProperties.LiveSetting="Assertive" />
+                   Margin="0,0,12,0" />
       </DockPanel>
     </Border>
 
-    <!-- Navigation (spec 2.11). -->
-    <DockPanel DockPanel.Dock="Left" Width="200">
-      <Button DockPanel.Dock="Bottom"
-              Content="Open log folder"
-              Command="{Binding OpenLogFolderCommand}"
-              HorizontalAlignment="Stretch"
-              Margin="8" />
+    <!--
+      Navigation (spec 2.11). A Grid, not a DockPanel, so the children are in reading order and
+      Tab reaches the page list before "Open log folder".
+    -->
+    <Grid DockPanel.Dock="Left" Width="200" RowDefinitions="*,Auto">
       <ListBox x:Name="Navigation"
+               Grid.Row="0"
                ItemsSource="{Binding Pages}"
                SelectedItem="{Binding SelectedPage}"
                AutomationProperties.Name="Pages">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem" x:DataType="vm:PageViewModel">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+          </Style>
+        </ListBox.Styles>
         <ListBox.ItemTemplate>
           <DataTemplate DataType="vm:PageViewModel">
             <TextBlock Text="{Binding Title}" />
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
-    </DockPanel>
+      <Button x:Name="OpenLogFolder"
+              Grid.Row="1"
+              Content="Open log folder"
+              Command="{Binding OpenLogFolderCommand}"
+              HorizontalAlignment="Stretch"
+              Margin="8" />
+    </Grid>
 
     <ContentControl x:Name="PageHost"
                     Content="{Binding SelectedPage}"

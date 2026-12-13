@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Quic;
 using System.Net.Sockets;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
@@ -15,16 +16,21 @@ namespace Workbench.Tests.Architecture;
 /// <list type="bullet">
 /// <item><description>No project file, lock file or shared props file brings in a web server
 /// package or the ASP.NET Core shared framework, directly or transitively.</description></item>
-/// <item><description>The built Core, App and Cli assemblies run on the base framework only
-/// (their runtimeconfig.json), so no props or targets indirection added ASP.NET Core.</description></item>
-/// <item><description>The built Core, App and Cli assemblies reference no listener type and no
-/// <see cref="Socket.Bind"/> or <see cref="Socket.Listen()"/>, read from their metadata. Any call
-/// into another assembly needs one of these references, so code that opens a listener cannot
-/// compile without one.</description></item>
+/// <item><description>The built assembly of every project under <c>src/</c> runs on the base
+/// framework only (its runtimeconfig.json), so no props or targets indirection added ASP.NET
+/// Core.</description></item>
+/// <item><description>The built assembly of every project under <c>src/</c> references no
+/// listener type (<see cref="HttpListener"/>, <see cref="TcpListener"/>, <see cref="UdpClient"/>,
+/// <see cref="QuicListener"/>) and no <see cref="Socket.Bind"/> or <see cref="Socket.Listen()"/>,
+/// read from its metadata. Any call into another assembly needs one of these references, so code
+/// that opens a listener cannot compile without one. <see cref="UdpClient"/> is refused as a whole
+/// type: its port and endpoint constructors bind inside the BCL, with no <c>Socket::Bind</c> in
+/// our IL.</description></item>
 /// </list>
 /// Each check has a positive control. Third-party assemblies are outside the scan: the runtime
 /// SDK's transport is forced to stdio by WB-024 (SEC-02).
 /// </remarks>
+[Trait("Security", "SEC-15")]
 public sealed class NoListenerTests
 {
     /// <summary>Package and framework name prefixes that are, or host, a web server.</summary>
@@ -48,6 +54,8 @@ public sealed class NoListenerTests
     {
         "System.Net.HttpListener",
         "System.Net.Sockets.TcpListener",
+        "System.Net.Sockets.UdpClient",
+        "System.Net.Quic.QuicListener",
     };
 
     /// <summary>Members that bind a socket to a local port or make it accept connections.</summary>
@@ -61,7 +69,11 @@ public sealed class NoListenerTests
 
     private const string BaseFramework = "Microsoft.NETCore.App";
 
-    public static TheoryData<string> ProductAssemblies => ["Workbench.Core", "Workbench.App", "Workbench.Cli"];
+    /// <summary>
+    /// Every project under <c>src/</c>, by project name, so a new product project is scanned
+    /// without anyone editing this test.
+    /// </summary>
+    public static TheoryData<string> ProductAssemblies => [.. ProductProjectNames()];
 
     public static TheoryData<string> ProjectFiles =>
     [
@@ -70,6 +82,21 @@ public sealed class NoListenerTests
             .Where(path => !IsBuildOutput(path))
             .Select(path => Path.GetRelativePath(RepositoryLayout.Root, path)),
     ];
+
+    /// <summary>
+    /// The scanned set is found from <c>src/</c>: it holds the three known product projects, and
+    /// every project is laid out where <see cref="ProductAssemblyPath"/> looks for its build output.
+    /// </summary>
+    [Fact]
+    public void ProductAssembliesAreEveryProjectUnderSrc()
+    {
+        var names = ProductProjectNames();
+
+        Assert.Superset(new HashSet<string>(StringComparer.Ordinal) { "Workbench.Core", "Workbench.App", "Workbench.Cli" }, names.ToHashSet(StringComparer.Ordinal));
+        Assert.All(names, name => Assert.True(
+            File.Exists(RepositoryLayout.PathOf("src", name, name + ".csproj")),
+            $"src/{name}/{name}.csproj: the scan expects each product project in a folder of its own name."));
+    }
 
     // ---- Packages and frameworks ----------------------------------------------------------
 
@@ -112,7 +139,7 @@ public sealed class NoListenerTests
     {
         var runtimeConfig = Path.ChangeExtension(ProductAssemblyPath(assemblyName), ".runtimeconfig.json");
 
-        if (assemblyName == "Workbench.Core")
+        if (!IsExecutableProject(assemblyName))
         {
             // A class library has no runtimeconfig; its framework references are in its metadata,
             // which ProductAssemblyReferencesNoWebServerAssembly reads.
@@ -209,6 +236,26 @@ public sealed class NoListenerTests
         WebServerPrefixes.Any(prefix =>
             name.Equals(prefix, StringComparison.OrdinalIgnoreCase)
             || name.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The names of the projects under <c>src/</c>, which are the product. A project's assembly
+    /// name is its project name (Directory.Build.props sets no AssemblyName).
+    /// </summary>
+    private static List<string> ProductProjectNames() =>
+        Directory.EnumerateFiles(RepositoryLayout.PathOf("src"), "*.csproj", SearchOption.AllDirectories)
+            .Where(path => !IsBuildOutput(path))
+            .Select(path => Path.GetFileNameWithoutExtension(path))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>True when the src project's OutputType is Exe or WinExe. A library has no runtimeconfig.</summary>
+    private static bool IsExecutableProject(string projectName)
+    {
+        var project = XDocument.Load(RepositoryLayout.PathOf("src", projectName, projectName + ".csproj"));
+        var outputType = project.Descendants().LastOrDefault(element => element.Name.LocalName == "OutputType")?.Value.Trim();
+        return outputType is not null
+            && (outputType.Equals("Exe", StringComparison.OrdinalIgnoreCase) || outputType.Equals("WinExe", StringComparison.OrdinalIgnoreCase));
+    }
 
     private static bool IsBuildOutput(string path)
     {
@@ -356,6 +403,8 @@ public sealed class NoListenerTests
             using var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
             socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
             socket.Listen();
+            using var udp = new UdpClient(41234);
+            _ = QuicListener.IsSupported;
         }
     }
 }

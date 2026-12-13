@@ -8,24 +8,38 @@ namespace Workbench.App.Services;
 /// <see cref="ErrorSurface"/> (WB-029). Exceptions on the UI thread, which is where view model
 /// commands and bindings run, are marked handled so the app keeps running. Unobserved task
 /// exceptions are marked observed. An exception on another thread that reaches the AppDomain
-/// ends the process whatever is done here, so it is only logged, as critical.
+/// ends the process whatever is done here, so it is only logged, as critical. The two
+/// process-wide events come through <see cref="IProcessExceptionEvents"/>.
 /// </summary>
 internal sealed partial class GlobalExceptionHandler : IDisposable
 {
     private readonly ILogger<GlobalExceptionHandler> _logger;
     private readonly ErrorSurface _errorSurface;
+    private readonly ILogFolderSource _logFolder;
+    private readonly IProcessExceptionEvents _processEvents;
     private readonly Dispatcher _dispatcher;
     private bool _installed;
 
-    public GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger, ErrorSurface errorSurface)
-        : this(logger, errorSurface, Dispatcher.UIThread)
+    public GlobalExceptionHandler(
+        ILogger<GlobalExceptionHandler> logger,
+        ErrorSurface errorSurface,
+        ILogFolderSource logFolder,
+        IProcessExceptionEvents processEvents)
+        : this(logger, errorSurface, logFolder, processEvents, Dispatcher.UIThread)
     {
     }
 
-    internal GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger, ErrorSurface errorSurface, Dispatcher dispatcher)
+    internal GlobalExceptionHandler(
+        ILogger<GlobalExceptionHandler> logger,
+        ErrorSurface errorSurface,
+        ILogFolderSource logFolder,
+        IProcessExceptionEvents processEvents,
+        Dispatcher dispatcher)
     {
         _logger = logger;
         _errorSurface = errorSurface;
+        _logFolder = logFolder;
+        _processEvents = processEvents;
         _dispatcher = dispatcher;
     }
 
@@ -38,8 +52,7 @@ internal sealed partial class GlobalExceptionHandler : IDisposable
         }
 
         _dispatcher.UnhandledException += OnDispatcherUnhandledException;
-        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
-        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        _processEvents.Subscribe(OnAppDomainUnhandledException, OnUnobservedTaskException);
         _installed = true;
     }
 
@@ -51,15 +64,22 @@ internal sealed partial class GlobalExceptionHandler : IDisposable
         }
 
         _dispatcher.UnhandledException -= OnDispatcherUnhandledException;
-        AppDomain.CurrentDomain.UnhandledException -= OnAppDomainUnhandledException;
-        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        _processEvents.Unsubscribe(OnAppDomainUnhandledException, OnUnobservedTaskException);
         _installed = false;
     }
 
-    /// <summary>The text the banner shows: the exception type only. Details stay in the log.</summary>
-    internal static string DescribeForUser(Exception? exception) =>
-        $"Something went wrong ({exception?.GetType().Name ?? "unknown error"}). "
-        + "Squad Workbench is still running. Details are in the log.";
+    /// <summary>
+    /// The text the banner shows: the exception type only, never its message. It points at the
+    /// log only when there is a log folder to look in; until WB-030 wires file logging there is not.
+    /// </summary>
+    internal string DescribeForUser(Exception? exception)
+    {
+        var text = $"Something went wrong ({exception?.GetType().Name ?? "unknown error"}). Squad Workbench is still running.";
+        var logDirectory = _logFolder.LogDirectory;
+        return !string.IsNullOrWhiteSpace(logDirectory) && Directory.Exists(logDirectory)
+            ? text + " Details are in the log."
+            : text;
+    }
 
     internal void OnDispatcherUnhandledException(object? sender, DispatcherUnhandledExceptionEventArgs e)
     {

@@ -8,18 +8,31 @@ using Workbench.App.Services;
 
 namespace Workbench.Tests.App;
 
-/// <summary>The app's own composition root, with a capturing logger and a recording folder launcher.</summary>
+/// <summary>
+/// The app's own composition root, with a capturing logger, a recording folder launcher and,
+/// unless <c>realProcessEvents</c> is set, recorded process-wide exception events. The real
+/// events are process-wide, so a faulted task from any other test could reach a handler
+/// installed with them and overwrite its banner.
+/// </summary>
 internal sealed class TestAppHost : IDisposable
 {
-    public TestAppHost(Action<IServiceCollection>? configure = null)
+    public TestAppHost(Action<IServiceCollection>? configure = null, bool realProcessEvents = false)
     {
         Host = AppHost.Build(HostOperatingSystem.MacOS, services =>
         {
             services.AddSingleton<ILoggerProvider>(Logs);
             services.AddSingleton<IFolderLauncher>(Launcher);
+            if (!realProcessEvents)
+            {
+                services.AddSingleton<IProcessExceptionEvents>(ProcessEvents);
+            }
+
             configure?.Invoke(services);
         });
     }
+
+    /// <summary>The recorded process-wide events, used unless the host was built with the real ones.</summary>
+    public RecordingProcessExceptionEvents ProcessEvents { get; } = new();
 
     public IHost Host { get; }
 
@@ -59,6 +72,18 @@ internal sealed class CapturingLoggerProvider : ILoggerProvider
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
             entries.Enqueue(new LogEntry(category, logLevel, eventId, formatter(state, exception), exception));
     }
+}
+
+/// <summary>Records subscriptions to the process-wide exception events; never raises them.</summary>
+internal sealed class RecordingProcessExceptionEvents : IProcessExceptionEvents
+{
+    public int Subscriptions { get; private set; }
+
+    public void Subscribe(UnhandledExceptionEventHandler appDomain, EventHandler<UnobservedTaskExceptionEventArgs> unobservedTask) =>
+        Subscriptions++;
+
+    public void Unsubscribe(UnhandledExceptionEventHandler appDomain, EventHandler<UnobservedTaskExceptionEventArgs> unobservedTask) =>
+        Subscriptions--;
 }
 
 /// <summary>Records the folders it was asked to open and answers with <see cref="Result"/>.</summary>

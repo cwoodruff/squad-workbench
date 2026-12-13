@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Workbench.App.Platform;
 using Workbench.App.Services;
 using Workbench.App.ViewModels;
@@ -12,9 +13,9 @@ namespace Workbench.App.Composition;
 /// </summary>
 /// <remarks>
 /// Shared file (M1 design review): later issues add one line per screen or module and never
-/// rewrite another issue's lines. WB-030 adds <c>AddWorkbenchCore</c> and
-/// <c>AddCopilotRuntime</c>; WB-021 replaces the <see cref="ILogFolderSource"/> line and adds
-/// its file logger.
+/// rewrite another issue's lines. WB-030 adds <c>AddWorkbenchCore</c> (which brings WB-021's
+/// file logger and <c>ILogLocation</c>) and <c>AddCopilotRuntime</c>, and replaces the
+/// <see cref="ILogFolderSource"/> seam with <c>ILogLocation</c>.
 /// </remarks>
 internal static class AppHost
 {
@@ -43,8 +44,12 @@ internal static class AppHost
             ValidateScopes = true,
         }));
 
+        // #135 ruling Q1: no provider other than the ones the app adds itself, and no level filter
+        // in front of them. WB-021's provider filters by its own runtime log level switch, so a
+        // default minimum of Information here would make Debug and Trace unreachable.
+        builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Trace);
+
         var services = builder.Services;
-        services.AddLogging();
 
         // Core services.
         services.AddSingleton(TimeProvider.System);
@@ -55,6 +60,7 @@ internal static class AppHost
         // Shell services.
         services.AddSingleton<INavigator, Navigator>();
         services.AddSingleton<ErrorSurface>();
+        services.AddSingleton<IProcessExceptionEvents, ProcessExceptionEvents>();
         services.AddSingleton<GlobalExceptionHandler>();
         services.AddSingleton<ShutdownCoordinator>();
         services.AddSingleton<MainWindowHolder>();

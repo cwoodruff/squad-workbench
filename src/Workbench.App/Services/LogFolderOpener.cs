@@ -3,7 +3,7 @@ namespace Workbench.App.Services;
 /// <summary>
 /// The "Open log folder" action (M1 design review, G4). It never creates the folder: the
 /// logging module owns it. Problems are shown on the <see cref="ErrorSurface"/>. Use it on the UI
-/// thread.
+/// thread. "Not set up" and "does not exist yet" are information, not errors (RAI advisory).
 /// </summary>
 internal sealed class LogFolderOpener(ILogFolderSource source, IFolderLauncher launcher, ErrorSurface errorSurface)
 {
@@ -14,14 +14,14 @@ internal sealed class LogFolderOpener(ILogFolderSource source, IFolderLauncher l
         var path = source.LogDirectory;
         if (string.IsNullOrWhiteSpace(path))
         {
-            errorSurface.Report(NotSetUpMessage);
+            errorSurface.Inform(NotSetUpMessage);
             return;
         }
 
         var directory = new DirectoryInfo(path);
         if (!directory.Exists)
         {
-            errorSurface.Report($"The log folder does not exist yet: {directory.FullName}");
+            errorSurface.Inform($"The log folder does not exist yet: {directory.FullName}");
             return;
         }
 

@@ -2,6 +2,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Workbench.App.Composition;
 using Workbench.App.Platform;
 using Workbench.App.Services;
@@ -40,6 +41,23 @@ public sealed class ShellServicesTests
         Assert.Empty(host.Services.GetServices<ILoggerProvider>());
         Assert.Equal(AppHost.ApplicationName, host.Services.GetRequiredService<IHostEnvironment>().ApplicationName);
         Assert.Equal(Environments.Production, host.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
+    }
+
+    /// <summary>
+    /// #135 ruling Q1: the host filters nothing below the providers, so a provider that wants
+    /// Trace (WB-021's, through its log level switch) gets it. AddLogging alone defaults to Information.
+    /// </summary>
+    [Fact]
+    public void HostPassesEveryLogLevelToItsProviders()
+    {
+        using var app = new TestAppHost();
+        var logger = app.Get<ILogger<ShellServicesTests>>();
+
+        Assert.Equal(LogLevel.Trace, app.Get<IOptions<LoggerFilterOptions>>().Value.MinLevel);
+        Assert.True(logger.IsEnabled(LogLevel.Trace));
+
+        logger.Log(LogLevel.Trace, new EventId(1), "trace probe", null, (state, _) => state);
+        Assert.Contains(app.Logs.Entries, entry => entry.Level == LogLevel.Trace && entry.Message == "trace probe");
     }
 
     [Fact]
@@ -125,6 +143,7 @@ public sealed class ShellServicesTests
         await app.Get<MainWindowViewModel>().OpenLogFolderCommand.ExecuteAsync(null);
 
         Assert.Equal(LogFolderOpener.NotSetUpMessage, app.Get<ErrorSurface>().Message);
+        Assert.Equal(BannerSeverity.Info, app.Get<ErrorSurface>().Severity);
         Assert.Empty(app.Launcher.Launched);
     }
 
@@ -147,12 +166,14 @@ public sealed class ShellServicesTests
             await app.Get<LogFolderOpener>().OpenAsync();
             Assert.Single(app.Launcher.Launched);
             Assert.Contains("does not exist", surface.Message, StringComparison.Ordinal);
+            Assert.Equal(BannerSeverity.Info, surface.Severity);
             Assert.False(Directory.Exists(missing));
 
             source.LogDirectory = existing.FullName;
             app.Launcher.Result = false;
             await app.Get<LogFolderOpener>().OpenAsync();
             Assert.Contains("did not open", surface.Message, StringComparison.Ordinal);
+            Assert.Equal(BannerSeverity.Error, surface.Severity);
         }
         finally
         {

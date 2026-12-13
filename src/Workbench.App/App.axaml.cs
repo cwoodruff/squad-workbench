@@ -63,7 +63,7 @@ internal sealed partial class App : Application
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             LogHostStartFailed(services.GetRequiredService<ILogger<App>>(), exception);
-            services.GetRequiredService<ErrorSurface>().Report(GlobalExceptionHandler.DescribeForUser(exception));
+            services.GetRequiredService<ErrorSurface>().Report(services.GetRequiredService<GlobalExceptionHandler>().DescribeForUser(exception));
         }
     }
 

@@ -22,10 +22,10 @@
   </ItemGroup>
 
   <!--
-    App composition root (spec 2.17, WB-029). Only Workbench.App references the host; Core uses the
+    Hosting (spec 2.17). Only Workbench.App references the host (WB-029); Core uses the
     abstractions (M1 design review). 10.0.x to match the other Microsoft.Extensions pins.
   -->
-  <ItemGroup Label="App hosting">
+  <ItemGroup Label="Hosting">
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="[10.0.14]" />
   </ItemGroup>
 
