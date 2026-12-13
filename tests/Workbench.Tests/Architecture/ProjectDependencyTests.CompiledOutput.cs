@@ -316,6 +316,56 @@ public sealed partial class ProjectDependencyTests
         Assert.Equal("no SHA-256 checksum", VerifiedDocument("x.g.cs", content, Guid.Empty, hash).Problem);
     }
 
+    /// <summary>
+    /// The checksum check on a real embedded generator document: a copy of this test assembly's
+    /// PDB with one byte of the Regex generator document's recorded SHA-256 changed reports that
+    /// document as changed text, and the guard flags it even at an allowed generator path.
+    /// </summary>
+    [Fact]
+    public void ChecksumCheckFlagsChangedGeneratorOutputInARealPdb()
+    {
+        var assembly = BuiltAssemblyPath(TestsAssemblyName);
+        var pdbBytes = File.ReadAllBytes(Path.ChangeExtension(assembly, ".pdb"));
+
+        string documentName;
+        byte[] recordedHash;
+        using (var provider = MetadataReaderProvider.FromPortablePdbImage(System.Collections.Immutable.ImmutableArray.Create(pdbBytes)))
+        {
+            var pdb = provider.GetMetadataReader();
+            var handle = pdb.Documents.Single(handle =>
+                pdb.GetString(pdb.GetDocument(handle).Name).EndsWith("/System.Text.RegularExpressions.Generator.RegexGenerator/RegexGenerator.g.cs", StringComparison.Ordinal));
+            documentName = pdb.GetString(pdb.GetDocument(handle).Name);
+            recordedHash = pdb.GetBlobBytes(pdb.GetDocument(handle).Hash);
+        }
+
+        var offset = pdbBytes.AsSpan().IndexOf(recordedHash);
+        Assert.True(offset >= 0 && pdbBytes.AsSpan(offset + 1).IndexOf(recordedHash) < 0, "The recorded hash is not unique in the PDB.");
+        pdbBytes[offset] ^= 0xFF;
+
+        var directory = Directory.CreateTempSubdirectory("wb012c-");
+        try
+        {
+            var copy = Path.Combine(directory.FullName, TestsAssemblyName + ".dll");
+            File.Copy(assembly, copy);
+            File.WriteAllBytes(Path.ChangeExtension(copy, ".pdb"), pdbBytes);
+
+            var path = MapDocumentPath(documentName);
+            var changed = Assert.Single(CompiledDocuments(copy), document => document.Path == path);
+            Assert.Null(changed.Text);
+            Assert.Equal("text differs from what was compiled", changed.Problem);
+
+            var testsDirectory = RepositoryLayout.PathOf("tests", TestsAssemblyName);
+            var relocated = changed with { Path = Path.Combine(CoreDirectory, Path.GetRelativePath(testsDirectory, path)) };
+            Assert.Equal(
+                [$"{relocated.Path}: text differs from what was compiled"],
+                CompileSetViolations([relocated], CoreDirectory, AdapterFolder));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("/_/src/Workbench.Core/Runtime/RuntimeEventMap.cs", true)]
     [InlineData("/_/tests/Leak/OutsideLeak.cs", false)]
