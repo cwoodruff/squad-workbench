@@ -23,9 +23,10 @@ public sealed class DiagnosticsSurfaceTests
         Assert.Equal(
             [typeof(ILogLocation)],
             core.GetExportedTypes().Where(type => type.Namespace == typeof(ILogLocation).Namespace));
+        // Workbench.JournalWriter is WB-022's crash-test child process (#144); the App is never listed.
         Assert.Equal(
-            ["Workbench.Tests"],
-            core.GetCustomAttributes<InternalsVisibleToAttribute>().Select(attribute => attribute.AssemblyName));
+            ["Workbench.JournalWriter", "Workbench.Tests"],
+            core.GetCustomAttributes<InternalsVisibleToAttribute>().Select(attribute => attribute.AssemblyName).Order(StringComparer.Ordinal));
     }
 
     public static TheoryData<Type> SecurityTestClasses =>

@@ -25,11 +25,26 @@ public sealed record SessionStartRequest
     /// The agent to request, for example the Squad coordinator, or null for the runtime's
     /// default.
     /// </summary>
-    public string? Agent { get; init; }
+    /// <exception cref="ArgumentException">
+    /// Set to a name that fails the SEC-11 pattern (<see cref="RuntimeNames"/>). Such a name
+    /// can never reach an adapter as an argument.
+    /// </exception>
+    public string? Agent
+    {
+        get;
+        init => field = RuntimeNames.EnsureValidOrNull(value, nameof(Agent));
+    }
 
     /// <summary>
     /// The model to request, or null for the runtime's default. Must be null when
     /// <see cref="RuntimeCapabilities.ModelSelection"/> is false.
     /// </summary>
-    public string? Model { get; init; }
+    /// <exception cref="ArgumentException">
+    /// Set to a name that fails the SEC-11 pattern (<see cref="RuntimeNames"/>).
+    /// </exception>
+    public string? Model
+    {
+        get;
+        init => field = RuntimeNames.EnsureValidOrNull(value, nameof(Model));
+    }
 }

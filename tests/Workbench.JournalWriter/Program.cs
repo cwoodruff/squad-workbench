@@ -1,0 +1,54 @@
+using System.Globalization;
+using Workbench.Core.Journal;
+using Workbench.Core.Sessions;
+using Workbench.Core.Settings;
+
+// Test support for WB-022, not product code.
+//
+//   Workbench.JournalWriter <root> <session id> <text chars>
+//
+// Creates the journal of <session id> under UserDirectories.ForRoot(<root>) with the product
+// writer, writes a process record for itself, then appends transcript entries 0, 1, 2, ... as fast
+// as it can, printing each sequence number once its append has returned. It never completes the
+// journal: the test kills it in the middle of a write. It exits by itself after five minutes, so a
+// failed test cannot leave it running for long.
+//
+// Entry n has the text EntryText(n, <text chars>); JournalCrashTests computes the same text.
+
+const int UsageError = 2;
+
+if (args.Length != 3
+    || !Path.IsPathFullyQualified(args[0])
+    || !Guid.TryParseExact(args[1], "D", out var guid) || guid == Guid.Empty
+    || !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var textChars)
+    || textChars is < 0 or > 1_000_000)
+{
+    await Console.Error.WriteLineAsync("usage: Workbench.JournalWriter <absolute root> <session guid> <text chars 0-1000000>");
+    return UsageError;
+}
+
+var directories = UserDirectories.ForRoot(args[0]);
+var sessionId = new SessionId(guid);
+var started = DateTimeOffset.UtcNow;
+
+new ProcessRecordStore(directories).Write(
+    sessionId,
+    [ProcessRecord.TryCapture(Environment.ProcessId) ?? throw new InvalidOperationException("Cannot record this process.")]);
+
+using var writer = new JsonlSessionJournal(directories).Create(
+    new JournalHeader(sessionId, started, args[0], RepositoryRoot: null, ProjectKind.Plain, RequestedAgent: null, Model: null));
+writer.AppendState(new SessionStatusChanged(sessionId, SessionStatus.Starting, SessionStatus.Running, DateTimeOffset.UtcNow, Reason: null, ExitReason: null));
+
+var deadline = started + TimeSpan.FromMinutes(5);
+for (long sequence = 0; DateTimeOffset.UtcNow < deadline; sequence++)
+{
+    writer.AppendEntry(new TranscriptEntry(sequence, DateTimeOffset.UtcNow, TranscriptEntryKind.Assistant, EntryText(sequence, textChars)));
+    Console.Out.WriteLine(sequence.ToString(CultureInfo.InvariantCulture));
+    Console.Out.Flush();
+}
+
+return 0;
+
+// Quotes, a non-ASCII character and a backslash, so the escaping is exercised too.
+static string EntryText(long sequence, int textChars) =>
+    string.Create(CultureInfo.InvariantCulture, $"entry {sequence} \"é\\ ") + new string('x', textChars);
