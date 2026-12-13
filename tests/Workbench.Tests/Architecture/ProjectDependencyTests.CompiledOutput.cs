@@ -260,27 +260,28 @@ public sealed partial class ProjectDependencyTests
     }
 
     /// <summary>
-    /// WB-012c on real compiler output: this test assembly runs the Regex generator
-    /// (<c>[GeneratedRegex]</c>) and the System.Text.Json generator (<see cref="SourceGeneratorFixtureJsonContext"/>).
-    /// Their documents are in the PDB under <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/&lt;assembly&gt;/&lt;type&gt;/</c>,
-    /// embedded, with text that matches the recorded SHA-256. Moved under Core's folder, the guard
-    /// admits them. The logging generator has no fixture until Core references
-    /// Logging.Abstractions (WB-020, WB-021); its synthetic case is in
-    /// <see cref="CompileSetCheckAdmitsOnlyTheAllowedSourceGenerators"/>.
+    /// WB-012c on real compiler output: this test assembly runs all three allowed generators, the
+    /// Regex generator (<c>[GeneratedRegex]</c>), the System.Text.Json generator
+    /// (<see cref="SourceGeneratorFixtureJsonContext"/>) and the logging generator
+    /// (<see cref="SourceGeneratorFixtureLog"/>, from Logging.Abstractions, which reaches this
+    /// project through Core). Their documents are in the PDB under
+    /// <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/&lt;assembly&gt;/&lt;type&gt;/</c>, embedded, with text
+    /// that matches the recorded SHA-256. Moved under Core's folder, the guard admits them.
     /// </summary>
     [Fact]
-    public void CompileSetCheckAdmitsRealRegexAndJsonGeneratorOutput()
+    public void CompileSetCheckAdmitsRealGeneratorOutput()
     {
         Assert.Contains(
             "\"Name\":\"fixture\"",
             System.Text.Json.JsonSerializer.Serialize(
                 new SourceGeneratorFixture("fixture"), SourceGeneratorFixtureJsonContext.Default.SourceGeneratorFixture),
             StringComparison.Ordinal);
+        SourceGeneratorFixtureLog.Fixture(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "fixture");
 
         var testsDirectory = RepositoryLayout.PathOf("tests", TestsAssemblyName);
         var documents = CompiledDocuments(BuiltAssemblyPath(TestsAssemblyName));
 
-        foreach (var (assembly, type) in AllowedSourceGenerators.Take(2))
+        foreach (var (assembly, type) in AllowedSourceGenerators)
         {
             var generated = documents
                 .Where(document => IsUnder(document.Path, testsDirectory))
