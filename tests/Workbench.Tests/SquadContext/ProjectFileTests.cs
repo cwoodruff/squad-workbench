@@ -233,6 +233,41 @@ public sealed class ProjectFileTests : IDisposable
         Assert.Equal(SelectionSource.Default, selection.ModelSource);
     }
 
+    /// <summary>
+    /// When libc lacks a symbol the safe open needs (glibc before 2.33 exports no <c>fstat</c>,
+    /// and a non-glibc libc may not load at all), detection still returns: the file is reported
+    /// as unreadable and nothing in it is applied. The binding failure must not escape detection.
+    /// </summary>
+    [Theory]
+    [InlineData("fstat", nameof(EntryPointNotFoundException))]
+    [InlineData("fstat", nameof(DllNotFoundException))]
+    [InlineData("fstat", nameof(System.Runtime.InteropServices.MarshalDirectiveException))]
+    [InlineData("open", nameof(EntryPointNotFoundException))]
+    [InlineData("open", nameof(DllNotFoundException))]
+    [Trait("Security", "SEC-14")]
+    public async Task AMissingNativeSymbolIsReportedAsUnreadableAndDetectionReturns(string failingCall, string exception)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows opens the file without native calls.");
+        var repo = _tree.GitRepository(_tree.Dir("repo"));
+        File.WriteAllText(Path.Combine(repo, ProjectFile.FileName), """{ "agent": "reviewer", "model": "claude-sonnet-5.5" }""");
+        var calls = new MissingSymbolCalls(failingCall, exception);
+
+        ProjectDetection result;
+        using (RegularFile.UseCalls(calls))
+        {
+            var detection = _tree.Detector().DetectAsync(new ProjectDetectionRequest(repo), Ct);
+            result = await detection.WaitAsync(HangBound, Ct);
+        }
+
+        Assert.Equal(1, calls.Thrown);
+        var selection = result.Selection;
+        Assert.Equal(SelectionWarningKind.ProjectFileUnreadable, Assert.Single(selection.Warnings).Kind);
+        Assert.Null(selection.Agent);
+        Assert.Equal(SelectionSource.Default, selection.AgentSource);
+        Assert.Null(selection.Model);
+        Assert.Equal(SelectionSource.Default, selection.ModelSource);
+    }
+
     [Fact]
     public async Task ARelativeDirectoryIsRefused()
     {
@@ -272,4 +307,27 @@ public sealed class ProjectFileTests : IDisposable
 
     private static ProjectFile Parse(string json, List<SelectionWarning> warnings) =>
         ProjectFile.Parse(Encoding.UTF8.GetBytes(json), warnings);
+
+    /// <summary>libc, except that one call fails to bind, as it does when the symbol is missing.</summary>
+    private sealed class MissingSymbolCalls(string failingCall, string exception) : RegularFile.IUnixCalls
+    {
+        public int Thrown { get; private set; }
+
+        public int Open(byte[] path, int flags) =>
+            failingCall == "open" ? throw Fail() : RegularFile.LibcCalls.Instance.Open(path, flags);
+
+        public int FStat(int fd, byte[] buffer, bool isMacOS) =>
+            failingCall == "fstat" ? throw Fail() : RegularFile.LibcCalls.Instance.FStat(fd, buffer, isMacOS);
+
+        private Exception Fail()
+        {
+            Thrown++;
+            return exception switch
+            {
+                nameof(EntryPointNotFoundException) => new EntryPointNotFoundException("Unable to find an entry point."),
+                nameof(DllNotFoundException) => new DllNotFoundException("Unable to load libc."),
+                _ => new System.Runtime.InteropServices.MarshalDirectiveException("Cannot marshal."),
+            };
+        }
+    }
 }

@@ -9,7 +9,7 @@ namespace Workbench.Core.SquadContext;
 /// </summary>
 /// <remarks>
 /// <para>
-/// On macOS and Linux the file is opened with <c>O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC</c>
+/// On macOS and Linux the file is opened with <c>O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC</c>
 /// and the open handle is checked with <c>fstat</c>. A FIFO opened this way returns at once
 /// instead of waiting for a writer, a link fails to open, and the type check is made on the
 /// handle that is then read, so nothing can be swapped in between the check and the read.
@@ -37,7 +37,8 @@ internal static class RegularFile
     /// Opens <paramref name="path"/> for reading. Returns null when it is not a regular file (a
     /// link, directory, FIFO, socket or device), without having opened it in a way that can block.
     /// </summary>
-    /// <exception cref="IOException">The file could not be opened or checked.</exception>
+    /// <exception cref="IOException">The file could not be opened or checked, or this platform or its C library
+    /// does not support a safe open (an unbound <c>fstat</c> or <c>open</c> lands here).</exception>
     /// <exception cref="UnauthorizedAccessException">Access was denied.</exception>
     public static SafeFileHandle? OpenForRead(string path, FileAttributes attributes)
     {
@@ -57,7 +58,7 @@ internal static class RegularFile
         int errno;
         do
         {
-            fd = Open(pathUtf8, platform.OpenFlags);
+            fd = Bound(() => Calls.Open(pathUtf8, platform.OpenFlags));
             errno = fd < 0 ? Marshal.GetLastPInvokeError() : 0;
         }
         while (fd < 0 && errno == Eintr);
@@ -93,11 +94,71 @@ internal static class RegularFile
         }
     }
 
+    /// <summary>
+    /// Makes a native call, turning a failure to bind it into the same <see cref="IOException"/>
+    /// as an unsupported platform. glibc before 2.33 exports no <c>fstat</c> (only
+    /// <c>__fxstat</c>), and a libc other than glibc may not load under the name "libc" at all;
+    /// either must leave the file unread rather than fail detection.
+    /// </summary>
+    private static int Bound(Func<int> call)
+    {
+        try
+        {
+            return call();
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or MarshalDirectiveException)
+        {
+            throw new IOException("Reading the file safely is not supported by this system's C library.", ex);
+        }
+    }
+
+    /// <summary>The native calls in use: libc, unless a test has put others in place.</summary>
+    private static IUnixCalls Calls => CallsOverride.Value ?? LibcCalls.Instance;
+
+    private static readonly AsyncLocal<IUnixCalls?> CallsOverride = new();
+
+    /// <summary>
+    /// Test seam: routes the native calls made in the current async flow through
+    /// <paramref name="calls"/> until the result is disposed. Other flows keep using libc.
+    /// </summary>
+    internal static IDisposable UseCalls(IUnixCalls calls)
+    {
+        ArgumentNullException.ThrowIfNull(calls);
+        var previous = CallsOverride.Value;
+        CallsOverride.Value = calls;
+        return new Restore(previous);
+    }
+
+    private sealed class Restore(IUnixCalls? previous) : IDisposable
+    {
+        public void Dispose() => CallsOverride.Value = previous;
+    }
+
+    /// <summary>The native calls <see cref="OpenForRead"/> makes on macOS and Linux.</summary>
+    internal interface IUnixCalls
+    {
+        /// <summary>open(2) with the given flags; sets the last P/Invoke error on failure.</summary>
+        public int Open(byte[] path, int flags);
+
+        /// <summary>fstat(2) into <paramref name="buffer"/>; sets the last P/Invoke error on failure.</summary>
+        public int FStat(int fd, byte[] buffer, bool isMacOS);
+    }
+
+    /// <summary>The real calls, bound to libc.</summary>
+    internal sealed class LibcCalls : IUnixCalls
+    {
+        public static LibcCalls Instance { get; } = new();
+
+        public int Open(byte[] path, int flags) => RegularFile.Open(path, flags);
+
+        public int FStat(int fd, byte[] buffer, bool isMacOS) => isMacOS ? FStatMacOS(fd, buffer) : FStatLinux(fd, buffer);
+    }
+
     private static bool IsRegular(int fd, UnixPlatform platform)
     {
         // Larger than struct stat on every supported platform (144 bytes at most).
         var stat = new byte[256];
-        var result = platform.IsMacOS ? FStatMacOS(fd, stat) : FStatLinux(fd, stat);
+        var result = Bound(() => Calls.FStat(fd, stat, platform.IsMacOS));
         if (result != 0)
         {
             throw new IOException($"The file could not be checked (errno {Marshal.GetLastPInvokeError()}).");
@@ -145,23 +206,23 @@ internal static class RegularFile
             var arch = RuntimeInformation.ProcessArchitecture;
             if (OperatingSystem.IsMacOS() && arch is Architecture.Arm64 or Architecture.X64)
             {
-                // O_RDONLY 0, O_NONBLOCK 0x4, O_NOFOLLOW 0x100, O_CLOEXEC 0x1000000.
+                // O_RDONLY 0, O_NONBLOCK 0x4, O_NOFOLLOW 0x100, O_NOCTTY 0x20000, O_CLOEXEC 0x1000000.
                 // struct stat (64-bit inode): dev_t st_dev (4 bytes), then mode_t st_mode (2 bytes).
-                return new(IsMacOS: true, OpenFlags: 0x4 | 0x100 | 0x1000000, ModeOffset: 4, Eloop: 62, Eopnotsupp: 102);
+                return new(IsMacOS: true, OpenFlags: 0x4 | 0x100 | 0x20000 | 0x1000000, ModeOffset: 4, Eloop: 62, Eopnotsupp: 102);
             }
 
             if (OperatingSystem.IsLinux() && arch == Architecture.X64)
             {
-                // O_NONBLOCK 0x800, O_NOFOLLOW 0x20000, O_CLOEXEC 0x80000.
+                // O_NOCTTY 0x100, O_NONBLOCK 0x800, O_NOFOLLOW 0x20000, O_CLOEXEC 0x80000.
                 // struct stat: st_dev, st_ino, st_nlink (8 bytes each), then st_mode (4 bytes).
-                return new(IsMacOS: false, OpenFlags: 0x800 | 0x20000 | 0x80000, ModeOffset: 24, Eloop: 40, Eopnotsupp: 95);
+                return new(IsMacOS: false, OpenFlags: 0x100 | 0x800 | 0x20000 | 0x80000, ModeOffset: 24, Eloop: 40, Eopnotsupp: 95);
             }
 
             if (OperatingSystem.IsLinux() && arch == Architecture.Arm64)
             {
-                // O_NONBLOCK 0x800, O_NOFOLLOW 0x8000, O_CLOEXEC 0x80000.
+                // O_NOCTTY 0x100, O_NONBLOCK 0x800, O_NOFOLLOW 0x8000, O_CLOEXEC 0x80000.
                 // struct stat (generic): st_dev, st_ino (8 bytes each), then st_mode (4 bytes).
-                return new(IsMacOS: false, OpenFlags: 0x800 | 0x8000 | 0x80000, ModeOffset: 16, Eloop: 40, Eopnotsupp: 95);
+                return new(IsMacOS: false, OpenFlags: 0x100 | 0x800 | 0x8000 | 0x80000, ModeOffset: 16, Eloop: 40, Eopnotsupp: 95);
             }
 
             return null;
