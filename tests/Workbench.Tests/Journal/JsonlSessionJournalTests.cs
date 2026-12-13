@@ -91,6 +91,29 @@ public sealed class JsonlSessionJournalTests : IDisposable
     }
 
     [Fact]
+    public void TheHeaderOfASessionCarriesItsStartingFieldsButNotThePrompt()
+    {
+        var session = new Session(SessionId.New(), "/work/project", "a prompt", TimeProvider.System)
+        {
+            RepositoryRoot = "/work",
+            ProjectKind = ProjectKind.Squad,
+            RequestedAgent = "coordinator",
+            Model = "model-x",
+        };
+
+        var header = JournalHeader.For(session);
+
+        Assert.Equal(
+            new JournalHeader(session.Id, session.CreatedAt, "/work/project", "/work", ProjectKind.Squad, "coordinator", "model-x"),
+            header);
+        using (_root.Journal.Create(header))
+        {
+        }
+
+        Assert.DoesNotContain("a prompt", File.ReadAllText(_root.Journal.PathOf(session.Id)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TimesKeepTheirOffsetAndFullPrecision()
     {
         var id = SessionId.New();
