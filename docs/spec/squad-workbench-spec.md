@@ -24,7 +24,7 @@ Confidence tags used in this file: [Certain] means it was read in source or docu
 - Git and the GitHub CLI (`gh`), signed in with `gh auth login`.
 - Node.js 22.5 or later and Squad 2.0 or later: `npm install -g @bradygaster/squad-cli`, then `squad --version`.
 - Claude Code, signed in.
-- .NET 10 SDK. Not needed for the bootstrap, needed from milestone M0 onward.
+- .NET SDK 10.0.405 exactly (section 2.17). Not needed for the bootstrap, needed from milestone M0 onward.
 - GitHub Copilot CLI with a Copilot entitlement. The product supervises Copilot sessions, so the spikes and all live tests need it. Not needed for the bootstrap.
 
 ## 0.2 One-time repository setup
@@ -643,6 +643,7 @@ Rules:
 | Item | Choice |
 |---|---|
 | Language and runtime | C# on .NET 10 |
+| SDK | .NET SDK 10.0.405 exactly, pinned in `global.json` with roll-forward disabled (`"rollForward": "disable"`). The analyzer hash guard (WB-012c, #140) pins the source generators each accepted SDK build ships, so adopting a new SDK is a deliberate pull request that adds that SDK's reviewed pins |
 | UI | Avalonia 12.2.x, Fluent theme, compiled bindings |
 | MVVM | CommunityToolkit.Mvvm |
 | Hosting | Microsoft.Extensions.Hosting, DependencyInjection, Logging, Options |
@@ -766,16 +767,16 @@ Eight milestones. Each ends with an exit review issue owned by the Product Owner
 | Milestone | Release | Issues | Human-owned | Conditional |
 |---|---|---|---|---|
 | M0 Foundations and spikes | v0.1.0 | 18 | 2 | 2 |
-| M1 Walking skeleton | v0.1.0 | 20 | 2 | 0 |
+| M1 Walking skeleton | v0.1.0 | 21 | 2 | 0 |
 | M2 Approvals | v0.1.0 | 14 | 1 | 1 |
 | M3 Squad tab and health | v0.1.0 | 14 | 1 | 1 |
 | M4 Daily-driver hardening on macOS | v0.1.0 | 15 | 2 | 1 |
 | M5 Windows and Linux pass | v0.2.0 | 12 | 1 | 0 |
 | M6 Packaging and distribution | v0.3.0 | 11 | 1 | 2 |
 | M7 Optional | backlog | 8 | 0 | 0 |
-| Total | | 112 | 10 | 7 |
+| Total | | 113 | 10 | 7 |
 
-The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap: WB-012b and WB-024b in M1 (the Product Owner's rulings of 2026-12-13), WB-012c in M1 (the Product Owner's decision of 2026-12-13), and WB-015b in M0, the checklist fix opened as #119 during M0. WB-017 is counted in M1, where the Product Owner moved it on 2026-12-13. The check in section 1.9 compares it with every issue in each milestone, whenever it was created, with no exclusions.
+The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap: WB-012b and WB-024b in M1 (the Product Owner's rulings of 2026-12-13), WB-012c and WB-022b in M1 (the Product Owner's decisions of 2026-12-13), and WB-015b in M0, the checklist fix opened as #119 during M0. WB-017 is counted in M1, where the Product Owner moved it on 2026-12-13. The check in section 1.9 compares it with every issue in each milestone, whenever it was created, with no exclusions.
 
 ## 3.4 Dependency rules
 
@@ -1394,6 +1395,40 @@ Starting a session needs to know whether the folder is a Squad project and which
 - [ ] A project file containing anything other than agent and model is rejected for those extra keys
 - [ ] An invalid agent name never reaches the runtime, proven by test
 
+### [WB-022b] Shared safe file open: move RegularFile to a shared namespace and use it for journal and process-record reads
+
+- Milestone: M1 Walking skeleton
+- Issue: #146 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:chore`, `priority:p1`, `release:v0.1.0`, `area:core`, `area:security`
+- Owner role: core
+- Reviewer: Ripley (lead) and Bishop (security)
+- Depends on: WB-022, WB-023
+- Spec refs: 2.8, FR-24, SEC-14
+
+**Context**
+
+Opened by the Product Owner's decision of 2026-12-13, following the review of PR #144 (WB-022). Core has two ways to open a file for reading only when it is a regular file:
+
+- `RegularFile.OpenForRead` in `Workbench.Core.SquadContext` (WB-023, PR #142). On macOS and Linux it opens with `O_NOFOLLOW | O_NONBLOCK` and checks the open handle with `fstat`, so a FIFO never blocks and nothing can be swapped in between the check and the read. On Windows it opens with `FileShare.Read` only.
+- `JournalFiles.OpenRegularForRead` (WB-022, PR #144). It checks the path (lstat), then refuses an empty file, which is what keeps it from opening a FIFO or device, and checks the stream again. It opens with `FileShare.ReadWrite | FileShare.Delete`, because a journal is read while its session still writes it.
+
+The path-based check leaves a window between check and open. That window needs a process already running as the user, which threat model section 8 puts out of scope, so this is hardening, not a gap in WB-022's acceptance criteria. One safe-open primitive is still easier to review and to keep right than two.
+
+**Tasks**
+
+- [ ] Move `RegularFile` from `Workbench.Core.SquadContext` to a shared internal namespace, for example `Workbench.Core.IO`, keeping it `internal`
+- [ ] Add a share-mode parameter to `RegularFile.OpenForRead`, so a caller can ask for `FileShare.ReadWrite | FileShare.Delete`. `ProjectFile` keeps `FileShare.Read`
+- [ ] Use it in `JournalFiles.OpenRegularForRead`, which `JournalReader` and the process-record reads in `ProcessRecordStore` both call, with `FileShare.ReadWrite | FileShare.Delete`
+- [ ] On macOS and Linux, make the journal's regular-file check on the open handle (`O_NOFOLLOW | O_NONBLOCK` and `fstat`) instead of on the path and the zero-size rule. Keep the size limit and the existing exceptions: `JournalFormatException` with `NotAJournal` or `TooLarge`, and `FileNotFoundException` for a missing file
+- [ ] Keep the WB-023 tests (PR #142) passing unchanged in what they assert, including the FIFO and socket tests in `ProjectFileTests`
+
+**Acceptance criteria**
+
+- [ ] `RegularFile` no longer lives in `Workbench.Core.SquadContext`, and `ProjectFile`, `JournalReader` and `ProcessRecordStore` all read through it
+- [ ] On macOS and Linux, a FIFO named as a journal file and a FIFO named as a process record are refused as `NotAJournal` without blocking, with no writer attached, proven by tests that finish within a time limit. The refusal comes from the handle check (`O_NONBLOCK` and `fstat`), not from the file's size
+- [ ] A journal can still be read while another handle has it open for writing, on every operating system in CI
+- [ ] Every WB-022 and WB-023 test passes unchanged in what it asserts
+
 ### [WB-012b] Approval broker: RequestAsync returns ApprovalResolution(Decision, State)
 
 - Milestone: M1 Walking skeleton
@@ -1643,12 +1678,14 @@ One service owns all live sessions, enforces the limit and is what the app and t
 - [ ] Enforce the configured session limit with a clear refusal
 - [ ] Dispose sessions and runtimes cleanly on shutdown
 - [ ] Make every operation safe under concurrent calls
+- [ ] Write the session's process record (WB-022) once the runtime reports its processes, update it when that set changes, and clear it only after WB-026's stop confirms every recorded process is gone. This applies to stop, stop-all and shutdown
 
 **Acceptance criteria**
 
 - [ ] Core integration tests cover start, complete, fail and stop using the fake runtime
 - [ ] Starting one more session than the limit is refused with a reason
 - [ ] Shutdown with running sessions leaves no process behind
+- [ ] With the fake runtime, the session's process record exists while the session runs and is absent after a clean stop and after shutdown
 
 ### [WB-028] Build the command-line harness
 
