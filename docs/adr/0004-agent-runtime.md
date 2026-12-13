@@ -80,7 +80,7 @@ WB-011 does **not** decide between "build-time download" and "pre-fetched binary
 
 | Phase | Owner | What it must decide and prove |
 |---|---|---|
-| Development and CI builds (M1 to M5) | **WB-024b** ([#132](https://github.com/cwoodruff/squad-workbench/issues/132)), split from WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | Which source the build uses, and requirements 1 to 6 for developer and CI builds, whichever source is chosen |
+| Development and CI builds (M1 to M5) | **WB-024b** ([#132](https://github.com/cwoodruff/squad-workbench/issues/132)), split from WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) by Product Owner ruling S1 (2026-12-13) | Which source the build uses, and requirements 1 to 6 for developer and CI builds, whichever source is chosen |
 | Published outputs (M6) | **WB-090** ([#90](https://github.com/cwoodruff/squad-workbench/issues/90)) | Requirements 1 and 2 on the publish output of each RID it publishes, plus a CI test that a changed, extra or missing file in a published `runtimes/<rid>/native/` fails the publish job, naming the cause. Requirements 3 to 5 are inherited from WB-024b's build targets, which also run on publish |
 
 #### Decision for development and CI builds (WB-024b)
@@ -108,7 +108,7 @@ Decided by WB-024b ([#132](https://github.com/cwoodruff/squad-workbench/issues/1
 
 ## What the chosen runtime can and cannot do (`RuntimeCapabilities`)
 
-These are the values the Copilot adapter reports through `RuntimeCapabilities` ([2.10](../spec/squad-workbench-spec.md#210-contracts)), so the UI can hide or disable what the runtime cannot do and say why. Names are proposals for WB-023 ([#23](https://github.com/cwoodruff/squad-workbench/issues/23)), which owns the type; the values are what WB-011 decides. "Unverified" means the adapter reports it as unsupported until the named issue proves it.
+These are the values the Copilot adapter reports through `RuntimeCapabilities` ([2.10](../spec/squad-workbench-spec.md#210-contracts)), so the UI can hide or disable what the runtime cannot do and say why. Names are proposals for WB-012 ([#12](https://github.com/cwoodruff/squad-workbench/issues/12)), which owns the type, and WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) reports them; the values are what WB-011 decides. "Unverified" means the adapter reports it as unsupported until the named issue proves it.
 
 | Capability | Value for the Copilot SDK adapter | Basis |
 |---|---|---|
