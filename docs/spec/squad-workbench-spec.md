@@ -188,9 +188,14 @@ Create the issues in Part 4 in the order they appear. For each issue block:
 Specification: docs/spec/squad-workbench-spec.md, issue WB-nnn
 Spec references: <the block's "Spec refs" value>
 Owner role: <the block's "Owner role" value>
+Reviewer: <the block's "Reviewer" value>
 Depends on: <the block's "Depends on" value, or "none">
+Related: <the block's "Related" value>
+Blocks: <the block's "Blocks" value>
 Definition of done: specification section 2.19
 ```
+
+   The "Reviewer", "Related" and "Blocks" lines are optional: emit each one only when the block has that line, copying its value verbatim, and leave it out otherwise. A block's "Issue" line is not a footer line; it records the issue number an issue added after the bootstrap already has, for the map in Step 6.
 
 3. **Labels:** `squad`, plus every label on the block's "Labels" line, plus the `squad:{member}` label for the block's owner role from your role map. For owner role `human`, use the `human` label and no `squad:{member}` label.
 4. **Milestone:** the block's "Milestone" value.
@@ -201,7 +206,7 @@ Write each body to a temporary file and use `gh issue create --title "<title>" -
 ## 1.8 Step 6: link dependencies and write the map
 
 1. Build a table of `WB-nnn` to GitHub issue number.
-2. For every issue with dependencies, edit its body so the footer's "Depends on" line lists issue numbers, for example `Depends on: #12 (WB-003), #19 (WB-010)`.
+2. For every issue with dependencies, edit its body so the footer's "Depends on" line lists issue numbers, for example `Depends on: #12 (WB-003), #19 (WB-010)`. Do the same in the "Related" and "Blocks" lines: replace each `WB-nnn` with `#n (WB-nnn)` and keep the rest of the text, for example `Blocks: #24 (WB-024) must not merge before this issue`.
 3. Write `docs/spec/backlog-map.md` containing a table with columns: ID, issue number, title, milestone, owner role, team member. Commit it to the default branch with the message `docs: add backlog map` and push. If Squad's tooling changed files under `.squad/` in Step 2, commit those separately with the message `chore: record working agreements`.
 
 ## 1.9 Step 7: verify
@@ -489,6 +494,8 @@ public interface IAutostartService { bool IsSupported { get; } Task<bool> IsEnab
 
 `RuntimeCapabilities` reports what the adapter can do: approvals, steering, model selection, member attribution. The UI hides or disables what the runtime cannot do and says why.
 
+Two M1 changes to these shapes are specified in their issues rather than above: WB-012b changes `IApprovalBroker.RequestAsync` to return `Task<ApprovalResolution>` (`Decision` and `State`), and WB-024 adds `SessionStartRequest.Prompt` and `IRuntimeSession.Agent` (`AgentResolution`).
+
 ## 2.11 User experience
 
 | Screen | Contents |
@@ -759,14 +766,16 @@ Eight milestones. Each ends with an exit review issue owned by the Product Owner
 | Milestone | Release | Issues | Human-owned | Conditional |
 |---|---|---|---|---|
 | M0 Foundations and spikes | v0.1.0 | 18 | 3 | 2 |
-| M1 Walking skeleton | v0.1.0 | 16 | 1 | 0 |
+| M1 Walking skeleton | v0.1.0 | 18 | 1 | 0 |
 | M2 Approvals | v0.1.0 | 14 | 1 | 1 |
 | M3 Squad tab and health | v0.1.0 | 14 | 1 | 1 |
 | M4 Daily-driver hardening on macOS | v0.1.0 | 15 | 2 | 1 |
 | M5 Windows and Linux pass | v0.2.0 | 12 | 1 | 0 |
 | M6 Packaging and distribution | v0.3.0 | 11 | 1 | 2 |
 | M7 Optional | backlog | 8 | 0 | 0 |
-| Total | | 108 | 10 | 7 |
+| Total | | 110 | 10 | 7 |
+
+The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap (WB-012b and WB-024b in M1, by the Product Owner's rulings of 2026-12-13). The check in section 1.9 compares it with every issue in each milestone, whenever it was created.
 
 ## 3.4 Dependency rules
 
@@ -1777,7 +1786,7 @@ The Product Owner confirms the walking skeleton works end to end on macOS.
 - Milestone: M2 Approvals
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:core`, `area:security`
 - Owner role: core
-- Depends on: WB-019, WB-027
+- Depends on: WB-019, WB-027, WB-012b
 - Spec refs: 2.9, 2.10, FR-07, FR-08, SEC-01, SEC-03
 
 **Context**
@@ -3205,7 +3214,7 @@ The Product Owner decides which systems are called supported and signs off the t
 - Milestone: M6 Packaging and distribution
 - Labels: `type:chore`, `priority:p0`, `release:v0.3.0`, `area:packaging`, `area:ci`
 - Owner role: platform
-- Depends on: WB-003, WB-024
+- Depends on: WB-003, WB-024, WB-024b
 - Spec refs: 2.16, 2.13
 
 **Context**
@@ -3217,13 +3226,13 @@ Each target needs its own self-contained build, because the agent runtime is tie
 - [ ] Add publish profiles for `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64` and `linux-x64`
 - [ ] Publish self-contained and decide on trimming after testing that nothing breaks
 - [ ] Stamp the version from the git tag into the app and the About text
-- [ ] Verify the agent runtime the adapter needs is present in each output and matches the per-file SHA-256 manifest committed for its runtime identifier (D4, WB-024)
+- [ ] Verify the agent runtime the adapter needs is present in each output and matches the per-file SHA-256 manifest committed for its runtime identifier (D4, WB-024b)
 
 **Acceptance criteria**
 
 - [ ] Each profile produces a runnable folder on its system
 - [ ] The CI publish job checks `runtimes/<rid>/native/` in each published output against the committed manifest for its runtime identifier, and fails on any extra, missing or changed file
-- [ ] A CI build test proves the publish-output check works: for each runtime identifier the job publishes, the publish-output check step (the command or MSBuild target the publish job runs) is run against a published `runtimes/<rid>/native/` with a changed file, an extra file and a missing file, and each case makes the check step exit non-zero, naming the cause, which fails the publish job. One publish-mode case proves the inheritance: a forbidden property or environment variable from WB-024 makes `dotnet publish` fail, naming the cause. The refused properties and environment, the release exception and the check placement are inherited from WB-024's build targets, which also run on publish
+- [ ] A CI build test proves the publish-output check works: for each runtime identifier the job publishes, the publish-output check step (the command or MSBuild target the publish job runs) is run against a published `runtimes/<rid>/native/` with a changed file, an extra file and a missing file, and each case makes the check step exit non-zero, naming the cause, which fails the publish job. One publish-mode case proves the inheritance: a forbidden property or environment variable from WB-024b makes `dotnet publish` fail, naming the cause. The refused properties and environment, the release exception and the check placement are inherited from WB-024b's build targets, which also run on publish
 - [ ] The app reports the tagged version
 - [ ] A session can start from each published output that was tested
 
