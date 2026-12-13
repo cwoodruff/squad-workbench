@@ -22,7 +22,10 @@ internal interface IJournal
     public IReadOnlyList<SessionId> ListSessions();
 
     /// <summary>Reads a session's journal. It may still be being written.</summary>
-    /// <exception cref="JournalFormatException">The journal is not of this format and version, or is damaged.</exception>
+    /// <exception cref="JournalFormatException">
+    /// The journal is not of this format and version, is damaged, is not a regular file (a link,
+    /// FIFO or device), or is larger than the reader's limits.
+    /// </exception>
     /// <exception cref="FileNotFoundException">The session has no journal.</exception>
     public SessionJournal Read(SessionId sessionId);
 }

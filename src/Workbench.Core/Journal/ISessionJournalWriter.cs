@@ -19,6 +19,9 @@ internal interface ISessionJournalWriter : IDisposable
     public string Path { get; }
 
     /// <summary>Appends a transcript entry.</summary>
+    /// <exception cref="JournalRecordTooLargeException">
+    /// The entry's record is larger than <see cref="JournalFormat.MaxRecordBytes"/>; nothing is written.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The journal has been completed or disposed.</exception>
     public void AppendEntry(TranscriptEntry entry);
 

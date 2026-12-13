@@ -141,6 +141,12 @@ internal sealed class ProcessRecordStore : IProcessRecordStore
         }
 
         buffer.Write("\n"u8);
+        if (buffer.WrittenCount > MaxFileBytes)
+        {
+            // Never write a record that Read would refuse.
+            throw new JournalRecordTooLargeException(buffer.WrittenCount, MaxFileBytes);
+        }
+
         return buffer.WrittenSpan.ToArray();
     }
 
@@ -205,12 +211,8 @@ internal sealed class ProcessRecordStore : IProcessRecordStore
 
     private static byte[] ReadCapped(string path)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 1);
-        if (stream.Length > MaxFileBytes)
-        {
-            throw JournalJson.Corrupt(path, 1, $"The file is larger than {MaxFileBytes} bytes.");
-        }
-
+        // A link, FIFO, device or a file over the limit is refused before anything is read.
+        using var stream = JournalFiles.OpenRegularForRead(path, MaxFileBytes);
         var buffer = new byte[stream.Length];
         stream.ReadExactly(buffer);
         return buffer;

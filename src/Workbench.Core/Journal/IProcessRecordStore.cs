@@ -16,6 +16,9 @@ internal interface IProcessRecordStore
     /// the previous record or this one, never a part. An empty list is still written: it means the
     /// session is running and owns no known process.
     /// </summary>
+    /// <exception cref="JournalRecordTooLargeException">
+    /// The record is larger than <see cref="ProcessRecordStore.MaxFileBytes"/>; nothing is written.
+    /// </exception>
     public void Write(SessionId sessionId, IReadOnlyList<ProcessRecord> processes);
 
     /// <summary>
@@ -25,7 +28,10 @@ internal interface IProcessRecordStore
     public void Clear(SessionId sessionId);
 
     /// <summary>The session's current record, or null when there is none.</summary>
-    /// <exception cref="JournalFormatException">The record is not of this format and version, or is damaged.</exception>
+    /// <exception cref="JournalFormatException">
+    /// The record is not of this format and version, is damaged, is not a regular file (a link,
+    /// FIFO or device), or is larger than <see cref="ProcessRecordStore.MaxFileBytes"/>.
+    /// </exception>
     public SessionProcessRecord? Read(SessionId sessionId);
 
     /// <summary>

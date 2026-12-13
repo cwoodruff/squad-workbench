@@ -39,30 +39,27 @@ internal static class JournalReader
     /// a valid record. A truncated last line is not an error.
     /// </exception>
     /// <exception cref="IOException">The file cannot be read.</exception>
-    public static SessionJournal Read(string path, SessionId sessionId)
+    public static SessionJournal Read(string path, SessionId sessionId) =>
+        Read(path, sessionId, JournalFormat.MaxJournalBytes);
+
+    /// <summary>
+    /// Reads the journal at <paramref name="path"/>, reading at most <paramref name="maxFileBytes"/>
+    /// bytes. Only the limit tests pass another limit than <see cref="JournalFormat.MaxJournalBytes"/>.
+    /// </summary>
+    internal static SessionJournal Read(string path, SessionId sessionId, long maxFileBytes)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
 
-        // ReadWrite and Delete sharing: a journal can be read while its session still writes it.
-        using var stream = new FileStream(
-            path,
-            new FileStreamOptions
-            {
-                Mode = FileMode.Open,
-                Access = FileAccess.Read,
-                Share = FileShare.ReadWrite | FileShare.Delete,
-                BufferSize = 0,
-            });
+        // A link, FIFO, device or a file over the limit is refused before anything is read.
+        using var stream = JournalFiles.OpenRegularForRead(path, maxFileBytes);
 
         JournalHeader? header = null;
         var entries = new List<TranscriptEntry>();
         var changes = new List<SessionStatusChanged>();
         JournalEnd? end = null;
-        long lineNumber = 0;
 
-        var truncatedTail = ReadLines(stream, line =>
+        var truncatedTail = ReadLines(stream, path, maxFileBytes, (line, lineNumber) =>
         {
-            lineNumber++;
             if (header is null)
             {
                 header = JournalRecord.ReadHeader(line, path, sessionId);
@@ -100,38 +97,67 @@ internal static class JournalReader
 
     /// <summary>
     /// Calls <paramref name="onLine"/> for every line that ends in a line feed, without the line
-    /// feed. Returns true when bytes follow the last line feed: a line a crash cut short.
+    /// feed, with its 1-based number. Returns true when bytes follow the last line feed: a line a
+    /// crash cut short. A line longer than <see cref="JournalFormat.MaxRecordBytes"/>, complete or
+    /// not, and a stream longer than <paramref name="maxFileBytes"/> are reported as
+    /// <see cref="JournalProblem.TooLarge"/> as soon as the limit is passed, so at most
+    /// <see cref="JournalFormat.MaxRecordBytes"/> bytes of a line are ever buffered.
     /// </summary>
-    private static bool ReadLines(Stream stream, LineAction onLine)
+    private static bool ReadLines(Stream stream, string path, long maxFileBytes, LineAction onLine)
     {
         var pending = new ArrayBufferWriter<byte>(ChunkBytes);
         var chunk = new byte[ChunkBytes];
+        long lineNumber = 1;
+        long total = 0;
         int read;
         while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
         {
+            total += read;
+            if (total > maxFileBytes)
+            {
+                // The file grew past the limit after it was opened.
+                throw new JournalFormatException(path, lineNumber, JournalProblem.TooLarge, $"The file is larger than {maxFileBytes} bytes.");
+            }
+
             var span = chunk.AsSpan(0, read);
             int index;
             while ((index = span.IndexOf(LineFeed)) >= 0)
             {
+                CheckLineLength(pending.WrittenCount + (long)index, path, lineNumber);
                 if (pending.WrittenCount == 0)
                 {
-                    onLine(span[..index]);
+                    onLine(span[..index], lineNumber);
                 }
                 else
                 {
                     pending.Write(span[..index]);
-                    onLine(pending.WrittenSpan);
+                    onLine(pending.WrittenSpan, lineNumber);
                     pending.ResetWrittenCount();
                 }
 
+                lineNumber++;
                 span = span[(index + 1)..];
             }
 
+            // No line feed yet: the line is already longer than this, before its end is seen.
+            CheckLineLength(pending.WrittenCount + (long)span.Length, path, lineNumber);
             pending.Write(span);
         }
 
         return pending.WrittenCount > 0;
     }
 
-    private delegate void LineAction(ReadOnlySpan<byte> line);
+    private static void CheckLineLength(long length, string path, long lineNumber)
+    {
+        if (length > JournalFormat.MaxRecordBytes)
+        {
+            throw new JournalFormatException(
+                path,
+                lineNumber,
+                JournalProblem.TooLarge,
+                $"The line is longer than {JournalFormat.MaxRecordBytes} bytes.");
+        }
+    }
+
+    private delegate void LineAction(ReadOnlySpan<byte> line, long lineNumber);
 }

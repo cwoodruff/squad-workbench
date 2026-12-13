@@ -240,18 +240,31 @@ internal static class JournalRecord
     private static JsonDocument Parse(ReadOnlySpan<byte> line, string path, long lineNumber)
     {
         var reader = new Utf8JsonReader(line, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+        JsonDocument document;
         try
         {
-            return JsonDocument.ParseValue(ref reader);
+            document = JsonDocument.ParseValue(ref reader);
         }
         catch (JsonException)
         {
             // The parser's message quotes the offending character; the record's content stays out of it.
             throw JournalJson.Corrupt(path, lineNumber, "The line is not valid JSON.");
         }
+
+        // ParseValue reads one value and stops. The writer ends every line right after its value,
+        // so anything left (garbage, a second record, the CR of a CRLF line, even a space) means
+        // the line was not written by it.
+        if (reader.BytesConsumed != line.Length)
+        {
+            document.Dispose();
+            throw JournalJson.Corrupt(path, lineNumber, "The line has content after its record.");
+        }
+
+        return document;
     }
 
     /// <summary>One record as UTF-8 JSON followed by a line feed, ready for a single write.</summary>
+    /// <exception cref="JournalRecordTooLargeException">The record is larger than <see cref="JournalFormat.MaxRecordBytes"/>.</exception>
     private static byte[] Line(Action<Utf8JsonWriter> write)
     {
         var buffer = new ArrayBufferWriter<byte>(256);
@@ -260,6 +273,11 @@ internal static class JournalRecord
             writer.WriteStartObject();
             write(writer);
             writer.WriteEndObject();
+        }
+
+        if (buffer.WrittenCount > JournalFormat.MaxRecordBytes)
+        {
+            throw new JournalRecordTooLargeException(buffer.WrittenCount, JournalFormat.MaxRecordBytes);
         }
 
         buffer.Write("\n"u8);

@@ -19,8 +19,99 @@ internal static class JournalFiles
         else
         {
             Directory.CreateDirectory(directory, OwnerOnlyDirectory);
+
+            // CreateDirectory leaves an existing folder's mode alone; tighten one made more open.
+            if (File.GetUnixFileMode(directory) != OwnerOnlyDirectory)
+            {
+                File.SetUnixFileMode(directory, OwnerOnlyDirectory);
+            }
         }
     }
+
+    /// <summary>
+    /// Opens <paramref name="path"/> for reading only when it is a regular, non-empty file of at
+    /// most <paramref name="maxBytes"/> bytes. A link (even to a regular file), a directory, a
+    /// FIFO, a socket or a device is refused as <see cref="JournalProblem.NotAJournal"/>, and a
+    /// larger file as <see cref="JournalProblem.TooLarge"/>, before anything is read.
+    /// </summary>
+    /// <remarks>
+    /// The writer creates every journal and process record file with at least one line in it (the
+    /// header is renamed into place complete), so an empty file is never one of them. That is what
+    /// refuses a FIFO or device without opening it, which could block: their size is zero. The
+    /// checks are made on the path (lstat) and then again on the open stream, which must be
+    /// seekable and non-empty. A file swapped in between needs a process already running as the
+    /// user, which the threat model (section 8) puts out of scope.
+    /// </remarks>
+    /// <exception cref="FileNotFoundException">The file does not exist.</exception>
+    /// <exception cref="JournalFormatException">The file is not a regular file, or is too large.</exception>
+    /// <exception cref="IOException">The file cannot be read.</exception>
+    public static FileStream OpenRegularForRead(string path, long maxBytes)
+    {
+        var info = new FileInfo(path);
+        if (info.LinkTarget is not null)
+        {
+            throw NotRegular(path);
+        }
+
+        if (!info.Exists)
+        {
+            if (Directory.Exists(path))
+            {
+                throw NotRegular(path);
+            }
+
+            throw new FileNotFoundException($"{path} does not exist.", path);
+        }
+
+        if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Directory)) != 0)
+        {
+            throw NotRegular(path);
+        }
+
+        CheckLength(path, info.Length, maxBytes);
+
+        // ReadWrite and Delete sharing: a journal can be read while its session still writes it.
+        var stream = new FileStream(
+            path,
+            new FileStreamOptions
+            {
+                Mode = FileMode.Open,
+                Access = FileAccess.Read,
+                Share = FileShare.ReadWrite | FileShare.Delete,
+                BufferSize = 0,
+            });
+        try
+        {
+            if (!stream.CanSeek)
+            {
+                throw NotRegular(path);
+            }
+
+            CheckLength(path, stream.Length, maxBytes);
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    private static void CheckLength(string path, long length, long maxBytes)
+    {
+        if (length == 0)
+        {
+            throw NotRegular(path);
+        }
+
+        if (length > maxBytes)
+        {
+            throw new JournalFormatException(path, 1, JournalProblem.TooLarge, $"The file is larger than {maxBytes} bytes.");
+        }
+    }
+
+    private static JournalFormatException NotRegular(string path) =>
+        new(path, 1, JournalProblem.NotAJournal, "The file is empty or is not a regular file.");
 
     /// <summary>
     /// Options for a new, owner-only file that must not exist yet. Unbuffered, so each write goes

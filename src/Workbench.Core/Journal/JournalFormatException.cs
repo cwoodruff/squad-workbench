@@ -11,6 +11,49 @@ internal enum JournalProblem
 
     /// <summary>A complete record is not valid: it was not written by a crash, so the file is damaged.</summary>
     Corrupt = 2,
+
+    /// <summary>
+    /// A line or the whole file is larger than this build reads (<see cref="JournalFormat.MaxRecordBytes"/>,
+    /// <see cref="JournalFormat.MaxJournalBytes"/>, <see cref="ProcessRecordStore.MaxFileBytes"/>).
+    /// The writer never produces one, so the file is damaged or was not written by Squad Workbench.
+    /// </summary>
+    TooLarge = 3,
+}
+
+/// <summary>
+/// A record that is larger than <see cref="JournalFormat.MaxRecordBytes"/> (or a process record
+/// file larger than <see cref="ProcessRecordStore.MaxFileBytes"/>), refused before anything is
+/// written, so the journal never holds a line its reader would refuse.
+/// </summary>
+internal sealed class JournalRecordTooLargeException : ArgumentException
+{
+    public JournalRecordTooLargeException(long size, long limit)
+        : base($"The record is {size} bytes; a journal record may be at most {limit} bytes.")
+    {
+        Size = size;
+        Limit = limit;
+    }
+
+    public JournalRecordTooLargeException()
+        : base("The record is larger than a journal record may be.")
+    {
+    }
+
+    public JournalRecordTooLargeException(string message)
+        : base(message)
+    {
+    }
+
+    public JournalRecordTooLargeException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>The size of the refused record, in bytes.</summary>
+    public long Size { get; }
+
+    /// <summary>The largest size allowed, in bytes.</summary>
+    public long Limit { get; }
 }
 
 /// <summary>

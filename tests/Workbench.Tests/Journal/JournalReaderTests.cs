@@ -161,6 +161,47 @@ public sealed class JournalReaderTests : IDisposable
         Assert.Null(exception.InnerException);
     }
 
+    /// <summary>
+    /// A line holds one record and ends right after it. Content after the record (garbage, a second
+    /// record on the same line, which could be an end record, the CR of a CRLF line, or a space) is
+    /// not something the writer produces, so the line is corrupt rather than read as its first record.
+    /// </summary>
+    [Theory]
+    [InlineData(" trailing " + Secret)]
+    [InlineData("{\"type\":\"entry\",\"sequence\":9,\"time\":\"2026-12-13T09:30:00.0000000+00:00\",\"kind\":\"Assistant\",\"text\":\"" + Secret + "\"}")]
+    [InlineData("{\"type\":\"end\",\"at\":\"2026-12-13T09:30:00.0000000+00:00\",\"status\":\"Completed\",\"exitReason\":\"Completed\"}")]
+    [InlineData("\r")]
+    [InlineData(" ")]
+    public void ContentAfterTheRecordOnALineIsCorrupt(string after)
+    {
+        var id = SessionId.New();
+        var path = WriteJournal(id, entryCount: 3);
+        var lines = File.ReadAllLines(path);
+        lines[2] += after;
+        File.WriteAllText(path, string.Join('\n', lines) + "\n");
+
+        var exception = Assert.Throws<JournalFormatException>(() => _root.Journal.Read(id));
+
+        Assert.Equal(JournalProblem.Corrupt, exception.Problem);
+        Assert.Equal(3, exception.LineNumber);
+        Assert.DoesNotContain(Secret, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AHeaderWithContentAfterItIsNotRead()
+    {
+        var id = SessionId.New();
+        var path = WriteJournal(id, entryCount: 1);
+        var lines = File.ReadAllLines(path);
+        lines[0] += "\r";
+        File.WriteAllText(path, string.Join('\n', lines) + "\n");
+
+        var exception = Assert.Throws<JournalFormatException>(() => _root.Journal.Read(id));
+
+        Assert.Equal(JournalProblem.Corrupt, exception.Problem);
+        Assert.Equal(1, exception.LineNumber);
+    }
+
     [Fact]
     public void ARecordAfterTheEndIsCorrupt()
     {

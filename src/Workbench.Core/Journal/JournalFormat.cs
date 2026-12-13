@@ -37,6 +37,20 @@ internal static class JournalFormat
     /// <summary>The process record file suffix.</summary>
     public const string ProcessRecordSuffix = ".processes.json";
 
+    /// <summary>
+    /// The largest record a journal line may hold, in bytes of UTF-8 JSON, not counting its line
+    /// feed. The writer refuses a larger record, and the reader reports a longer line as
+    /// <see cref="JournalProblem.TooLarge"/> without buffering more of it than this.
+    /// </summary>
+    public const int MaxRecordBytes = 1024 * 1024;
+
+    /// <summary>
+    /// The largest session journal file the reader reads, in bytes. A larger file is reported as
+    /// <see cref="JournalProblem.TooLarge"/> before any of it is read, and the reader never reads
+    /// more than this many bytes even if the file grows while it is read.
+    /// </summary>
+    public const long MaxJournalBytes = 64L * 1024 * 1024;
+
     /// <summary>The marker of a file still being created; never read as a journal file.</summary>
     public const string TemporaryMarker = ".tmp-";
 
