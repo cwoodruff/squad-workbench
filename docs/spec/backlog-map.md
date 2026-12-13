@@ -2,6 +2,8 @@
 
 Generated during bootstrap from `docs/spec/squad-workbench-spec.md`, Part 4.
 
+WB-N is issue #N for every bootstrap item. Items added later with a suffix do not follow that rule: WB-012b is #133 and WB-024b is #132 (Product Owner rulings S1 and S4 on the M1 design review, 2026-12-13).
+
 | ID | Issue number | Title | Milestone | Owner role | Team member |
 |---|---|---|---|---|---|
 | WB-001 | #1 | Record the decisions in section 2.4 as architecture decision records | M0 Foundations and spikes | lead | Ripley |
@@ -27,7 +29,9 @@ Generated during bootstrap from `docs/spec/squad-workbench-spec.md`, Part 4.
 | WB-021 | #21 | Add structured logging with redaction | M1 Walking skeleton | core | Parker |
 | WB-022 | #22 | Implement the journal: session events and child process records | M1 Walking skeleton | core | Parker |
 | WB-023 | #23 | Detect Squad projects, repository roots and the agent to request | M1 Walking skeleton | core | Parker |
+| WB-012b | #133 | Approval broker: RequestAsync returns ApprovalResolution(Decision, State) | M1 Walking skeleton | core | Parker |
 | WB-024 | #24 | Copilot adapter: start a session with a prompt | M1 Walking skeleton | core | Parker |
+| WB-024b | #132 | Runtime binary integrity: per-RID manifest, refused build inputs and CI build tests | M1 Walking skeleton | platform | Brett |
 | WB-025 | #25 | Map runtime events to transcript entries with a bounded buffer | M1 Walking skeleton | core | Parker |
 | WB-026 | #26 | Stop a session and end its whole process tree | M1 Walking skeleton | core | Parker |
 | WB-027 | #27 | Implement the session manager | M1 Walking skeleton | core | Parker |
