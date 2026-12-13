@@ -16,7 +16,7 @@ public sealed class RuntimeEventMapTests
 
     private static readonly SessionStatus[] HostDriven = [SessionStatus.Starting, SessionStatus.Stopping, SessionStatus.Stopped];
 
-    private static readonly int[] PendingCounts = [0, 1];
+    private static readonly int[] PendingCounts = [0, 1, 2];
 
     private static readonly SessionStatus[] Closed =
         [SessionStatus.Stopping, SessionStatus.Stopped, SessionStatus.Completed, SessionStatus.Failed];
@@ -86,6 +86,109 @@ public sealed class RuntimeEventMapTests
     public void StateChangingEventsMoveToTheir29State(Type eventType, SessionStatus expected)
     {
         Assert.Equal(expected, RuntimeEventMap.Effects[eventType].Status);
+    }
+
+    /// <summary>
+    /// The session state machine of spec 2.9, written out once, edge by edge:
+    /// <code>
+    /// Starting -> Running
+    /// Running -> AwaitingApproval -> Running
+    /// Running -> AwaitingInput -> Running
+    /// Running | AwaitingApproval | AwaitingInput -> Stopping -> Stopped
+    /// Running -> Completed
+    /// Starting | Running | AwaitingApproval | AwaitingInput -> Failed
+    /// </code>
+    /// </summary>
+    private static readonly HashSet<(SessionStatus From, SessionStatus To)> SpecEdges =
+    [
+        (SessionStatus.Starting, SessionStatus.Running),
+        (SessionStatus.Running, SessionStatus.AwaitingApproval),
+        (SessionStatus.AwaitingApproval, SessionStatus.Running),
+        (SessionStatus.Running, SessionStatus.AwaitingInput),
+        (SessionStatus.AwaitingInput, SessionStatus.Running),
+        (SessionStatus.Running, SessionStatus.Stopping),
+        (SessionStatus.AwaitingApproval, SessionStatus.Stopping),
+        (SessionStatus.AwaitingInput, SessionStatus.Stopping),
+        (SessionStatus.Stopping, SessionStatus.Stopped),
+        (SessionStatus.Running, SessionStatus.Completed),
+        (SessionStatus.Starting, SessionStatus.Failed),
+        (SessionStatus.Running, SessionStatus.Failed),
+        (SessionStatus.AwaitingApproval, SessionStatus.Failed),
+        (SessionStatus.AwaitingInput, SessionStatus.Failed),
+    ];
+
+    /// <summary>
+    /// Exhaustive: every event sample, from every state, with 0, 1 or 2 other pending approvals.
+    /// Any state change EffectOf returns must be an edge of 2.9 (a change to the current state
+    /// is not a change, and is reported too: EffectOf must return null for it).
+    /// </summary>
+    [Fact]
+    public void EveryStateChangeIsA29Edge()
+    {
+        var violations =
+            from runtimeEvent in SampleOfEveryType()
+            from current in Enum.GetValues<SessionStatus>()
+            from pending in PendingCounts
+            let status = RuntimeEventMap.EffectOf(runtimeEvent, current, pending).Status
+            where status is { } next && !SpecEdges.Contains((current, next))
+            select $"{Describe(runtimeEvent)} from {current} with {pending} pending -> {status}";
+
+        Assert.Empty(violations);
+    }
+
+    /// <summary>
+    /// The edges the runtime drives are all reachable: the exhaustive check above cannot pass
+    /// only because EffectOf changes nothing.
+    /// </summary>
+    [Fact]
+    public void EveryRuntimeDrivenEdgeIsProduced()
+    {
+        var produced = (
+            from runtimeEvent in SampleOfEveryType()
+            from current in Enum.GetValues<SessionStatus>()
+            from pending in PendingCounts
+            let status = RuntimeEventMap.EffectOf(runtimeEvent, current, pending).Status
+            where status is not null
+            select (current, status!.Value)).ToHashSet();
+
+        // Every 2.9 edge but Starting -> Running and AwaitingInput -> Running (the host's start
+        // and send) and the stop edges (the host's StopAsync).
+        var hostOnly = new HashSet<(SessionStatus, SessionStatus)>
+        {
+            (SessionStatus.Starting, SessionStatus.Running),
+            (SessionStatus.AwaitingInput, SessionStatus.Running),
+        };
+        var runtimeDriven = SpecEdges.Where(edge => !HostDriven.Contains(edge.To) && !hostOnly.Contains(edge)).ToHashSet();
+
+        Assert.Equal(runtimeDriven, produced);
+    }
+
+    [Theory]
+    [InlineData(SessionStatus.Starting)]
+    [InlineData(SessionStatus.AwaitingApproval)]
+    [InlineData(SessionStatus.AwaitingInput)]
+    public void AwaitingInputAndCompletedChangeStateOnlyFromRunning(SessionStatus current)
+    {
+        var at = DateTimeOffset.UnixEpoch;
+
+        Assert.Null(RuntimeEventMap.EffectOf(new AwaitingInput { Sequence = 1, Timestamp = at }, current, 0).Status);
+        Assert.Null(RuntimeEventMap.EffectOf(new SessionCompleted { Sequence = 1, Timestamp = at }, current, 0).Status);
+        Assert.Equal(
+            SessionStatus.AwaitingInput,
+            RuntimeEventMap.EffectOf(new AwaitingInput { Sequence = 1, Timestamp = at }, SessionStatus.Running, 0).Status);
+        Assert.Equal(
+            SessionStatus.Completed,
+            RuntimeEventMap.EffectOf(new SessionCompleted { Sequence = 1, Timestamp = at }, SessionStatus.Running, 0).Status);
+    }
+
+    [Theory]
+    [InlineData(SessionStatus.Starting)]
+    [InlineData(SessionStatus.AwaitingApproval)]
+    [InlineData(SessionStatus.AwaitingInput)]
+    public void PermissionRequestedChangesStateOnlyFromRunning(SessionStatus current)
+    {
+        // 2.9 has Running -> AwaitingApproval only; a second request while AwaitingApproval stays there.
+        Assert.Null(RuntimeEventMap.EffectOf(Requested(PermissionKind.Shell), current, 0).Status);
     }
 
     [Fact]
@@ -193,6 +296,13 @@ public sealed class RuntimeEventMapTests
     {
         Assert.Equal(ConcreteEventTypes, SampleOfEveryType().Select(runtimeEvent => runtimeEvent.GetType()).ToHashSet());
     }
+
+    private static string Describe(RuntimeEvent runtimeEvent) => runtimeEvent switch
+    {
+        PermissionRequested requested => $"{nameof(PermissionRequested)}({requested.Kind})",
+        PermissionResolved resolved => $"{nameof(PermissionResolved)}({resolved.Outcome})",
+        _ => runtimeEvent.GetType().Name,
+    };
 
     private static PermissionRequested Requested(PermissionKind kind) =>
         new() { Sequence = 1, Timestamp = DateTimeOffset.UnixEpoch, ApprovalId = ApprovalId.New(), Kind = kind };

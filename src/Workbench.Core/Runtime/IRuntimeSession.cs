@@ -27,8 +27,10 @@ namespace Workbench.Core.Runtime;
 /// <item><description>
 /// <b>Termination.</b> At most one terminal event (<see cref="SessionCompleted"/> or
 /// <see cref="SessionFailed"/>) is yielded, it is always the last event, and the sequence then
-/// ends. Every <see cref="PermissionResolved"/>, including those for requests cancelled or
-/// expired by the end of the session, is yielded before the terminal event. After
+/// ends. Every <see cref="PermissionResolved"/> is yielded before the terminal event, including
+/// a <see cref="Approvals.ApprovalState.Cancelled"/> one for each request the end of the session
+/// cancels (the end of a session yields only Cancelled; <see cref="Approvals.ApprovalState.Expired"/>
+/// comes only from the optional deny-after timeout, while the session runs). After
 /// <see cref="StopAsync"/> or <see cref="IAsyncDisposable.DisposeAsync"/> the adapter yields a
 /// <see cref="PermissionResolved"/> with <see cref="Approvals.ApprovalState.Cancelled"/> for
 /// each approval still pending, then the sequence ends without a terminal event; the Sessions

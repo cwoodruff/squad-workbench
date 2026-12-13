@@ -52,9 +52,17 @@ internal static class RuntimeEventMap
     /// <paramref name="otherPendingApprovals"/> is 0.
     /// </description></item>
     /// <item><description>
-    /// Every other event moves the session to the state in <see cref="Effects"/>, if any.
+    /// <see cref="AwaitingInput"/> and <see cref="SessionCompleted"/> move the session to their
+    /// state only from <see cref="SessionStatus.Running"/> (2.9 has only Running -> AwaitingInput
+    /// and Running -> Completed); from any other state they change nothing.
+    /// </description></item>
+    /// <item><description>
+    /// Every other event moves the session to the state in <see cref="Effects"/>, if any. Of
+    /// those, only <see cref="SessionFailed"/> has a state, and 2.9 allows Failed from every state
+    /// that reaches this rule (Starting, Running, AwaitingApproval, AwaitingInput).
     /// </description></item>
     /// </list>
+    /// So every state change this method returns is an edge of the 2.9 session state machine.
     /// A null <see cref="RuntimeEventEffect.Status"/> means "no state change".
     /// </summary>
     /// <param name="runtimeEvent">The event.</param>
@@ -80,6 +88,7 @@ internal static class RuntimeEventMap
         {
             PermissionRequested requested when PermissionKinds.IsAlwaysDenied(requested.Kind) => entryOnly,
             PermissionRequested => current == SessionStatus.Running ? effect : entryOnly,
+            AwaitingInput or SessionCompleted => current == SessionStatus.Running ? effect : entryOnly,
             PermissionResolved { Outcome: ApprovalState.Cancelled } => entryOnly,
             PermissionResolved =>
                 current == SessionStatus.AwaitingApproval && otherPendingApprovals == 0 ? effect : entryOnly,
