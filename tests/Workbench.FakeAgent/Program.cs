@@ -38,7 +38,9 @@ switch (args[0])
             return UsageError;
         }
 
-        var start = new ProcessStartInfo(self) { UseShellExecute = false, CreateNoWindow = true };
+        // No CreateNoWindow: on Windows it gives the child a console of its own, and the child
+        // would then not inherit this process's standard output.
+        var start = new ProcessStartInfo(self) { UseShellExecute = false };
         start.ArgumentList.Add("child");
         start.ArgumentList.Add(seconds.ToString(CultureInfo.InvariantCulture));
 
