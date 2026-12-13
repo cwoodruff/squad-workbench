@@ -1,0 +1,9 @@
+<Project>
+
+  <!--
+    MSBuild imports this file after the NuGet package targets, so the Copilot SDK's build targets
+    are already defined when the runtime integrity checks hook onto them (WB-024b, ADR-0004).
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)build/copilot-runtime/CopilotRuntime.targets" />
+
+</Project>
