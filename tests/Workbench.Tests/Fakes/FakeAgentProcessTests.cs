@@ -70,6 +70,9 @@ public sealed class FakeAgentProcessTests
 
         Assert.True(agent.AgentHasExited);
         Assert.False(agent.ChildHasExited, "The child ended with the agent, so this control cannot detect a missed child.");
+
+        // Give the pipe a bounded chance to close, so its staying open is evidence and not timing.
+        await Task.WhenAny(agent.BothEnded, Task.Delay(TimeSpan.FromMilliseconds(500), Ct));
         Assert.False(agent.BothEnded.IsCompleted, "The output pipe closed while the child still holds it.");
 
         await agent.KillOrphanedChildAsync();

@@ -1,0 +1,18 @@
+{
+  "name": "stop-during-waited-approval",
+  "description": "The script waits on an approval and has more steps after it when the user stops the session: the only event after the stop is the Cancelled resolution, with no further step and no terminal event.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "permission", "approval": "p1", "kind": "shell", "command": "git push", "wait": true },
+    { "do": "text", "messageId": "m1", "text": "Pushed." },
+    { "do": "complete" }
+  ],
+  "run": {
+    "stopAfterEvents": 2
+  },
+  "expect": {
+    "events": ["SessionNotice:Started", "PermissionRequested", "PermissionResolved:Cancelled"],
+    "states": ["Running", "AwaitingApproval", "Stopping", "Stopped"],
+    "returned": { "p1": "Deny" }
+  }
+}

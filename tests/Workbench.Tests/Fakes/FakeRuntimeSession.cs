@@ -25,8 +25,10 @@ namespace Workbench.Tests.Fakes;
 /// session.</description></item>
 /// <item><description>The end of the session (stop, dispose, failure, completion) cancels every
 /// pending request; each is resolved as <see cref="ApprovalState.Cancelled"/>, and every
-/// <see cref="PermissionResolved"/> comes before the terminal event. After a stop the sequence
-/// ends with no terminal event.</description></item>
+/// <see cref="PermissionResolved"/> comes before the terminal event. A stop halts the script
+/// before it releases the pending requests: after it, the only events yielded are their
+/// Cancelled resolutions, then the sequence ends with no terminal event and no further
+/// step.</description></item>
 /// <item><description>The fake agent process tree, when the scenario has one, has ended before
 /// the terminal event is yielded and before <see cref="StopAsync"/> returns.</description></item>
 /// </list>
@@ -57,6 +59,7 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
 
     private long _sequence;
     private bool _closed;
+    private bool _stopping;
     private bool _awaitingInput;
     private int _enumerated;
     private Task _runner = Task.CompletedTask;
@@ -142,6 +145,9 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
     {
         lock (_gate)
         {
+            // From here on the only events yielded are the Cancelled resolutions of the requests
+            // still pending; no further script step and no terminal event.
+            _stopping = true;
             return _stop ??= StopCoreAsync();
         }
     }
@@ -168,9 +174,11 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
     private async Task StopCoreAsync()
     {
         // The sequence always ends, even when a step below fails; the failure still surfaces.
+        // The script is stopped before any pending request is released: a runner parked on a
+        // waited approval must not resume and play further steps (or a terminal event) once the
+        // handler returns. Emit already refuses everything but PermissionResolved (see StopAsync).
         try
         {
-            await _approvalsCts.CancelAsync();
             await _sessionCts.CancelAsync();
             try
             {
@@ -178,6 +186,7 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
             }
             finally
             {
+                await _approvalsCts.CancelAsync();
                 await Task.WhenAll(HandlersSnapshot());
                 if (_agent is not null)
                 {
@@ -355,6 +364,7 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
         try
         {
             var token = _approvalsCts.Token;
+            var sessionToken = _sessionCts.Token;
             var kind = PermissionKinds.FromWireName(step.Kind);
             var id = ApprovalId.New();
             _idsByLabel[label] = id;
@@ -390,11 +400,12 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
                 return returned;
             }
 
-            // 3. Wait for the human. A null, faulted or cancelled task is a denial.
+            // 3. Wait for the human. A null, faulted or cancelled task is a denial, and so is a
+            // broker that ignores the token: the wait also ends when the session stops.
             ApprovalDecision? decision;
             try
             {
-                decision = await pending;
+                decision = await pending.WaitAsync(sessionToken);
             }
 #pragma warning disable CA1031 // Fail closed: any broker fault is a denial.
             catch (Exception)
@@ -404,7 +415,7 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
             }
 
             // The end of the session decides nothing but Cancelled, whatever the broker returned.
-            var outcome = token.IsCancellationRequested
+            var outcome = token.IsCancellationRequested || sessionToken.IsCancellationRequested
                 ? ApprovalState.Cancelled
                 : decision == ApprovalDecision.AllowOnce ? ApprovalState.Allowed : ApprovalState.Denied;
 
@@ -481,7 +492,8 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
     {
         lock (_gate)
         {
-            if (_closed)
+            // Once stopped, only the resolutions of the requests still pending are yielded.
+            if (_closed || (_stopping && template is not PermissionResolved))
             {
                 return false;
             }

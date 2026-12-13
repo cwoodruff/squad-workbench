@@ -153,6 +153,54 @@ public sealed class FakeSessionRuntimeTests
         GC.KeepAlive(time);
     }
 
+    /// <summary>
+    /// A stop halts the script before it releases the pending request: the runner, parked on a
+    /// waited approval with a text and a completion still to come, must not resume once the
+    /// handler returns. After the stop (or dispose) the only event is the Cancelled resolution,
+    /// then the sequence ends. Repeated because the regression it guards was a race.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopDuringAWaitedApprovalYieldsOnlyTheCancelledResolution(bool dispose)
+    {
+        for (var run = 0; run < 200; run++)
+        {
+            var (session, broker, _) = await StartAsync("stop-during-waited-approval");
+            await using var owned = session;
+            var events = new List<RuntimeEvent>();
+            var afterStop = new List<string>();
+            var stopped = false;
+
+            await foreach (var runtimeEvent in session.Events.WithCancellation(Ct))
+            {
+                events.Add(runtimeEvent);
+                if (stopped)
+                {
+                    afterStop.Add(RuntimeEventAssert.Describe(runtimeEvent));
+                }
+                else if (runtimeEvent is PermissionRequested)
+                {
+                    stopped = true;
+                    if (dispose)
+                    {
+                        await session.DisposeAsync();
+                    }
+                    else
+                    {
+                        await session.StopAsync(Ct);
+                    }
+                }
+            }
+
+            Assert.Equal(["PermissionResolved:Cancelled"], afterStop);
+            RuntimeEventAssert.FollowsContract(events);
+            Assert.Same(ApprovalDecision.Deny, session.ReturnedDecisions["p1"]);
+            Assert.Empty(broker.Pending);
+            Assert.True(session.HasEnded);
+        }
+    }
+
     [Fact]
     public async Task DisposingCancelsPendingRequests()
     {
