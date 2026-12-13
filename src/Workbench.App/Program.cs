@@ -1,4 +1,6 @@
 using Avalonia;
+using Workbench.App.Composition;
+using Workbench.App.Platform;
 
 namespace Workbench.App;
 
@@ -11,6 +13,6 @@ internal static class Program
 
     // Also used by the visual designer.
     public static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<App>()
+        AppBuilder.Configure(() => new App(AppHost.Build(PlatformServices.Detect())))
             .UsePlatformDetect();
 }

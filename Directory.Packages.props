@@ -16,6 +16,19 @@
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="[12.2.1]" />
   </ItemGroup>
 
+  <!-- MVVM (spec 2.17). Source generators for observable properties and relay commands (WB-029). -->
+  <ItemGroup Label="MVVM">
+    <PackageVersion Include="CommunityToolkit.Mvvm" Version="[8.4.2]" />
+  </ItemGroup>
+
+  <!--
+    App composition root (spec 2.17, WB-029). Only Workbench.App references the host; Core uses the
+    abstractions (M1 design review). 10.0.x to match the other Microsoft.Extensions pins.
+  -->
+  <ItemGroup Label="App hosting">
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="[10.0.14]" />
+  </ItemGroup>
+
   <!--
     Agent runtime (spec 2.17, D4 decided by WB-011, docs/adr/0004-agent-runtime.md).
     Squad.Agents.AI 2.0.0 was built against GitHub.Copilot.SDK 1.0.29 and its buildTransitive props
@@ -29,6 +42,8 @@
 
   <ItemGroup Label="Tests">
     <PackageVersion Include="xunit.v3" Version="[4.0.4]" />
+    <!-- Headless UI tests (spec 2.17, 2.8: "Headless only"). Avalonia.Headless.XUnit is not named in 2.17 (WA9). -->
+    <PackageVersion Include="Avalonia.Headless" Version="[12.2.1]" />
   </ItemGroup>
 
 </Project>
