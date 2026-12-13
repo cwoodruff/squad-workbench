@@ -151,7 +151,55 @@ powershell -ExecutionPolicy Bypass -File .\dotnet-install.ps1 -JSonFile global.j
 Remove-Item dotnet-install.ps1
 ```
 
-The script does not change your permanent `PATH`. Add the install folder to `PATH` and set `DOTNET_ROOT` to it in your shell profile or user environment variables, as described in [the script's documentation](https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script#set-environment-variables). The prerequisite check in step 4 tells you whether the SDK it finds satisfies `global.json`.
+The script does not change your permanent `PATH`. Add the install folder to `PATH`, ahead of any other folder that holds a `dotnet`, and set `DOTNET_ROOT` to it in your shell profile or user environment variables, as described in [the script's documentation](https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script#set-environment-variables). If you have more than one .NET install, read the next section first. The prerequisite check in step 4 tells you whether the SDK it finds satisfies `global.json`.
+
+### If you have more than one .NET install
+
+A machine can have several .NET installs: the script's folder, Microsoft's installer, Homebrew, dotnetup, Visual Studio. They do not share SDKs. When you run `dotnet`, the first `dotnet` on `PATH` uses only the SDKs in its own install folder, or in `DOTNET_ROOT` when that is set. An SDK in another install is invisible to it. If that folder has no SDK 10.0.405, every `dotnet` command in this repository fails with "A compatible .NET SDK was not found", even though `/usr/local/share/dotnet/dotnet --version` or another install's `dotnet` reports 10.0.405.
+
+To see which installs you have and which one wins:
+
+```sh
+# macOS, Linux: the first line is the one that runs
+which -a dotnet
+echo "DOTNET_ROOT=$DOTNET_ROOT"
+```
+
+```powershell
+# Windows: the first line is the one that runs
+where.exe dotnet
+"DOTNET_ROOT=$env:DOTNET_ROOT"
+```
+
+Then do one of these:
+
+- **Install 10.0.405 into the folder that wins.** Run the install script with `--install-dir` (Windows: `-InstallDir`) set to that folder, for example `bash dotnet-install.sh --jsonfile global.json --install-dir "<that folder>"`. The SDK it installs is a reviewed build. On Windows, `C:\Program Files\dotnet` needs an administrator terminal.
+- **Put a reviewed install first.** Put the folder of a reviewed 10.0.405 install (see [Which SDK builds the tests accept](#which-sdk-builds-the-tests-accept)) first on `PATH`, and set `DOTNET_ROOT` to the same folder. On Windows, folders in the system `PATH` come before folders in your user `PATH`, so a user-level install loses to `C:\Program Files\dotnet` unless you put it first yourself.
+
+Then open a new terminal and run `dotnet --version` from the repository root. It must print `10.0.405`.
+
+**dotnetup.** dotnetup (Microsoft's preview .NET toolchain manager) installs to `~/Library/Application Support/dotnetup/dotnet` on macOS, puts that folder first on `PATH` and sets `DOTNET_ROOT` to it from your shell profile. If you use it, it is the install that wins. **SDK 10.0.405 installed by dotnetup has not been reviewed against the analyzer pins.** Do not install 10.0.405 through dotnetup and expect the architecture tests to pass; they may fail `CoreGeneratorsComeFromTheTargetingPackOrTheirPinnedPackage`. Use one of the two options above instead.
+
+**Example: macOS with dotnetup and the Arm64 .pkg.** `which -a dotnet` prints:
+
+```text
+/Users/<you>/Library/Application Support/dotnetup/dotnet/dotnet
+/opt/homebrew/bin/dotnet
+/usr/local/share/dotnet/dotnet
+```
+
+`DOTNET_ROOT` points at the dotnetup folder, which has SDK 10.0.402 and an 11.0 release candidate but not 10.0.405. `/opt/homebrew/bin/dotnet` is a link to `/usr/local/share/dotnet/dotnet`, Microsoft's Arm64 .pkg install, which has SDK 10.0.405 and is a reviewed build. Put the .pkg install first:
+
+```sh
+# This terminal only
+export DOTNET_ROOT=/usr/local/share/dotnet
+export PATH="/usr/local/share/dotnet:$PATH"
+rehash   # zsh; in bash use: hash -r
+which -a dotnet          # first line must be /usr/local/share/dotnet/dotnet
+dotnet --version         # from the repository root: 10.0.405
+```
+
+To keep it for new terminals, add the two `export` lines to `~/.zshrc` after the `# dotnetup: end` line, so they run after dotnetup's own setup. Or run `dotnetup env set none`, which turns off dotnetup's `PATH` and `DOTNET_ROOT` setup for `dotnet` and keeps the `dotnetup` command itself on `PATH`; check with `dotnetup env show` (`dotnet access` must read `none`). In a new terminal `/opt/homebrew/bin/dotnet` then wins and finds the .pkg's SDKs without `DOTNET_ROOT`. Either way, `dotnetup`'s SDKs are still installed but are no longer the ones `dotnet` uses.
 
 ### Which SDK builds the tests accept
 
@@ -160,7 +208,7 @@ The architecture tests check the bytes of each source generator the compiler is 
 - SDK 10.0.405 from `dotnet-install --jsonfile global.json`, or from `actions/setup-dotnet` in CI. Their analyzers match the packages on nuget.org.
 - Microsoft's macOS installer (.pkg) for SDK 10.0.405 on Apple silicon (Arm64), installed to `/usr/local/share/dotnet`.
 
-Any other build fails `CoreGeneratorsComeFromTheTargetingPackOrTheirPinnedPackage`, even at version 10.0.405. That includes the Windows installer and winget, the macOS x64 .pkg, Linux distribution packages and source-built SDKs, none of which has been reviewed. The failure prints the analyzer's SHA-256 and the review steps (`PinReviewHint` in the same file) to follow before anyone pins a new build. Do not pin a hash only because a build printed it. If you hit this, install the SDK with the script above instead.
+Any other build fails `CoreGeneratorsComeFromTheTargetingPackOrTheirPinnedPackage`, even at version 10.0.405. That includes the Windows installer and winget, the macOS x64 .pkg, dotnetup, Linux distribution packages and source-built SDKs, none of which has been reviewed. The failure prints the analyzer's SHA-256 and the review steps (`PinReviewHint` in the same file) to follow before anyone pins a new build. Do not pin a hash only because a build printed it. If you hit this, install the SDK with the script above instead.
 
 ### About the install scripts
 
