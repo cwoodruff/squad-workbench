@@ -368,7 +368,7 @@ The app starts agents that can run commands on the user's machine. These rules a
 | ID | Requirement |
 |---|---|
 | SEC-01 | The app never approves a permission request on its own. There is no "allow all" mode, no "always allow", and no default that approves |
-| SEC-02 | The runtime adapter never passes `--allow-all`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` or `--yolo` to the Copilot runtime. It never sets `CliPath`, refuses to start if any of these flags is in the runtime connection arguments, and controls or refuses `COPILOT_CLI_PATH` and `COPILOT_SDK_DEFAULT_CONNECTION` |
+| SEC-02 | The runtime adapter never passes `--allow-all`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` or `--yolo` to the Copilot runtime. It never sets `CliPath`, and refuses to start if any of these flags is in the runtime connection arguments, if a runtime connection other than the SDK default is configured, or if `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is set. It refuses these variables rather than overriding them, because the SDK falls back to the process environment |
 | SEC-03 | A pending approval that is never answered stays pending or is denied. It is never allowed by timeout |
 | SEC-04 | Child processes are started without a shell, with arguments passed as a list, from an executable path resolved to an absolute path |
 | SEC-05 | On Windows the app does not execute `.cmd` or `.bat` shims through `cmd.exe` with untrusted text in the command line. If a safe invocation cannot be proven, the feature reports itself unavailable and says why |
@@ -528,7 +528,7 @@ The Squad repository ships `Squad.Agents.AI`, a NuGet package that wraps a Squad
 | Fact | Confidence |
 |---|---|
 | It exposes sessions and streaming from C# | [Certain], verified live in Spike A |
-| Its `ConfigureSession` hook lets a host replace the permission handler. It runs once per root session, and the replacement also covers the team members dispatched in that session | [Certain], verified live in Spike A and Spike B |
+| Its `ConfigureSession` hook lets a host replace the permission handler. It runs once per root session. The replacement also receives the shell calls of team members dispatched in that session; members' other tool kinds are not yet verified (WB-036) | [Certain] for the coordinator and for members' shell calls, verified live in Spike A and Spike B |
 | Its default permission handler approves everything | [Certain] |
 | When it launches a full Copilot CLI (`CliPath` set) it adds `--allow-all`, unless the host already passed one of the five SEC-02 flags. The host cannot strip the flag afterwards: Squad's routing guard restores it | [Certain], verified with a fake executable in Spike A |
 | Its source describes three separate CLI permission gates (tools, paths, URLs) that the SDK handler does not cover in that mode | [Certain] as a reading of the source. Not run: the full CLI route is closed by SEC-02 |
@@ -689,7 +689,7 @@ An issue is done when all of these hold:
 
 ## 2.21 What has not been verified
 
-- Nothing in this plan was run against a live Copilot session, `Squad.Agents.AI`, the Copilot SDK or an Avalonia build.
+- Superseded by Spike A and Spike B (2.13, Result): live Copilot sessions were run through `Squad.Agents.AI` and the Copilot SDK. Only the behaviour those spikes name was verified; the rest of this plan was not run against them.
 - The tray and notification rows in 2.12 come from documentation, not from testing.
 - Whether hosts other than Copilot expose a usable approval surface was not checked.
 - One web search found no existing product named "Squad Workbench". That is not a trademark check.
@@ -1397,10 +1397,12 @@ The first real adapter behind `ISessionRuntime`, built on the runtime chosen in 
 - [ ] Implement `StartAsync` for the chosen runtime with working directory, prompt, requested agent and optional model
 - [ ] Report the effective agent, and report clearly when the requested agent was not available
 - [ ] Use the SDK's bundled runtime only and never set `CliPath` (D4)
-- [ ] Refuse to start if any permission-opening flag is in the runtime connection arguments, checked on `CopilotClientOptions` after `Squad.Agents.AI` has applied its values, not on `SquadAgentOptions.CliArgs`
-- [ ] Control or refuse `COPILOT_CLI_PATH` and `COPILOT_SDK_DEFAULT_CONNECTION`: refuse to start when either name is present in the process environment or in `CopilotClientOptions.Environment`, checking names only and never reading or logging a value
-- [ ] Disable GitHub's built-in MCP server, or exclude all its tools, by default until WB-036 proves that MCP tool calls reach the permission handler
-- [ ] Decide the runtime binary source (build-time download or a pre-fetched runtime) and check the runtime archive against a SHA-256 committed in this repository for each runtime identifier
+- [ ] In the `ConfigureCopilotClient` hook, after `Squad.Agents.AI` has applied its values, refuse to start if `CopilotClientOptions.Connection` is not null or carries any permission-opening flag. Check `CopilotClientOptions`, not `SquadAgentOptions.CliArgs`
+- [ ] Refuse to start when `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is present, even with an empty value, in the process environment or in `CopilotClientOptions.Environment` (a connection's own environment is covered by refusing a non-null `Connection`). Check names only, ignoring case on every platform because Windows environment names are case-insensitive, and never read or log a value
+- [ ] Check whether other environment variables the runtime or Node reads, such as `NODE_OPTIONS`, can open permissions or redirect the runtime. Refuse each one that can, and record the result in the D4 record
+- [ ] Disable GitHub's built-in MCP server by default by adding `github-mcp-server` to `SessionConfig.DisabledMcpServers`, rather than excluding its tools by name, until WB-036 proves that MCP tool calls reach the permission handler
+- [ ] Decide the runtime binary source (build-time download or a pre-fetched runtime). For either source, commit a per-file SHA-256 manifest for each runtime identifier, covering at least the `copilot-runtime` wrapper and `runtime.node` or `libcopilot_runtime`, and check on every build, after `_DownloadCopilotCli` and before `_CopyCopilotCliToOutput` and `_RegisterCopilotCliForCopy`, that the files to be copied match it
+- [ ] Fail the build when `COPILOT_CLI_DOWNLOAD_BASE_URL`, `CopilotCliReleaseBaseUrl`, `CopilotSkipCliDownload` or `CopilotCliBinaryPath` is set, as a property or an environment variable, or `CopilotCliVersion` is not 1.0.107. The only exception is the repository's own release target pointing `CopilotCliBinaryPath` at the verified pre-fetched runtime
 - [ ] Start the agent without a shell and record every process id the session owns
 - [ ] Keep all SDK or protocol types inside the adapter namespace
 - [ ] Report `RuntimeCapabilities` truthfully
@@ -1408,10 +1410,12 @@ The first real adapter behind `ISessionRuntime`, built on the runtime chosen in 
 **Acceptance criteria**
 
 - [ ] A live local test starts a session in a disposable repository and receives output
-- [ ] A test fails if `CliPath` is set, and the adapter refuses to start when the runtime connection arguments carry any permission-opening flag, alone or with `=value`, including one added by `Squad.Agents.AI`, proven by test
-- [ ] The adapter refuses to start when `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is set, each in the process environment and in `CopilotClientOptions.Environment`, without reading or logging the value, proven by a test per variable and place
-- [ ] The session configuration disables GitHub's built-in MCP server, or excludes all its tools, by default, proven by test
-- [ ] The build fails when the runtime archive's SHA-256 differs from the committed value, or when its download base URL is redirected
+- [ ] A CI unit test fails if the adapter's `SquadAgentOptions.CliPath` is anything but null
+- [ ] A CI core-integration test sets `CliPath` to a recorder executable (an `.exe` on Windows) inside the test only, and uses the production `ConfigureCopilotClient` hook. `Squad.Agents.AI` injects `--allow-all`, and the adapter refuses to start naming the flag. The recorder never writes its argument file and no child process is started
+- [ ] A CI unit test of the same hook refuses a non-null `Connection`, and a `Connection` carrying each permission-opening flag, alone and with `=value`, with the same observables: refusal reason recorded, no child process started
+- [ ] A CI core-integration test per variable (`COPILOT_CLI_PATH`, `COPILOT_SDK_DEFAULT_CONNECTION`) and per place (process environment, `CopilotClientOptions.Environment`, a connection's environment), with a set value, an empty value and a lower-case name, shows the adapter refusing before any child process starts. The value is a sentinel string that appears in no log line, exception message or diagnostics output. Tests that change the process environment run in a non-parallel collection or in a child process
+- [ ] A CI unit test asserts that the session configuration the adapter builds lists `github-mcp-server` in `DisabledMcpServers`. A live local test (`Category=Live`) in a disposable repository shows no `session.mcp_servers_loaded` or `session.mcp_server_status_changed` event reporting `github-mcp-server` as connected
+- [ ] A CI build test fails the build, before the runtime reaches the output folder, for each of: a runtime file whose SHA-256 differs from the committed manifest, a tampered runtime in the `obj/` cache with its completion marker intact, and each forbidden property or environment variable named in the tasks. It holds for both binary sources
 - [ ] The agent process is started without a shell, with arguments passed as a list, from an executable path resolved to an absolute path, proven by a test that inspects the launch
 - [ ] If the runtime library owns the executable path, the D4 record from WB-011 states how the path is resolved
 - [ ] The architecture test confirms no SDK type leaks outside the adapter
@@ -1716,21 +1720,25 @@ Connects the runtime permission mechanism to the broker so the agent really wait
 
 - [ ] Replace any default permission handler with one that calls the approval broker and awaits the decision, on every session the adapter creates (`Squad.Agents.AI`'s default is `ApproveAll`)
 - [ ] Translate allow once and deny into the runtime result types
-- [ ] Cover all three permission gates: tools, paths and URLs
 - [ ] On adapter or broker failure, deny
 - [ ] Make sure cancellation of the session unblocks the handler. The handler signature has no cancellation token, so tie each held request to the session's cancellation
-- [ ] Prove which tool kinds reach the handler: MCP tools, and edit or write, URL fetch and read tools inside team members as well as shell
-- [ ] Key pending approvals by request or `toolCallId`, never by session id, and attribute each to a team member from the event stream (`toolCallId` to `agentId`), showing an unknown member until one is known
+- [ ] Prove which tool kinds reach the handler, for the coordinator and for team members: shell, edit or write, URL fetch, read and MCP tools. The full-CLI permission gates (tools, paths, URLs) do not apply: that route is closed by SEC-02
+- [ ] Show a request of a kind the adapter does not recognise (5.2) as unknown and deny it
+- [ ] Mint an `ApprovalId` in the adapter for each handler invocation and key pending approvals by it, never by session id or `toolCallId`. `toolCallId` is for correlation with events and member attribution only, because one `toolCallId` can raise several requests
+- [ ] Attribute each approval to a team member from the event stream (`toolCallId` to `agentId` to the `subagent.started` name), showing an unknown member until one is known
+- [ ] Bring MCP servers configured by the repository or the user, hooks, extensions and custom agents into the threat model
 
 **Acceptance criteria**
 
 - [ ] A live local test shows the agent blocked until the decision is made
-- [ ] A broker exception, or an exception inside the handler, results in a denial, proven by test
-- [ ] A test asserts the permission handler on every session the adapter creates is the adapter's, not `ApproveAll`
-- [ ] Cancelling or disposing a session while a request is held completes the handler with a denial, proven by test
-- [ ] A live local test in a disposable repository shows whether an MCP tool call reaches the handler. GitHub's built-in MCP server stays off by default unless it does
-- [ ] A live local test shows edit or write, URL fetch and read tool calls made by a team member each reaching the handler
-- [ ] Requests that share a `toolCallId` (a `url` then a `shell` request) and two members' requests pending under one session id are each decided independently and attributed to the right member, proven with the Spike A and Spike B fixtures
+- [ ] A broker exception, or an exception inside the handler, results in a denial, proven by a CI unit test that invokes the handler directly
+- [ ] A CI unit test of the `ConfigureSession` hook asserts that every session configuration it receives gets the adapter's permission handler, not `ApproveAll`, and the live tests in this issue record each request arriving at the adapter's handler
+- [ ] Cancelling or disposing a session while a request is held completes the handler with a denial, proven by a CI unit test that invokes the handler directly
+- [ ] A live local test (`Category=Live`) in a disposable repository configures a local test MCP server whose only tool writes a marker file, with GitHub's built-in server still disabled. It passes only if the handler receives a request of kind `mcp` for that tool, deny leaves no marker and allow once creates it. If no request reaches the handler, the test fails and the built-in server stays disabled (WB-024)
+- [ ] Live local tests (`Category=Live`), for the coordinator and for a dispatched member, force each of edit or write, URL fetch and read by limiting the session's available tools to that one (plus `task` for the member), because writes otherwise arrive as shell. Each records the request kind and, for the member, its `agentId`, and asserts deny leaves no side effect: no file written, no request reaching a local test listener, sentinel content absent from later events. A write or URL fetch that raises no request fails the test, and the adapter excludes that tool by default until it does. A read that raises no request is recorded in `RuntimeCapabilities`
+- [ ] A CI fixture test feeds a request of each kind SDK 1.0.29 defines and one unrecognised kind. The unrecognised one is shown as unknown and denied, never approved
+- [ ] A CI fixture test with the Spike A `url-allow` pair (a `url` then a `shell` request sharing one `toolCallId`) shows two approvals with distinct `ApprovalId`s, decided independently, each attributed to an unknown member because that capture has no event stream
+- [ ] A CI fixture test with Spike B's two `dispatch-two` requests, pending under one session id, shows them decided independently and attributed to Ash and Dallas, with the attribution derived from `dispatch-two.events.jsonl`
 - [ ] No code path returns an approval without a broker decision
 
 ### [WB-037] Extract and present the literal command, paths and URLs for an approval
@@ -2190,8 +2198,8 @@ The UI asks for a document by name. The core decides which file that is and refu
 **Acceptance criteria**
 
 - [ ] A symlinked `.squad` or document that points outside the root is refused, proven by test
-- [ ] On Windows, a `.squad` directory junction that points outside the root is refused, proven by test
-- [ ] A member name that resolves outside the accepted root, such as `../../.ssh`, is refused by realpath confinement even when it is on the roster, and no file outside the root is opened, proven by test
+- [ ] On Windows, a `.squad` directory junction that points outside the root is refused, proven by a CI unit test on `windows-latest`. The test creates the junction with P/Invoke or `mklink /J` in its own setup; that test helper is outside the rule against running `cmd.exe`
+- [ ] A CI unit test builds the roster directly, bypassing the SEC-11 name check, with a member named `../../.ssh` and a sentinel file at the path it resolves to outside the root. The request is refused with confinement as the reason, and the sentinel content never appears in the result
 - [ ] A member name that is not on the roster is refused
 - [ ] An oversized document is truncated and flagged
 
@@ -2820,7 +2828,7 @@ npm installs `squad` as a `.cmd` shim on Windows. squad-hub found a command inje
 
 - [ ] Health and doctor work on Windows with a standalone install and with an npm install
 - [ ] The injection regression test passes on `windows-latest`
-- [ ] The regression test includes a control run: the same shim, from the same `PATH` directory, started the way a caller that applies only SEC-04 would (`ProcessStartInfo` with the absolute shim path as `FileName`, arguments through `ArgumentList`, `UseShellExecute = false`) creates the marker, and the test fails if it does not, so the no-side-effect result is meaningful
+- [ ] The regression test (CI, `windows-latest`) includes a control run. The marker is a file that only the injected command writes, absent before each run and deleted between the control run and the real run. Both runs use the same shim, the same `PATH` directory and the same arguments. The control run, started the way a caller that applies only SEC-04 would (`ProcessStartInfo` with the absolute shim path as `FileName`, arguments through `ArgumentList`, `UseShellExecute = false`), creates the marker, and the test fails if it does not. The real run then leaves no marker
 - [ ] No code path passes repository or PATH text through `cmd.exe`
 
 ### [WB-079] Windows: start at login
@@ -3101,7 +3109,7 @@ The Product Owner decides which systems are called supported and signs off the t
 - Milestone: M6 Packaging and distribution
 - Labels: `type:chore`, `priority:p0`, `release:v0.3.0`, `area:packaging`, `area:ci`
 - Owner role: platform
-- Depends on: WB-003
+- Depends on: WB-003, WB-024
 - Spec refs: 2.16, 2.13
 
 **Context**
@@ -3113,11 +3121,12 @@ Each target needs its own self-contained build, because the agent runtime is tie
 - [ ] Add publish profiles for `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64` and `linux-x64`
 - [ ] Publish self-contained and decide on trimming after testing that nothing breaks
 - [ ] Stamp the version from the git tag into the app and the About text
-- [ ] Verify the agent runtime the adapter needs is present in each output and matches the SHA-256 committed for its runtime identifier (D4)
+- [ ] Verify the agent runtime the adapter needs is present in each output and matches the per-file SHA-256 manifest committed for its runtime identifier (D4, WB-024)
 
 **Acceptance criteria**
 
 - [ ] Each profile produces a runnable folder on its system
+- [ ] The CI publish job checks the runtime files in each published output against the committed manifest for its runtime identifier, and fails when a file is missing or its SHA-256 differs
 - [ ] The app reports the tagged version
 - [ ] A session can start from each published output that was tested
 
@@ -3606,7 +3615,7 @@ The route D4 chose. Captured in Spike A (WB-007) and Spike B (WB-008) with `GitH
 
 | Field | Meaning |
 |---|---|
-| `kind` | `shell` or `url` were captured. The SDK also defines `write` and `read`, but no payload of those kinds has been captured yet |
+| `kind` | SDK 1.0.29 defines `shell`, `url`, `read`, `write`, `mcp`, `custom-tool`, `hook`, `memory`, `workflow`, `extension-env-access`, `extension-management` and `extension-permission-access`. Only `shell` and `url` have been captured. A kind the adapter does not recognise is shown as unknown and denied, never approved |
 | `fullCommandText` | `shell`: the literal command line, as the model wrote it |
 | `hasWriteFileRedirection` | `shell`: the command redirects output into a file |
 | `possiblePaths`, `possibleUrls` | `shell`: the runtime's parse of the command text. Relative paths stay relative, and a `cd`, a variable, a subshell or a script can hide the real target. Hints for the card, not a containment guarantee. A path outside the project raises no separate request |
@@ -3616,7 +3625,7 @@ The route D4 chose. Captured in Spike A (WB-007) and Spike B (WB-008) with `GitH
 | `commands[].readOnly` | Not a safety signal: it was `true` for `echo … >> file`. Never used to decide or shown to reassure |
 | `canOfferSessionApproval` | Ignored. Only allow once and deny are returned (SEC-01) |
 
-A `curl` command raised a `url` request and then a `shell` request with the same `toolCallId`. Each request is decided on its own, and an approval never carries across requests. `PermissionInvocation.SessionId` is the root session for every team member, so approvals are keyed by request and attributed through `toolCallId`.
+A `curl` command raised a `url` request and then a `shell` request with the same `toolCallId`. Each request is decided on its own, and an approval never carries across requests. `PermissionInvocation.SessionId` is the root session for every team member, so the adapter keys each approval by an `ApprovalId` it mints per handler invocation and uses `toolCallId` only to correlate with events and attribute the request to a member.
 
 ## 5.3 Copilot CLI permission flags
 
