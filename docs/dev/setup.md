@@ -318,6 +318,17 @@ dotnet run --project src/Workbench.App
 
 The first build restores NuGet packages. A window titled "Squad Workbench" opens. It is empty: milestone M0 has no features yet. Close the window to stop the app.
 
+### The Copilot runtime in the build
+
+`Workbench.Core` references the GitHub Copilot SDK, whose build places the Copilot runtime (`copilot-runtime` 1.0.107, about 275 MB per project) under `bin/.../runtimes/<rid>/native/` of Core and of every project that references it ([ADR-0004](../adr/0004-agent-runtime.md)). The first build fetches the runtime archive for your system once, into `.cache/copilot-runtime/` (ignored by Git), and every build checks it (WB-024b):
+
+- The archive must match its SHA-256 in [`build/copilot-runtime/archives.sha256`](../../build/copilot-runtime/archives.sha256).
+- The files the SDK is about to copy, and the final `runtimes/<rid>/native/` contents of every project's output, must match the committed manifest in [`build/copilot-runtime/manifests/`](../../build/copilot-runtime/manifests/). Any extra, missing or changed file fails the build with error `WBRT010` or `WBRT011`.
+- The build fails with `WBRT001` if your environment sets any variable whose name starts with `Copilot` or `_Copilot`, in any case. That includes `COPILOT_GITHUB_TOKEN` and other Copilot CLI settings, so build in a shell where none is set. The message names the variables and never shows their values. `WBRT002` is the same for `-p:` properties.
+- The build fails with `WBRT017` or `WBRT009` if `Directory.Build.props` or `Directory.Build.targets` was switched off, for example by `ImportDirectoryBuildProps` or `ImportDirectoryBuildTargets` in your environment. Each project file imports `build/copilot-runtime/CopilotRuntimeGuard.targets` for this; a new project anywhere outside `spikes/` must import it too, or the runtime integrity build tests fail.
+
+If a check fails after you changed nothing, delete the project's `obj/` and `bin/` folders and build again. If it still fails, do not work around it: report it, because it means the runtime differs from the one the team reviewed. Builds for systems other than macOS on Apple silicon, Windows x64 and Linux x64 fail until a manifest for that runtime identifier is committed.
+
 ## 6. Run the command-line harness
 
 `src/Workbench.Cli` is a command-line harness that shares the engine (`Workbench.Core`) with the app but has no UI. For now it only prints its version:

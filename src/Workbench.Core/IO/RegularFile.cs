@@ -1,11 +1,13 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace Workbench.Core.SquadContext;
+namespace Workbench.Core.IO;
 
 /// <summary>
 /// Opens a file for reading only when it is a regular file, without following a link and without
-/// ever blocking on a FIFO, socket or device (WB-023, SEC-14).
+/// ever blocking on a FIFO, socket or device (WB-023, WB-022b, SEC-14). The one safe-open
+/// primitive in Core: <c>.squad-workbench.json</c>, session journals and process records are all
+/// read through it.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,6 +24,12 @@ namespace Workbench.Core.SquadContext;
 /// remains on Windows; it needs a process already running as the user, which the threat model
 /// puts out of scope.
 /// </para>
+/// <para>
+/// The caller chooses the sharing. A journal is read while its session still writes it, so the
+/// journal reads ask for <see cref="FileShare.ReadWrite"/> and <see cref="FileShare.Delete"/>.
+/// Sharing is enforced only by Windows; on macOS and Linux no lock is taken, so a writer is never
+/// kept out.
+/// </para>
 /// </remarks>
 internal static class RegularFile
 {
@@ -32,21 +40,28 @@ internal static class RegularFile
     private const int Enxio = 6;
     private const int Eacces = 13;
     private const int Eperm = 1;
+    private const int Enoent = 2;
+    private const int Enotdir = 20;
 
     /// <summary>
     /// Opens <paramref name="path"/> for reading. Returns null when it is not a regular file (a
     /// link, directory, FIFO, socket or device), without having opened it in a way that can block.
     /// </summary>
+    /// <param name="path">The file to open.</param>
+    /// <param name="attributes">The file's attributes as the caller read them. Used on Windows only,
+    /// where a reparse point, directory or device is refused before the open.</param>
+    /// <param name="share">The sharing to allow other handles while this one is open (Windows only).</param>
+    /// <exception cref="FileNotFoundException">The file does not exist, or a folder on its path is a file.</exception>
     /// <exception cref="IOException">The file could not be opened or checked, or this platform or its C library
     /// does not support a safe open (an unbound <c>fstat</c> or <c>open</c> lands here).</exception>
     /// <exception cref="UnauthorizedAccessException">Access was denied.</exception>
-    public static SafeFileHandle? OpenForRead(string path, FileAttributes attributes)
+    public static SafeFileHandle? OpenForRead(string path, FileAttributes attributes, FileShare share)
     {
         if (OperatingSystem.IsWindows())
         {
             return (attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0
                 ? null
-                : File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan);
+                : File.OpenHandle(path, FileMode.Open, FileAccess.Read, share, FileOptions.SequentialScan);
         }
 
         var platform = UnixPlatform.Current
@@ -69,6 +84,12 @@ internal static class RegularFile
             {
                 // A link (O_NOFOLLOW), or a socket or device that cannot be opened.
                 return null;
+            }
+
+            // ENOTDIR: a folder on the path is a file, so the file cannot exist either.
+            if (errno is Enoent or Enotdir)
+            {
+                throw new FileNotFoundException($"{Path.GetFileName(path)} does not exist.", path);
             }
 
             throw errno is Eacces or Eperm
