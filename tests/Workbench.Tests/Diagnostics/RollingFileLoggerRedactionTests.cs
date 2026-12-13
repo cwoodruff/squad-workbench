@@ -3,7 +3,8 @@ using Microsoft.Extensions.Logging;
 using Workbench.Core.Diagnostics;
 
 // These tests log the way callers do, through the LoggerExtensions methods, not LoggerMessage delegates.
-#pragma warning disable CA1848, CA1873
+// CA2254: one test logs an interpolated template on purpose, the way a third-party library can.
+#pragma warning disable CA1848, CA1873, CA2254
 
 namespace Workbench.Tests.Diagnostics;
 
@@ -22,6 +23,7 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
     private static string Sentinel(string label) => label + "Sentinel" + Guid.NewGuid().ToString("N");
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void Nfr10TokenLikeValuePassedThroughTheLoggerIsMasked()
     {
         var namedSecret = Sentinel("named");
@@ -63,6 +65,7 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void Nfr10StateWithoutATemplateHasSecretValuesTakenOutOfTheFormattedText()
     {
         var secret = Sentinel("untemplated");
@@ -75,11 +78,136 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
 
         Assert.DoesNotContain(secret, _logs.AllText(), StringComparison.Ordinal);
         var entry = Assert.Single(_logs.Entries());
-        Assert.Equal("key *** model gpt-5", entry.GetProperty("message").GetString());
+        // A withheld value means the formatter's text is not written at all (Bishop R1 on PR #135).
+        Assert.Equal("[formatted message withheld] ApiKey=***, Model=gpt-5", entry.GetProperty("message").GetString());
+        Assert.DoesNotContain("key ", entry.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Equal(7, entry.GetProperty("eventId").GetInt32());
     }
 
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13SecretAfterAnotherNamedValueIsNotWritten()
+    {
+        var exceptionSecret = Sentinel("nestedException");
+        var valueSecret = Sentinel("prefixedValue");
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+        var exception = new AggregateException(
+            new InvalidOperationException("outer", new InvalidOperationException($"password={exceptionSecret}")));
+
+        logger.LogError(exception, "Request failed");
+        logger.LogInformation("Result {Detail}", $"Error: GITHUB_TOKEN={valueSecret}");
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(exceptionSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(valueSecret, text, StringComparison.Ordinal);
+
+        // Positive control: both entries were written, with the masks where the secrets were.
+        var entries = _logs.Entries();
+        Assert.Equal(2, entries.Count);
+        Assert.Contains("password=***", entries[0].GetProperty("exception").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Result Error: GITHUB_TOKEN=***", entries[1].GetProperty("message").GetString());
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13LiteralTemplateTextIsRedactedInTheMessage()
+    {
+        var shapedToken = "ghp_" + Guid.NewGuid().ToString("N") + "abcd";
+        var bearerSecret = Sentinel("bearer");
+        var interpolatedSecret = Sentinel("interpolated");
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+
+        // The constant-template form is spelled out so the token is literal template text, not a hole value.
+        logger.LogInformation("token is ghp_0123456789abcdef0123456789abcdef0123");
+        logger.LogInformation("token is " + shapedToken);
+        logger.LogWarning("Authorization: Bearer " + bearerSecret);
+        logger.LogInformation($"Child started with GITHUB_TOKEN={interpolatedSecret} and model=gpt-5");
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain("ghp_0123456789abcdef0123456789abcdef0123", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(shapedToken, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(bearerSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(interpolatedSecret, text, StringComparison.Ordinal);
+
+        var messages = _logs.Entries().Select(entry => entry.GetProperty("message").GetString()).ToList();
+        Assert.Equal(
+            ["token is ***", "token is ***", "Authorization: Bearer ***", "Child started with GITHUB_TOKEN=*** and model=gpt-5"],
+            messages);
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13StateWithoutATemplateAndAWithheldEnvironmentDoesNotWriteTheFormatterText()
+    {
+        var plainValue = Sentinel("plainEnvValue");
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+        var environment = new Dictionary<string, string> { ["MY_PLAIN_VAR"] = plainValue };
+        IReadOnlyList<KeyValuePair<string, object?>> state = [new("Environment", environment)];
+
+        // The formatter renders the dictionary its own way, so no verbatim value can be found and replaced.
+        logger.Log(
+            LogLevel.Information,
+            default,
+            state,
+            null,
+            (_, _) => string.Join(" ", environment.Select(pair => pair.Key + "=" + pair.Value)));
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(plainValue, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("MY_PLAIN_VAR", text, StringComparison.Ordinal);
+        var entry = Assert.Single(_logs.Entries());
+        Assert.Equal("[formatted message withheld] Environment=[1 entries omitted]", entry.GetProperty("message").GetString());
+        Assert.Equal("[1 entries omitted]", entry.GetProperty("properties").GetProperty("Environment").GetString());
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13StateWithoutATemplateAndASecretTheFormatterRewritesDoesNotWriteIt()
+    {
+        var secret = Sentinel("apikey").ToLowerInvariant();
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+        IReadOnlyList<KeyValuePair<string, object?>> state = [new("ApiKey", secret), new("Model", "gpt-5")];
+
+        logger.Log(LogLevel.Information, default, state, null, (_, _) => $"KEY {secret.ToUpperInvariant()} MODEL gpt-5");
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(secret, text, StringComparison.OrdinalIgnoreCase);
+        var entry = Assert.Single(_logs.Entries());
+        Assert.Equal("[formatted message withheld] ApiKey=***, Model=gpt-5", entry.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13TemplateHolesTakeTheirValuesByName()
+    {
+        var secret = Sentinel("outOfOrder");
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+
+        // Properties not in hole order: the value for {Token} is first, the value for {User} second.
+        IReadOnlyList<KeyValuePair<string, object?>> state =
+            [new("Token", secret), new("User", "bob"), new("{OriginalFormat}", "{User} {Token}")];
+
+        logger.Log(LogLevel.Information, default, state, null, (_, _) => $"{secret} bob");
+        provider.Dispose();
+
+        Assert.DoesNotContain(secret, _logs.AllText(), StringComparison.Ordinal);
+        var entry = Assert.Single(_logs.Entries());
+        Assert.Equal("bob ***", entry.GetProperty("message").GetString());
+        Assert.Equal("***", entry.GetProperty("properties").GetProperty("Token").GetString());
+        Assert.Equal("bob", entry.GetProperty("properties").GetProperty("User").GetString());
+    }
+
     [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData(LogLevel.Information)]
     [InlineData(LogLevel.Trace)]
     public void Nfr10EnvironmentBlocksAreNeverWritten(LogLevel level)
@@ -104,6 +232,7 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
     }
 
     [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData(LogLevel.Critical)]
     [InlineData(LogLevel.Error)]
     [InlineData(LogLevel.Warning)]
@@ -137,6 +266,7 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void TranscriptTextAtTraceIsWrittenThroughTheRedactor()
     {
         var transcript = Sentinel("transcript");
@@ -155,6 +285,7 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
     }
 
     [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData("TranscriptText", true)]
     [InlineData("transcript", true)]
     [InlineData("Prompt", true)]

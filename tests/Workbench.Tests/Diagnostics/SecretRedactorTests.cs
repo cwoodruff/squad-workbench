@@ -25,6 +25,7 @@ public sealed class SecretRedactorTests
     ];
 
     [Theory]
+    [Trait("Security", "SEC-13")]
     [MemberData(nameof(TokenShapes))]
     public void TokenShapedValuesAreMaskedWhateverTheirName(string token)
     {
@@ -37,6 +38,7 @@ public sealed class SecretRedactorTests
     }
 
     [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData("GITHUB_TOKEN={0}", "GITHUB_TOKEN=***")]
     [InlineData("export GH_TOKEN=\"{0}\"", "export GH_TOKEN=\"***\"")]
     [InlineData("{{\"token\":\"{0}\",\"model\":\"gpt-5\"}}", "{\"token\":\"***\",\"model\":\"gpt-5\"}")]
@@ -63,6 +65,26 @@ public sealed class SecretRedactorTests
     }
 
     [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("failed: password={0}", "failed: password=***")]
+    [InlineData("Error: GITHUB_TOKEN={0}", "Error: GITHUB_TOKEN=***")]
+    [InlineData("env=GITHUB_TOKEN={0}", "env=GITHUB_TOKEN=***")]
+    [InlineData("header: Authorization: Basic {0}", "header: Authorization: Basic ***")]
+    [InlineData("System.InvalidOperationException: password={0}", "System.InvalidOperationException: password=***")]
+    [InlineData("a=b c: d=e GH_TOKEN={0} model=gpt-5", "a=b c: d=e GH_TOKEN=*** model=gpt-5")]
+    public void Sec13SecretAfterAnotherNamedValueIsMasked(string format, string expected)
+    {
+        // A name: value pair in front of the secret must not swallow it (Kane R1 on PR #135).
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, Secret);
+
+        var redacted = SecretRedactor.RedactText(text);
+
+        Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        Assert.Equal(expected, redacted);
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData("PATH=/usr/bin:/bin HOME=/Users/someone")]
     [InlineData("Started session 42 at 12:30 with model=gpt-5 and agent: squad")]
     [InlineData("copilot --model gpt-5 --agent squad")]
@@ -75,6 +97,7 @@ public sealed class SecretRedactorTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void RedactValueMasksBySecretNameAndRedactsOtherValuesByShape()
     {
         var shaped = "ghp_" + new string('x', 36);
@@ -86,6 +109,7 @@ public sealed class SecretRedactorTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void ArgumentListsMaskTheItemAfterASecretOption()
     {
         string?[] arguments = ["--token", Secret, "--model", "gpt-5", "--password=" + Secret, "-key", Secret, "prompt"];
@@ -96,6 +120,24 @@ public sealed class SecretRedactorTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13RedactionThatTimesOutWithholdsTheWholeText()
+    {
+        var text = "GITHUB_TOKEN=" + Secret + " and more";
+
+        var redacted = SecretRedactor.FailClosed(
+            text,
+            _ => throw new System.Text.RegularExpressions.RegexMatchTimeoutException(text, "pattern", TimeSpan.FromSeconds(1)));
+
+        Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        Assert.Equal($"[{text.Length} chars withheld: redaction timed out]", redacted);
+
+        // Positive control: the same helper passes through what a redaction that finishes returns.
+        Assert.Equal("redacted", SecretRedactor.FailClosed(text, _ => "redacted"));
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
     public void LongInputIsRedactedInLinearTime()
     {
         // Long runs that each pattern could rescan from every position if it were not anchored.

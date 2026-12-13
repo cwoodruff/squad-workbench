@@ -18,11 +18,14 @@ namespace Workbench.Core.Diagnostics;
 /// <list type="bullet">
 /// <item><description>
 /// The value of a property whose name <see cref="SecretNames.IsSecretName">looks like a secret</see>.
-/// The message is re-rendered from its template with that value masked, so the formatter's own
-/// text, which holds the raw value, is never written.
+/// The message is re-rendered from its template with that value masked, each hole taking the value
+/// of the property with its name, so the formatter's own text, which holds the raw value, is never
+/// written. When there is no template and any value is withheld, the formatter's text is not written
+/// either: the message is built from the redacted properties.
 /// </description></item>
 /// <item><description>
-/// Credentials in any other text: every rendered value, the message and the exception pass through
+/// Credentials in any other text: every rendered value, the whole message (template text included)
+/// and the exception pass through
 /// <see cref="SecretRedactor.RedactText"/>.
 /// </description></item>
 /// <item><description>
@@ -43,6 +46,9 @@ internal sealed class RollingFileLogger : ILogger
     public const int MaxFieldChars = 8 * 1024;
 
     private const string OriginalFormatKey = "{OriginalFormat}";
+
+    /// <summary>Starts a message written from the properties because the formatter's text was withheld.</summary>
+    private const string WithheldMessagePrefix = "[formatted message withheld] ";
 
     private static readonly JsonWriterOptions WriterOptions = new()
     {
@@ -124,23 +130,23 @@ internal sealed class RollingFileLogger : ILogger
         string message;
         if (template is not null)
         {
-            message = Render(template, properties, includeContent);
+            // The template's own text can hold a secret too (a constant or interpolated template from
+            // a library), so the rendered message as a whole goes through the redactor as well.
+            message = SecretRedactor.RedactText(Render(template, properties, includeContent));
+        }
+        else if (properties.Any(property => Withheld(property.Name, property.Value, includeContent) is not null))
+        {
+            // No template to re-render from, and a value the rules withhold. The formatter may render
+            // that value in any form (a dictionary as K=V, a key in upper case), so its text cannot be
+            // cleaned reliably: fail closed and write the message from the redacted properties instead.
+            message = SecretRedactor.RedactText(WithheldMessagePrefix + string.Join(
+                ", ",
+                properties.Select(property => property.Name + "=" + Convert.ToString(
+                    RenderProperty(property.Name, property.Value, includeContent), CultureInfo.InvariantCulture))));
         }
         else
         {
-            // No template to re-render from: start from the formatter's text and take out every
-            // value the rules above withhold, then redact what is left.
-            var text = formatter is null ? string.Empty : formatter(state, exception) ?? string.Empty;
-            foreach (var (name, value) in properties)
-            {
-                var raw = ToText(value, null);
-                if (raw.Length > 0 && Withheld(name, value, includeContent) is { } replacement)
-                {
-                    text = text.Replace(raw, replacement, StringComparison.Ordinal);
-                }
-            }
-
-            message = SecretRedactor.RedactText(text);
+            message = SecretRedactor.RedactText(formatter is null ? string.Empty : formatter(state, exception) ?? string.Empty);
         }
 
         var rendered = properties.Select(property => (property.Name, RenderProperty(property.Name, property.Value, includeContent))).ToList();
@@ -190,8 +196,7 @@ internal sealed class RollingFileLogger : ILogger
                 var nameEnd = body.IndexOfAny(',', ':');
                 var name = (nameEnd >= 0 ? body[..nameEnd] : body).ToString();
 
-                var value = hole < properties.Count ? properties[hole].Value : null;
-                builder.Append(RenderValue(name, value, format, includeContent));
+                builder.Append(RenderValue(name, ValueFor(name, hole, properties), format, includeContent));
                 hole++;
                 i = end + 1;
             }
@@ -203,6 +208,30 @@ internal sealed class RollingFileLogger : ILogger
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// The value for the hole called <paramref name="name"/> at position <paramref name="hole"/>.
+    /// The value is found by name, because whether it is withheld is decided by name: a state whose
+    /// properties are not in hole order must not put one property's value under another's name. The
+    /// position is used only when the property there has the hole's name (a template may repeat a name).
+    /// </summary>
+    private static object? ValueFor(string name, int hole, List<(string Name, object? Value)> properties)
+    {
+        if (hole < properties.Count && properties[hole].Name == name)
+        {
+            return properties[hole].Value;
+        }
+
+        foreach (var property in properties)
+        {
+            if (property.Name == name)
+            {
+                return property.Value;
+            }
+        }
+
+        return null;
     }
 
     private static string RenderValue(string name, object? value, string? format, bool includeContent) =>

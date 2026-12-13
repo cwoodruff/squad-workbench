@@ -9,6 +9,7 @@ namespace Workbench.Tests.Diagnostics;
 public sealed class SecretNamesTests
 {
     [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData("GITHUB_TOKEN")]
     [InlineData("GH_TOKEN")]
     [InlineData("COPILOT_GITHUB_TOKEN")]
@@ -45,6 +46,7 @@ public sealed class SecretNamesTests
     }
 
     [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData("PATH")]
     [InlineData("HOME")]
     [InlineData("USER")]
@@ -68,6 +70,7 @@ public sealed class SecretNamesTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void SegmentsSplitAtSeparatorsAndCaseChanges()
     {
         Assert.Equal(["git", "hub", "token"], SecretNames.Segments("GitHubToken"));

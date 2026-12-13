@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Workbench.Core.Diagnostics;
@@ -48,20 +49,88 @@ internal static class SecretRedactor
             return text ?? string.Empty;
         }
 
+        return FailClosed(text, Apply);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="redact"/> over <paramref name="text"/>, and fails closed when a pattern
+    /// times out: text that could not be checked is not written at all.
+    /// </summary>
+    internal static string FailClosed(string text, Func<string, string> redact)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(redact);
+
         try
         {
-            var result = TokenShape.Replace(text, Mask);
-            result = AuthorizationScheme.Replace(result, match => match.Groups["scheme"].Value + " " + Mask);
-            result = UrlPassword.Replace(result, match => match.Groups["prefix"].Value + Mask + "@");
-            result = NamedFlag.Replace(result, MaskWhenSecretName);
-            result = NamedValue.Replace(result, MaskWhenSecretName);
-            return result;
+            return redact(text);
         }
         catch (RegexMatchTimeoutException)
         {
-            // Fail closed: text that could not be checked is not written at all.
             return string.Create(CultureInfo.InvariantCulture, $"[{text.Length} chars withheld: redaction timed out]");
         }
+    }
+
+    private static string Apply(string text)
+    {
+        var result = TokenShape.Replace(text, Mask);
+        result = AuthorizationScheme.Replace(result, match => match.Groups["scheme"].Value + " " + Mask);
+        result = UrlPassword.Replace(result, match => match.Groups["prefix"].Value + Mask + "@");
+        result = NamedFlag.Replace(result, MaskWhenSecretName);
+        return MaskNamedValues(result);
+    }
+
+    /// <summary>
+    /// Masks the value after every secret name in <c>name=value</c>, <c>name: value</c> and
+    /// <c>"name": "value"</c>. The scan resumes straight after the separator of a name that is not a
+    /// secret, never after its value, so a value that itself holds a pair (<c>env=GITHUB_TOKEN=x</c>,
+    /// <c>Error: password=x</c>, <c>header: Authorization: Basic x</c>) is still checked. Each
+    /// position is matched a bounded number of times, so the scan stays linear.
+    /// </summary>
+    private static string MaskNamedValues(string text)
+    {
+        StringBuilder? builder = null;
+        var copied = 0;
+        var at = 0;
+        while (at < text.Length)
+        {
+            var prefix = NamedValuePrefix.Match(text, at);
+            if (!prefix.Success)
+            {
+                break;
+            }
+
+            var valueAt = prefix.Index + prefix.Length;
+            at = valueAt;
+            if (!SecretNames.IsSecretName(prefix.Groups["name"].Value))
+            {
+                continue;
+            }
+
+            var value = NamedValueValue.Match(text, valueAt);
+            if (!value.Success)
+            {
+                continue;
+            }
+
+            at = valueAt + value.Length;
+            if (value.Value == Mask)
+            {
+                continue;
+            }
+
+            var quote = value.Value[0] is '"' or '\'' ? value.Value[0].ToString() : string.Empty;
+            builder ??= new StringBuilder(text.Length);
+            builder.Append(text, copied, valueAt - copied).Append(quote).Append(Mask).Append(quote);
+            copied = at;
+        }
+
+        if (builder is null)
+        {
+            return text;
+        }
+
+        return builder.Append(text, copied, text.Length - copied).ToString();
     }
 
     /// <summary>
@@ -129,7 +198,7 @@ internal static class SecretRedactor
 
     /// <summary>
     /// The credential after <c>Bearer</c>, anywhere. Other schemes (<c>Basic</c>, <c>token</c>) are
-    /// common words, so they are masked only after an authorization name, by <see cref="NamedValue"/>.
+    /// common words, so they are masked only after an authorization name, by <see cref="NamedValuePrefix"/>.
     /// </summary>
     private static readonly Regex AuthorizationScheme = new(
         @"\b(?<scheme>Bearer)\s+(?!\*\*\*)[A-Za-z0-9._~+/=\-]+",
@@ -149,13 +218,20 @@ internal static class SecretRedactor
         MatchTimeout);
 
     /// <summary>
-    /// <c>name=value</c>, <c>name: value</c> and <c>"name": "value"</c>, including environment
-    /// assignments, URL query parameters and JSON or YAML fragments. An authorization scheme word
-    /// before the value (<c>Authorization: token x</c>) is kept and only the credential masked.
-    /// A <c>scheme://</c> is not a name and value, so the query of a URL is still scanned.
+    /// The name and separator of <c>name=value</c>, <c>name: value</c> and <c>"name": "value"</c>,
+    /// including environment assignments, URL query parameters and JSON or YAML fragments. An
+    /// authorization scheme word before the value (<c>Authorization: token x</c>) is part of the
+    /// prefix, so only the credential is masked. A <c>scheme://</c> is not a name and value, so the
+    /// query of a URL is still scanned. The value is matched separately by <see cref="NamedValueValue"/>.
     /// </summary>
-    private static readonly Regex NamedValue = new(
-        @"(?:(?<![A-Za-z0-9_.\-])|(?<=(?:^|[^\w-])--?))(?<name>[A-Za-z_][A-Za-z0-9_.\-]*)""?\s*[=:](?!//)\s*(?:(?i:bearer|basic|token|digest)\s+)?(?<value>""(?:[^""\\]|\\.)*""|'[^']*'|[""']?[^\s,;&""'}\]\)]+)",
+    private static readonly Regex NamedValuePrefix = new(
+        @"(?:(?<![A-Za-z0-9_.\-])|(?<=(?:^|[^\w-])--?))(?<name>[A-Za-z_][A-Za-z0-9_.\-]*)""?\s*[=:](?!//)\s*(?:(?i:bearer|basic|token|digest)\s+)?",
+        Options,
+        MatchTimeout);
+
+    /// <summary>The value that starts exactly where a <see cref="NamedValuePrefix"/> ended.</summary>
+    private static readonly Regex NamedValueValue = new(
+        @"\G(?:""(?:[^""\\]|\\.)*""|'[^']*'|[""']?[^\s,;&""'}\]\)]+)",
         Options,
         MatchTimeout);
 }

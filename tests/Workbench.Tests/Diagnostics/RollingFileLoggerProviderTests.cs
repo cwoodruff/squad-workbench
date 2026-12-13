@@ -72,6 +72,7 @@ public sealed class RollingFileLoggerProviderTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void ALongFieldIsCutAfterRedaction()
     {
         var provider = _logs.Provider();
@@ -170,6 +171,7 @@ public sealed class RollingFileLoggerProviderTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-13")]
     public void LogFilesAreOwnerOnlyOnMacOSAndLinux()
     {
         if (OperatingSystem.IsWindows())
