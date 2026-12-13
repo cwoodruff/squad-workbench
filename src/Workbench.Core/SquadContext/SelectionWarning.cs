@@ -18,7 +18,7 @@ internal enum SelectionWarningKind
     /// <summary>The project file is larger than the cap. Nothing in it was used.</summary>
     ProjectFileTooLarge,
 
-    /// <summary>The project file is a link or not a regular file. It was not opened.</summary>
+    /// <summary>The project file is a link or not a regular file. It was not read, and never opened in a way that can block.</summary>
     ProjectFileNotRegular,
 
     /// <summary>The project file could not be read. Nothing in it was used.</summary>

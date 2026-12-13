@@ -15,8 +15,13 @@ namespace Workbench.Core.SquadContext;
 /// cannot carry credentials, flags or security settings through it. A valid <c>agent</c> and
 /// <c>model</c> still apply.</description></item>
 /// <item><description>A name that fails SEC-11 is reported and ignored.</description></item>
-/// <item><description>A link, a directory or anything that is not a regular file is not
-/// opened.</description></item>
+/// <item><description>Only a regular file is read. A link (whether or not its target exists) and
+/// a directory are refused before any open. On macOS and Linux the file is then opened without
+/// following a link and without blocking (<c>O_NOFOLLOW | O_NONBLOCK</c>), and the open handle is
+/// checked with <c>fstat</c>: a FIFO, socket or device is closed unread, and a FIFO's open returns
+/// at once rather than waiting for a writer. On Windows, which has no FIFOs or device nodes in the
+/// file system, every reparse point is refused before the open. See
+/// <see cref="RegularFile"/>.</description></item>
 /// </list>
 /// </remarks>
 /// <param name="Agent">A valid agent name, or null.</param>
@@ -67,9 +72,7 @@ internal sealed record ProjectFile(string? Agent, string? Model)
 
         if (isLink || !info.Exists)
         {
-            warnings.Add(new(
-                SelectionWarningKind.ProjectFileNotRegular,
-                $"{FileName} is a link or not a regular file, so it was not read."));
+            warnings.Add(NotRegular());
             return Empty;
         }
 
@@ -77,7 +80,14 @@ internal sealed record ProjectFile(string? Agent, string? Model)
         int length;
         try
         {
-            (buffer, length) = await ReadCappedAsync(path, ct);
+            using var handle = RegularFile.OpenForRead(path, info.Attributes);
+            if (handle is null)
+            {
+                warnings.Add(NotRegular());
+                return Empty;
+            }
+
+            (buffer, length) = await ReadCappedAsync(handle, ct);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -192,24 +202,17 @@ internal sealed record ProjectFile(string? Agent, string? Model)
         return Empty;
     }
 
-    private static async Task<(byte[] Buffer, int Length)> ReadCappedAsync(string path, CancellationToken ct)
+    private static SelectionWarning NotRegular() =>
+        new(SelectionWarningKind.ProjectFileNotRegular, $"{FileName} is a link or not a regular file, so it was not read.");
+
+    private static async Task<(byte[] Buffer, int Length)> ReadCappedAsync(Microsoft.Win32.SafeHandles.SafeFileHandle handle, CancellationToken ct)
     {
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.Open,
-            Access = FileAccess.Read,
-            Share = FileShare.Read,
-            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-        };
-
-        await using var stream = new FileStream(path, options);
-
         // One byte over the cap shows that the file is too large without reading the rest.
         var buffer = new byte[MaxBytes + 1];
         var length = 0;
         while (length < buffer.Length)
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(length), ct);
+            var read = await RandomAccess.ReadAsync(handle, buffer.AsMemory(length), length, ct);
             if (read == 0)
             {
                 break;

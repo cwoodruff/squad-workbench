@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net.Sockets;
 using System.Text;
 using Workbench.Core.SquadContext;
 
@@ -10,6 +12,9 @@ namespace Workbench.Tests.SquadContext;
 public sealed class ProjectFileTests : IDisposable
 {
     private readonly ProjectTree _tree = new();
+
+    /// <summary>How long detection may take on a special file before the test calls it a hang.</summary>
+    private static readonly TimeSpan HangBound = TimeSpan.FromSeconds(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -70,6 +75,7 @@ public sealed class ProjectFileTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-14")]
     public void InvalidUtf8IsIgnoredEntirely()
     {
         var warnings = new List<SelectionWarning>();
@@ -123,7 +129,13 @@ public sealed class ProjectFileTests : IDisposable
         Assert.Equal(SelectionWarningKind.ProjectFileTooLarge, Assert.Single(warnings).Kind);
     }
 
+    /// <summary>The cap is 16 KB exactly; the tests around it are written relative to it.</summary>
     [Fact]
+    [Trait("Security", "SEC-14")]
+    public void TheCapIsSixteenKilobytes() => Assert.Equal(16 * 1024, ProjectFile.MaxBytes);
+
+    [Fact]
+    [Trait("Security", "SEC-14")]
     public async Task AFileAtTheCapIsRead()
     {
         var repo = _tree.Dir("repo");
@@ -138,6 +150,7 @@ public sealed class ProjectFileTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-14")]
     public async Task AnAbsentFileSetsNothingWithoutAWarning()
     {
         var warnings = new List<SelectionWarning>();
@@ -184,10 +197,62 @@ public sealed class ProjectFileTests : IDisposable
         Assert.Equal(SelectionWarningKind.ProjectFileNotRegular, Assert.Single(warnings).Kind);
     }
 
+    /// <summary>
+    /// A FIFO named <c>.squad-workbench.json</c> (on Windows, where there are no FIFOs, a Unix
+    /// domain socket file) is never opened. Opening a FIFO blocks until a writer appears, on the
+    /// thread that called detection, which may be the UI thread, and cancellation cannot stop it.
+    /// A hostile repository, for example an extracted archive, can carry one. Detection must finish
+    /// within <see cref="HangBound"/>, report the file as not regular and apply nothing from it.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-14")]
+    public async Task ASpecialFileIsNeverOpenedAndDetectionDoesNotHang()
+    {
+        var repo = _tree.GitRepository(_tree.Dir("repo"));
+        var path = Path.Combine(repo, ProjectFile.FileName);
+        CreateSpecialFile(path);
+
+        var detection = Task.Run(() => _tree.Detector().DetectAsync(new ProjectDetectionRequest(repo), Ct), Ct);
+        var finished = await Task.WhenAny(detection, Task.Delay(HangBound, Ct)) == detection;
+        if (!finished)
+        {
+            // The open is blocked waiting for a writer: become one so the blocked thread is freed.
+            using (new FileStream(path, FileMode.Open, FileAccess.Write))
+            {
+            }
+
+            await detection.WaitAsync(HangBound, Ct);
+        }
+
+        Assert.True(finished, $"Detection was still blocked on the special file after {HangBound}.");
+        var selection = (await detection).Selection;
+        Assert.Equal(SelectionWarningKind.ProjectFileNotRegular, Assert.Single(selection.Warnings).Kind);
+        Assert.Null(selection.Agent);
+        Assert.Equal(SelectionSource.Default, selection.AgentSource);
+        Assert.Null(selection.Model);
+        Assert.Equal(SelectionSource.Default, selection.ModelSource);
+    }
+
     [Fact]
     public async Task ARelativeDirectoryIsRefused()
     {
         await Assert.ThrowsAsync<ArgumentException>(() => ProjectFile.ReadAsync("repo", [], Ct));
+    }
+
+    /// <summary>A FIFO on Unix; a Unix domain socket file on Windows, which has no FIFOs.</summary>
+    private static void CreateSpecialFile(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            socket.Bind(new UnixDomainSocketEndPoint(path));
+            return;
+        }
+
+        using var mkfifo = Process.Start(new ProcessStartInfo("mkfifo") { ArgumentList = { path } })
+            ?? throw new InvalidOperationException("mkfifo did not start.");
+        mkfifo.WaitForExit();
+        Assert.Equal(0, mkfifo.ExitCode);
     }
 
     private static ProjectFile Parse(string json, List<SelectionWarning> warnings) =>
