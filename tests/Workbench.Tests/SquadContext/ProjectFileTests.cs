@@ -237,6 +237,8 @@ public sealed class ProjectFileTests : IDisposable
     /// When libc lacks a symbol the safe open needs (glibc before 2.33 exports no <c>fstat</c>,
     /// and a non-glibc libc may not load at all), detection still returns: the file is reported
     /// as unreadable and nothing in it is applied. The binding failure must not escape detection.
+    /// Windows opens the file without native calls, so there the seam is never reached and the
+    /// file is read as usual.
     /// </summary>
     [Theory]
     [InlineData("fstat", nameof(EntryPointNotFoundException))]
@@ -247,7 +249,6 @@ public sealed class ProjectFileTests : IDisposable
     [Trait("Security", "SEC-14")]
     public async Task AMissingNativeSymbolIsReportedAsUnreadableAndDetectionReturns(string failingCall, string exception)
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows opens the file without native calls.");
         var repo = _tree.GitRepository(_tree.Dir("repo"));
         File.WriteAllText(Path.Combine(repo, ProjectFile.FileName), """{ "agent": "reviewer", "model": "claude-sonnet-5.5" }""");
         var calls = new MissingSymbolCalls(failingCall, exception);
@@ -259,8 +260,19 @@ public sealed class ProjectFileTests : IDisposable
             result = await detection.WaitAsync(HangBound, Ct);
         }
 
-        Assert.Equal(1, calls.Thrown);
         var selection = result.Selection;
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(0, calls.Thrown);
+            Assert.Empty(selection.Warnings);
+            Assert.Equal("reviewer", selection.Agent);
+            Assert.Equal(SelectionSource.ProjectFile, selection.AgentSource);
+            Assert.Equal("claude-sonnet-5.5", selection.Model);
+            Assert.Equal(SelectionSource.ProjectFile, selection.ModelSource);
+            return;
+        }
+
+        Assert.Equal(1, calls.Thrown);
         Assert.Equal(SelectionWarningKind.ProjectFileUnreadable, Assert.Single(selection.Warnings).Kind);
         Assert.Null(selection.Agent);
         Assert.Equal(SelectionSource.Default, selection.AgentSource);
