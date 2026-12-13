@@ -19,10 +19,16 @@ namespace Workbench.Tests.Fakes;
 /// <c>RequestAsync</c> (which registers it), yield <see cref="PermissionRequested"/>, await the
 /// task, yield <see cref="PermissionResolved"/>, return the decision to the "runtime"
 /// (recorded in <see cref="ReturnedDecisions"/>).</description></item>
-/// <item><description>Allow is returned only for <c>decision == ApprovalDecision.AllowOnce</c>
-/// whose <see cref="PermissionResolved"/> was yielded. Every other exit is deny: an exception
-/// anywhere in the handler, a null, faulted or cancelled task, and the end of the
+/// <item><description>Allow is returned only for a non-null resolution with
+/// <c>Decision == ApprovalDecision.AllowOnce</c> that is a valid pair and whose
+/// <see cref="PermissionResolved"/> was yielded. Every other exit is deny: an exception anywhere
+/// in the handler, a null, faulted or cancelled task, a null resolution or decision, a resolution
+/// that is not a valid pair (for example Allowed with Deny), and the end of the
 /// session.</description></item>
+/// <item><description><see cref="PermissionResolved.Outcome"/> is the resolution's
+/// <see cref="ApprovalResolution.State"/>: Allowed, Denied, Expired or Cancelled as the broker
+/// recorded it. The end of the session reports Cancelled whatever the broker returned, and a
+/// broker fault (null, faulted, cancelled or invalid result) reports Denied.</description></item>
 /// <item><description>The end of the session (stop, dispose, failure, completion) cancels every
 /// pending request; each is resolved as <see cref="ApprovalState.Cancelled"/>, and every
 /// <see cref="PermissionResolved"/> comes before the terminal event. A stop halts the script
@@ -32,9 +38,6 @@ namespace Workbench.Tests.Fakes;
 /// <item><description>The fake agent process tree, when the scenario has one, has ended before
 /// the terminal event is yielded and before <see cref="StopAsync"/> returns.</description></item>
 /// </list>
-/// The adapter cannot tell an expired request from a denied one through
-/// <see cref="IApprovalBroker.RequestAsync"/>, so this fake reports a deny that did not come from
-/// the end of the session as <see cref="ApprovalState.Denied"/>.
 /// </remarks>
 internal sealed class FakeRuntimeSession : IRuntimeSession
 {
@@ -402,22 +405,24 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
 
             // 3. Wait for the human. A null, faulted or cancelled task is a denial, and so is a
             // broker that ignores the token: the wait also ends when the session stops.
-            ApprovalDecision? decision;
+            ApprovalResolution? resolution;
             try
             {
-                decision = await pending.WaitAsync(sessionToken);
+                resolution = await pending.WaitAsync(sessionToken);
             }
 #pragma warning disable CA1031 // Fail closed: any broker fault is a denial.
             catch (Exception)
 #pragma warning restore CA1031
             {
-                decision = null;
+                resolution = null;
             }
 
             // The end of the session decides nothing but Cancelled, whatever the broker returned.
+            // Otherwise the outcome is the state the broker recorded; a null, null-decision or
+            // invalid resolution is a broker fault and is Denied.
             var outcome = token.IsCancellationRequested || sessionToken.IsCancellationRequested
                 ? ApprovalState.Cancelled
-                : decision == ApprovalDecision.AllowOnce ? ApprovalState.Allowed : ApprovalState.Denied;
+                : resolution is not null && resolution.IsValid ? resolution.State : ApprovalState.Denied;
 
             // 4. Announce the outcome. Allow stands only if this succeeded.
             if (Emit(new PermissionResolved
@@ -427,7 +432,7 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
                 Member = member,
                 ApprovalId = id,
                 Outcome = outcome,
-            }) && outcome == ApprovalState.Allowed && decision == ApprovalDecision.AllowOnce)
+            }) && outcome == ApprovalState.Allowed && resolution is not null && resolution.Decision == ApprovalDecision.AllowOnce)
             {
                 returned = ApprovalDecision.AllowOnce;
             }

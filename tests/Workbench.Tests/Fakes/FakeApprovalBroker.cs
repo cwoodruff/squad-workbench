@@ -12,15 +12,19 @@ namespace Workbench.Tests.Fakes;
 /// returns its task.</description></item>
 /// <item><description>A request whose kind <see cref="PermissionKinds.IsAlwaysDenied"/> is never
 /// pending: it is recorded as <see cref="ApprovalState.Denied"/> and its task is already complete
-/// with <see cref="ApprovalDecision.Deny"/>.</description></item>
+/// with <see cref="ApprovalResolution.Denied"/>.</description></item>
 /// <item><description>Cancelling the token cancels the request: it leaves
 /// <see cref="Pending"/> as <see cref="ApprovalState.Cancelled"/> and the task completes with
-/// <see cref="ApprovalDecision.Deny"/>, without throwing.</description></item>
+/// <see cref="ApprovalResolution.Cancelled"/>, without throwing.</description></item>
 /// <item><description>Only <see cref="Decide"/> with <see cref="ApprovalDecision.AllowOnce"/> on a
 /// pending request allows it. A decision on a request that is not pending is
 /// ignored.</description></item>
+/// <item><description><see cref="Expire"/> stands in for the deny-after timeout (WB-045): a
+/// pending request leaves <see cref="Pending"/> as <see cref="ApprovalState.Expired"/> and its
+/// task completes with <see cref="ApprovalResolution.Expired"/>.</description></item>
+/// <item><description>Every task completes with the state recorded in <see cref="StateOf"/>, as
+/// one of the valid pairs on <see cref="ApprovalResolution"/>.</description></item>
 /// </list>
-/// There is no deny-after timeout, so this broker never produces <see cref="ApprovalState.Expired"/>.
 /// </remarks>
 internal sealed class FakeApprovalBroker : IApprovalBroker
 {
@@ -40,7 +44,7 @@ internal sealed class FakeApprovalBroker : IApprovalBroker
         }
     }
 
-    public Task<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct)
+    public Task<ApprovalResolution> RequestAsync(ApprovalRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!request.Id.IsValid)
@@ -59,13 +63,13 @@ internal sealed class FakeApprovalBroker : IApprovalBroker
             if (PermissionKinds.IsAlwaysDenied(request.Kind))
             {
                 _outcomes[request.Id] = ApprovalState.Denied;
-                return Task.FromResult(ApprovalDecision.Deny);
+                return Task.FromResult(ApprovalResolution.Denied);
             }
 
             if (ct.IsCancellationRequested)
             {
                 _outcomes[request.Id] = ApprovalState.Cancelled;
-                return Task.FromResult(ApprovalDecision.Deny);
+                return Task.FromResult(ApprovalResolution.Cancelled);
             }
 
             entry = new Entry(request);
@@ -84,6 +88,12 @@ internal sealed class FakeApprovalBroker : IApprovalBroker
         ArgumentNullException.ThrowIfNull(decision);
         Complete(id, decision == ApprovalDecision.AllowOnce ? ApprovalState.Allowed : ApprovalState.Denied);
     }
+
+    /// <summary>
+    /// Expires a pending request, as the deny-after timeout would. Ignored when the request is no
+    /// longer pending or unknown, like <see cref="Decide"/>.
+    /// </summary>
+    public void Expire(ApprovalId id) => Complete(id, ApprovalState.Expired);
 
     /// <summary>The state of a request this broker has seen, or null for an unknown id.</summary>
     public ApprovalState? StateOf(ApprovalId id)
@@ -110,14 +120,20 @@ internal sealed class FakeApprovalBroker : IApprovalBroker
         }
 
         entry.Registration.Dispose();
-        entry.Completion.TrySetResult(state == ApprovalState.Allowed ? ApprovalDecision.AllowOnce : ApprovalDecision.Deny);
+        entry.Completion.TrySetResult(state switch
+        {
+            ApprovalState.Allowed => ApprovalResolution.Allowed,
+            ApprovalState.Expired => ApprovalResolution.Expired,
+            ApprovalState.Cancelled => ApprovalResolution.Cancelled,
+            _ => ApprovalResolution.Denied,
+        });
     }
 
     private sealed class Entry(ApprovalRequest request)
     {
         public ApprovalRequest Request { get; } = request;
 
-        public TaskCompletionSource<ApprovalDecision> Completion { get; } =
+        public TaskCompletionSource<ApprovalResolution> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationTokenRegistration Registration { get; set; }

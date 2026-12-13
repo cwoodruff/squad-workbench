@@ -28,13 +28,15 @@
   </ItemGroup>
 
   <!--
-    Logging (WB-021, spec 2.17 Hosting row). Core uses the abstractions only; the file provider is
-    hand-written in Workbench.Core.Diagnostics (no Serilog or other sink package, working agreement 9).
-    10.0.14 is the minimum Squad.Agents.AI 2.0.0's nuspec asks for, so WB-024 adds no downgrade.
+    Hosting (spec 2.17). Core uses only the abstractions plus Microsoft.Extensions.Options (WB-020, M1 design review);
+    the DependencyInjection container is for the composition roots and the tests.
+    10.0.14 is the minimum Squad.Agents.AI 2.0.0 declares, so WB-024 adds no NU1605 downgrade.
   -->
-  <ItemGroup Label="Logging">
+  <ItemGroup Label="Hosting">
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="[10.0.14]" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="[10.0.14]" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="[10.0.14]" />
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="[10.0.14]" />
   </ItemGroup>
 
   <ItemGroup Label="Tests">

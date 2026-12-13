@@ -1,16 +1,22 @@
 using System.Reflection;
 using Workbench.Core.Approvals;
 using Workbench.Core.Runtime;
+using Workbench.Tests.Fakes;
 
 namespace Workbench.Tests.Approvals;
 
 /// <summary>
 /// The approval contract facts from ADR-0004: decisions are allow once or deny only (SEC-01,
 /// D11), permission kinds are a closed set whose unknown member is always denied, approval ids
-/// are minted per request, and unverified capabilities default to unsupported.
+/// are minted per request, and unverified capabilities default to unsupported. WB-012b adds the
+/// <see cref="ApprovalResolution"/> that <see cref="IApprovalBroker.RequestAsync"/> returns, and
+/// shows each outcome on the broker side of the contract with <see cref="FakeApprovalBroker"/>
+/// (WB-035 owns the real broker).
 /// </summary>
 public sealed class ApprovalContractTests
 {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
     [Fact]
     public void ApprovalDecisionHasExactlyAllowOnceAndDeny()
     {
@@ -60,8 +66,176 @@ public sealed class ApprovalContractTests
         var request = typeof(IApprovalBroker).GetMethod(nameof(IApprovalBroker.RequestAsync))!;
 
         Assert.Equal([typeof(ApprovalId), typeof(ApprovalDecision)], decide.GetParameters().Select(parameter => parameter.ParameterType));
-        Assert.Equal(typeof(Task<ApprovalDecision>), request.ReturnType);
+        Assert.Equal(typeof(Task<ApprovalResolution>), request.ReturnType);
     }
+
+    [Fact]
+    public void ApprovalResolutionCarriesExactlyADecisionAndAState()
+    {
+        var properties = typeof(ApprovalResolution)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(property => property.Name != nameof(ApprovalResolution.IsValid))
+            .ToDictionary(property => property.Name, property => property.PropertyType, StringComparer.Ordinal);
+
+        Assert.True(typeof(ApprovalResolution).IsSealed);
+        Assert.Equal(2, properties.Count);
+        Assert.Equal(typeof(ApprovalDecision), properties[nameof(ApprovalResolution.Decision)]);
+        Assert.Equal(typeof(ApprovalState), properties[nameof(ApprovalResolution.State)]);
+
+        Assert.Equal(new ApprovalResolution(ApprovalDecision.AllowOnce, ApprovalState.Allowed), ApprovalResolution.Allowed);
+        Assert.Equal(new ApprovalResolution(ApprovalDecision.Deny, ApprovalState.Denied), ApprovalResolution.Denied);
+        Assert.Equal(new ApprovalResolution(ApprovalDecision.Deny, ApprovalState.Expired), ApprovalResolution.Expired);
+        Assert.Equal(new ApprovalResolution(ApprovalDecision.Deny, ApprovalState.Cancelled), ApprovalResolution.Cancelled);
+    }
+
+    /// <summary>
+    /// The valid pairs: AllowOnce only with Allowed; Deny with Denied, Expired or Cancelled; never
+    /// Pending. Everything else, a null decision and an undefined state included, is not valid.
+    /// </summary>
+    [Fact]
+    public void OnlyTheDocumentedPairsAreValidResolutions()
+    {
+        ApprovalDecision?[] decisions = [ApprovalDecision.AllowOnce, ApprovalDecision.Deny, null];
+        ApprovalState[] states = [.. Enum.GetValues<ApprovalState>(), (ApprovalState)99];
+
+        var valid = (
+            from decision in decisions
+            from state in states
+            where new ApprovalResolution(decision!, state).IsValid
+            select $"{decision?.ToString() ?? "null"}/{state}").ToList();
+
+        Assert.Equal(["AllowOnce/Allowed", "Deny/Denied", "Deny/Expired", "Deny/Cancelled"], valid);
+    }
+
+    [Fact]
+    public async Task RequestAsyncReturnsAllowedOnlyAfterAllowOnceWhileTheRequestIsPending()
+    {
+        var broker = new FakeApprovalBroker();
+        var request = Request(PermissionKind.Shell);
+
+        var task = broker.RequestAsync(request, Ct);
+
+        Assert.False(task.IsCompleted);
+        Assert.Equal(request.Id, Assert.Single(broker.Pending).Id);
+
+        broker.Decide(request.Id, ApprovalDecision.AllowOnce);
+
+        var resolution = await task;
+        Assert.Same(ApprovalDecision.AllowOnce, resolution.Decision);
+        Assert.Equal(ApprovalState.Allowed, resolution.State);
+        Assert.Empty(broker.Pending);
+    }
+
+    /// <summary>An AllowOnce that arrives once the request is no longer pending changes nothing.</summary>
+    [Theory]
+    [InlineData(ApprovalState.Denied)]
+    [InlineData(ApprovalState.Expired)]
+    [InlineData(ApprovalState.Cancelled)]
+    public async Task AllowOnceAfterTheRequestLeftPendingIsIgnored(ApprovalState first)
+    {
+        var broker = new FakeApprovalBroker();
+        using var cts = new CancellationTokenSource();
+        var request = Request(PermissionKind.Shell);
+        var task = broker.RequestAsync(request, cts.Token);
+
+        switch (first)
+        {
+            case ApprovalState.Denied:
+                broker.Decide(request.Id, ApprovalDecision.Deny);
+                break;
+            case ApprovalState.Expired:
+                broker.Expire(request.Id);
+                break;
+            default:
+                await cts.CancelAsync();
+                break;
+        }
+
+        broker.Decide(request.Id, ApprovalDecision.AllowOnce);
+
+        var resolution = await task;
+        Assert.Same(ApprovalDecision.Deny, resolution.Decision);
+        Assert.Equal(first, resolution.State);
+        Assert.Equal(first, broker.StateOf(request.Id));
+    }
+
+    [Fact]
+    public async Task AHumanDenyIsDenyDenied()
+    {
+        var broker = new FakeApprovalBroker();
+        var request = Request(PermissionKind.Shell);
+        var task = broker.RequestAsync(request, Ct);
+
+        broker.Decide(request.Id, ApprovalDecision.Deny);
+
+        Assert.Equal(ApprovalResolution.Denied, await task);
+        Assert.Empty(broker.Pending);
+    }
+
+    [Theory]
+    [InlineData(PermissionKind.Unknown)]
+    [InlineData((PermissionKind)99)]
+    public async Task AnAlwaysDeniedKindIsDenyDeniedAtOnceAndNeverPending(PermissionKind kind)
+    {
+        var broker = new FakeApprovalBroker();
+        var request = Request(kind);
+
+        var task = broker.RequestAsync(request, Ct);
+
+        Assert.True(task.IsCompletedSuccessfully);
+        Assert.Empty(broker.Pending);
+        broker.Decide(request.Id, ApprovalDecision.AllowOnce);
+        Assert.Equal(ApprovalResolution.Denied, await task);
+        Assert.Equal(ApprovalState.Denied, broker.StateOf(request.Id));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACancelledTokenIsDenyCancelledWithoutAnException(bool cancelledBeforeTheCall)
+    {
+        var broker = new FakeApprovalBroker();
+        using var cts = new CancellationTokenSource();
+        var request = Request(PermissionKind.Shell);
+        if (cancelledBeforeTheCall)
+        {
+            await cts.CancelAsync();
+        }
+
+        var task = broker.RequestAsync(request, cts.Token);
+        await cts.CancelAsync();
+
+        var resolution = await task;
+        Assert.Same(ApprovalDecision.Deny, resolution.Decision);
+        Assert.Equal(ApprovalState.Cancelled, resolution.State);
+        Assert.Empty(broker.Pending);
+    }
+
+    [Fact]
+    public async Task AnExpiredRequestIsDenyExpired()
+    {
+        var broker = new FakeApprovalBroker();
+        var request = Request(PermissionKind.Shell);
+        var task = broker.RequestAsync(request, Ct);
+
+        broker.Expire(request.Id);
+
+        var resolution = await task;
+        Assert.Same(ApprovalDecision.Deny, resolution.Decision);
+        Assert.Equal(ApprovalState.Expired, resolution.State);
+        Assert.Equal(ApprovalState.Expired, broker.StateOf(request.Id));
+        Assert.Empty(broker.Pending);
+    }
+
+    private static ApprovalRequest Request(PermissionKind kind) => new()
+    {
+        Id = ApprovalId.New(),
+        SessionId = "session",
+        Kind = kind,
+        RuntimeKind = kind.ToString(),
+        Title = "title",
+        RequestedAt = DateTimeOffset.UnixEpoch,
+    };
 
     [Fact]
     public void PermissionKindsAreTheTwelveSdkKindsPlusUnknown()
