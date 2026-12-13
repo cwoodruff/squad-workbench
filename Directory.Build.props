@@ -18,6 +18,11 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
     <Deterministic>true</Deterministic>
+    <!--
+      Portable PDBs in every configuration (the SDK default, stated so it cannot drift): the
+      architecture tests read Core's compile set from its PDB (WB-012).
+    -->
+    <DebugType>portable</DebugType>
     <RootNamespace>$(MSBuildProjectName)</RootNamespace>
 
     <!-- Versioning (SemVer, spec 2.16). -->
