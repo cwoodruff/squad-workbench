@@ -155,7 +155,7 @@ The script does not change your permanent `PATH`. Add the install folder to `PAT
 
 ### If you have more than one .NET install
 
-A machine can have several .NET installs: the script's folder, Microsoft's installer, Homebrew, dotnetup, Visual Studio. They do not share SDKs. When you run `dotnet`, the first `dotnet` on `PATH` uses only the SDKs in its own install folder, or in `DOTNET_ROOT` when that is set. An SDK in another install is invisible to it. If that folder has no SDK 10.0.405, every `dotnet` command in this repository fails with "A compatible .NET SDK was not found", even though `/usr/local/share/dotnet/dotnet --version` or another install's `dotnet` reports 10.0.405.
+A machine can have several .NET installs: the script's folder, Microsoft's installer, Homebrew, dotnetup, Visual Studio. They do not share SDKs. When you run `dotnet`, the first `dotnet` on `PATH` uses only the SDKs in its own install folder. An SDK in another install is invisible to it, and `DOTNET_ROOT` does not change that. `DOTNET_ROOT` tells the test host and other .NET programs which runtime to use, so set it to the same folder as the `dotnet` that comes first on `PATH`. If that folder has no SDK 10.0.405, every `dotnet` command in this repository fails with "A compatible .NET SDK was not found", even though `/usr/local/share/dotnet/dotnet --version` or another install's `dotnet` reports 10.0.405.
 
 To see which installs you have and which one wins:
 
@@ -188,7 +188,7 @@ Then open a new terminal and run `dotnet --version` from the repository root. It
 /usr/local/share/dotnet/dotnet
 ```
 
-`DOTNET_ROOT` points at the dotnetup folder, which has SDK 10.0.402 and an 11.0 release candidate but not 10.0.405. `/opt/homebrew/bin/dotnet` is a link to `/usr/local/share/dotnet/dotnet`, Microsoft's Arm64 .pkg install, which has SDK 10.0.405 and is a reviewed build. Put the .pkg install first:
+dotnetup's `dotnet` comes first on `PATH`, so `dotnet` uses only the SDKs in the dotnetup folder, which has SDK 10.0.402 and an 11.0 release candidate but not 10.0.405. `/opt/homebrew/bin/dotnet` is a link to `/usr/local/share/dotnet/dotnet`, Microsoft's Arm64 .pkg install, which has SDK 10.0.405 and is a reviewed build. Put the .pkg install first:
 
 ```sh
 # This terminal only

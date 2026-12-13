@@ -63,7 +63,9 @@ if has dotnet; then
         esac
     else
         fail ".NET SDK: dotnet is installed but no SDK matches global.json (${PINNED:-unknown}); run 'dotnet --list-sdks'" ".NET 10 SDK ${PINNED:-}"
-        # Say which install was asked: only its folder (or DOTNET_ROOT) counts.
+        # Say which install was asked: dotnet sees only the SDKs in its own
+        # folder. DOTNET_ROOT does not change that; it sets the runtime the
+        # test host uses, so it should name the same folder.
         printf '            dotnet used: %s\n' "$(command -v dotnet)"
         if [ -n "${DOTNET_ROOT:-}" ]; then
             printf '            DOTNET_ROOT: %s\n' "$DOTNET_ROOT"

@@ -71,7 +71,9 @@ if (Test-Tool 'dotnet') {
         }
     } else {
         Write-Missing ".NET SDK: dotnet is installed but no SDK matches global.json ($Pinned); run 'dotnet --list-sdks'" ".NET 10 SDK $Pinned"
-        # Say which install was asked: only its folder (or DOTNET_ROOT) counts.
+        # Say which install was asked: dotnet sees only the SDKs in its own
+        # folder. DOTNET_ROOT does not change that; it sets the runtime the
+        # test host uses, so it should name the same folder.
         $dotnetCmd = Get-Command 'dotnet' -ErrorAction SilentlyContinue | Select-Object -First 1
         $dotnetPath = if ($dotnetCmd) { $dotnetCmd.Source } else { 'unknown' }
         Write-Output ("            dotnet used: " + $dotnetPath)
