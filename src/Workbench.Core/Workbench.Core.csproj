@@ -9,4 +9,15 @@
     <InternalsVisibleTo Include="Workbench.Tests" />
   </ItemGroup>
 
+  <!--
+    Agent runtime (D4, docs/adr/0004-agent-runtime.md). Only src/Workbench.Core/Runtime/Copilot may
+    use these (NFR-08, tests/Workbench.Tests/Architecture). GitHub.Copilot.SDK is referenced directly
+    so the lock file pins 1.0.29, the version Squad.Agents.AI 2.0.0 was built against. The SDK's
+    build targets download the runtime; build/copilot-runtime/CopilotRuntime.targets checks it (WB-024b).
+  -->
+  <ItemGroup>
+    <PackageReference Include="Squad.Agents.AI" />
+    <PackageReference Include="GitHub.Copilot.SDK" />
+  </ItemGroup>
+
 </Project>
