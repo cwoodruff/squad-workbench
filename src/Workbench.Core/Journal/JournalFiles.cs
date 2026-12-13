@@ -1,3 +1,5 @@
+using Workbench.Core.IO;
+
 namespace Workbench.Core.Journal;
 
 /// <summary>
@@ -35,51 +37,60 @@ internal static class JournalFiles
     /// larger file as <see cref="JournalProblem.TooLarge"/>, before anything is read.
     /// </summary>
     /// <remarks>
-    /// The writer creates every journal and process record file with at least one line in it (the
-    /// header is renamed into place complete), so an empty file is never one of them. That is what
-    /// refuses a FIFO or device without opening it, which could block: their size is zero. The
-    /// checks are made on the path (lstat) and then again on the open stream, which must be
-    /// seekable and non-empty. A file swapped in between needs a process already running as the
-    /// user, which the threat model (section 8) puts out of scope.
+    /// <para>
+    /// The file is opened through <see cref="RegularFile"/> (WB-022b). On macOS and Linux that
+    /// opens it with <c>O_NOFOLLOW | O_NONBLOCK</c> and checks the open handle with <c>fstat</c>:
+    /// a link fails to open, a FIFO's open returns at once instead of waiting for a writer, and a
+    /// FIFO, socket, device or directory is closed unread. The check is made on the handle that is
+    /// then read, so nothing can be swapped in between. On Windows, which has no FIFOs or device
+    /// nodes in the file system, a link, directory or other reparse point is refused from its
+    /// attributes before the open.
+    /// </para>
+    /// <para>
+    /// The file is shared for reading, writing and deletion, because a journal is read while its
+    /// session still writes it. The writer creates every journal and process record with at least
+    /// one line in it, so an empty regular file is refused too; that is a format rule, not what
+    /// keeps a FIFO or device from being opened.
+    /// </para>
     /// </remarks>
     /// <exception cref="FileNotFoundException">The file does not exist.</exception>
     /// <exception cref="JournalFormatException">The file is not a regular file, or is too large.</exception>
     /// <exception cref="IOException">The file cannot be read.</exception>
     public static FileStream OpenRegularForRead(string path, long maxBytes)
     {
-        var info = new FileInfo(path);
-        if (info.LinkTarget is not null)
+        var attributes = default(FileAttributes);
+        if (OperatingSystem.IsWindows())
         {
-            throw NotRegular(path);
-        }
-
-        if (!info.Exists)
-        {
-            if (Directory.Exists(path))
+            // Windows only: RegularFile decides from these attributes there. On macOS and Linux
+            // the decision is made on the open handle, not on the path.
+            var info = new FileInfo(path);
+            if (info.LinkTarget is not null || (!info.Exists && Directory.Exists(path)))
             {
                 throw NotRegular(path);
             }
 
-            throw new FileNotFoundException($"{path} does not exist.", path);
-        }
+            if (!info.Exists)
+            {
+                throw new FileNotFoundException($"{path} does not exist.", path);
+            }
 
-        if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Directory)) != 0)
-        {
-            throw NotRegular(path);
+            attributes = info.Attributes;
         }
-
-        CheckLength(path, info.Length, maxBytes);
 
         // ReadWrite and Delete sharing: a journal can be read while its session still writes it.
-        var stream = new FileStream(
-            path,
-            new FileStreamOptions
-            {
-                Mode = FileMode.Open,
-                Access = FileAccess.Read,
-                Share = FileShare.ReadWrite | FileShare.Delete,
-                BufferSize = 0,
-            });
+        var handle = RegularFile.OpenForRead(path, attributes, FileShare.ReadWrite | FileShare.Delete)
+            ?? throw NotRegular(path);
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(handle, FileAccess.Read, bufferSize: 0);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+
         try
         {
             if (!stream.CanSeek)

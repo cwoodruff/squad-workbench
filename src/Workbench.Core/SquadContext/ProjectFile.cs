@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Workbench.Core.IO;
 using Workbench.Core.Runtime;
 
 namespace Workbench.Core.SquadContext;
@@ -80,7 +81,7 @@ internal sealed record ProjectFile(string? Agent, string? Model)
         int length;
         try
         {
-            using var handle = RegularFile.OpenForRead(path, info.Attributes);
+            using var handle = RegularFile.OpenForRead(path, info.Attributes, FileShare.Read);
             if (handle is null)
             {
                 warnings.Add(NotRegular());
