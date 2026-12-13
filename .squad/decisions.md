@@ -594,6 +594,390 @@ Bishop's advisories for WB-024: COPILOT_CLI_PATH lookup order is transport-speci
 **References:** #119, #15
 **Why:** On 2026-12-12 the Product Owner explicitly instructed the coordinator to add go:yes to issue #119 ("Fix SEC-05 and SEC-07 rows in the security checklist", owner Bishop) and proceed. Working agreement 3 is satisfied: go:yes is applied and its dependency #15 (WB-015) is closed.
 
+### 2026-12-13: Spike B (WB-008): member attribution is partial (agentId reliable, name model-supplied); member shell calls reach the custom permission handler, no SEC-01 finding; transcript comes from raw OnEvent, not RunStreamingAsync
+**By:** Parker
+**What:** Spike B (WB-008): member attribution is partial (agentId reliable, name model-supplied); member shell calls reach the custom permission handler, no SEC-01 finding; transcript comes from raw OnEvent, not RunStreamingAsync
+**References:** #8, PR #123, WB-008, WB-011, WB-035, WB-036, WB-024, SEC-01, FR-04, FR-19
+**Why:** PR #123 for issue #8. One live session in a disposable project with Ash and Dallas cast by `squad cast` only. Bundled runtime only, with no permission-opening flag.
+
+1. Attribution is partial. Every event from a team member carries `SessionEvent.AgentId`, and `subagent.started` maps that `agentId` to the dispatching `task` toolCallId and to `agentDisplayName`. The name is the model-supplied `task` `name` argument (lower case, for example "ash"). It is not a roster identity. `agentName` is "general-purpose" for every member. The adapter matches the name to the roster case-insensitively and treats it as untrusted text (SEC-10, SEC-11).
+2. SEC-01: both members' shell calls reached the handler set through ConfigureSession, not ApproveAll. The approved marker append ran. The rejected write left no file. No member tool call ran without a request. ConfigureSession runs once per root session, and members share its handler. `PermissionInvocation.SessionId` is the root session for every member, so approvals must be keyed by request or toolCallId, and the member is attributed through `tool.execution_start` and `permission.requested`. Those events carry `agentId`. `permission.requested` arrives after the handler is called.
+3. The transcript must be built from raw `SessionConfig.OnEvent`, wrapped so that Squad's handler still runs and OnSubagentTrace keeps working. `RunStreamingAsync` text concatenates the coordinator's and the members' replies with no attribution. Unknown events must be ignored: SDK 1.0.29 delivered 18 runtime 1.0.107 events as `unknown`.
+4. Open risks for WB-036 and WB-024:
+   - The runtime auto-started the built-in GitHub MCP server, and its tools are available to members. Whether MCP tool calls go through the handler is untested.
+   - The runtime sandbox reports inactive on macOS.
+   - Edit/write, URL, read, background and nested member tool calls are untested.
+
+The mapping to the 2.9 transcript kinds is in docs/spikes/spike-b-events.md.
+
+**Scribe note:** PR #123 was closed for the account data exposure recorded below; these findings were approved through the redacted redo, PR #124.
+
+### 2026-12-13: Review verdicts: REJECT PR #122 (#119 security checklist fixes); revision reassigned to Brett; follow-ups proposed
+**By:** Kane, Ripley
+**What:** Review verdicts: REJECT PR #122 (#119 security checklist fixes); revision reassigned to Brett; follow-ups proposed
+**References:** #119, PR #122, SEC-02, SEC-05, SEC-07
+**Why:** PR #122 (author Bishop) at 3db4f17. Kane REJECT, Ripley REJECT. SEC-05 owner move and SEC-07 WB-051/WB-052 rows are correct.
+
+Required:
+1. (Ripley) Remove the SEC-02 edits from this PR (they change a row's meaning, breaching #119's AC "no other checklist row changes meaning"); track them with WB-011 / the WB-024 spec-change.
+2. (Kane, Ripley) The Windows junction note is labelled From AC without backing and also binds WB-053's existing row: mark junction cases Proposed and add a gap row asking Ripley to add junctions to WB-051/WB-052/WB-053 ACs.
+3. (Kane) Drop "refused before it is opened" from the WB-051/WB-052 row intro, or keep it as Proposed with an observable; the ACs require refusal and no sentinel content only.
+4. (Ripley) threat-model 7.2: state the prerequisite as "the name reaches the line cmd.exe parses unquoted"; note that `cmd /c` strips caller-added outer quotes when the quoted part contains &<>()@^| and that % is expanded inside quotes; keep [Inferred]; do not imply quoting by the caller is a fix.
+5. (Kane, Ripley) SEC-05 control run must be specified exactly: start the shim the way a SEC-04-only caller would (ProcessStartInfo, FileName = absolute shim path, ArgumentList, UseShellExecute = false; Windows runs it through cmd.exe /c), assert the marker is created; the injected payload must never appear unquoted on any command line the test itself builds. Threat-model text citing the control must describe the same mechanism.
+6. (Kane) Sec05_OnlyShimPresent_ReportsUnavailable must observe a side effect: the fake squad.cmd writes a marker when run; assert "unavailable" with a reason and that the marker does not exist.
+
+Rulings on Bishop's open gaps: SEC-11 gap left unchanged is correct for #119 (its ACs came from #113, not #120; #113 likely also closes the SEC-04 and SEC-13 gap rows). SEC-07 traversal-roster gap left unchanged is correct; it is only partly closed (WB-053 has no AC refusing a traversal member name by realpath).
+
+Proposed follow-ups (Product Owner to release): a checklist-sync issue for Bishop after #122 merges (close SEC-11/SEC-04/SEC-13 gaps citing #113, flip WB-051 SEC-11 row to From AC, add WB-052 identifier row, and carry the SEC-02 row change); a WB-053 traversal AC and junction ACs bundled into the WB-024 SEC-02 spec-change after WB-011.
+
+Lockout: Bishop may not revise PR #122. Revision assigned to Brett; re-review by Kane and Ripley.
+
+**Scribe note:** Superseded by Kane's and Ripley's APPROVE verdicts for PR #122 at 557b4bc after Brett's revision, below.
+
+### 2026-12-13: PR #123 closed and redone cleanly after account data exposure; built-in GitHub MCP server off by default until proven routed through the handler
+**By:** Chris Woodruff (Product Owner)
+**What:** PR #123 closed and redone cleanly after account data exposure; built-in GitHub MCP server off by default until proven routed through the handler
+**References:** PR #123, WB-008, WB-011, WB-024, WB-036, SEC-01
+**Why:** Product Owner decisions, 2026-12-12.
+
+1. Exposure in PR #123 (WB-008 Spike B): the pushed fixture on a public repository contained the Product Owner's Copilot quota/plan data (assistant.usage quotaSnapshots), GitHub service request IDs, and full system prompts in system.message contentBlocks. Decision: close PR #123 and delete its branch now; a revision on a fresh branch from main with fully redacted fixtures (every string field walked, not by field name; prompt markers and quotaSnapshots scanned for) opens a new PR. The unredacted commit stays reachable through the closed PR until the Product Owner asks GitHub Support to purge it; the coordinator gives the commit SHAs. Lesson: fixture redaction must be verified by a reviewer before any push to the public repo is relied on; redaction scripts must fail on known markers.
+
+2. Team decision: the Copilot adapter disables GitHub's built-in MCP server (or excludes all its tools via GitHubMcpToolConfig / ExcludedTools) by default until WB-036 proves that MCP tool calls reach the permission handler. Bishop adds a threat-model and checklist row as a follow-up; Ripley carries it into WB-011 and WB-024.
+
+### 2026-12-13: Review verdicts: APPROVE PR #122 (#119 security checklist fixes) at 557b4bc after Brett's revision
+**By:** Kane, Ripley
+**What:** Review verdicts: APPROVE PR #122 (#119 security checklist fixes) at 557b4bc after Brett's revision
+**References:** #119, PR #122
+**Why:** PR #122 (author Bishop; revision by Brett, Bishop locked out) at 557b4bc. Kane APPROVE and Ripley APPROVE. All six required items fixed: SEC-02 identical to main (moved to WB-011/WB-024 follow-up); junction cases Proposed with a gap row and WB-053 note restored; "refused before it is opened" removed; threat-model 7.2 states the unquoted-parse prerequisite, cmd /c quote stripping and % expansion, [Inferred] kept; SEC-05 control run specified as a SEC-04-only ProcessStartInfo launch asserting the marker is created; Sec05_OnlyShimPresent_ReportsUnavailable observes a marker that must not exist. All four #119 acceptance criteria hold.
+
+Open follow-ups for Ripley at WB-078 / next spec-change: add the control run to WB-078's AC; add junction cases to WB-051/WB-052/WB-053 ACs.
+
+### 2026-12-13: Review verdicts: APPROVE PR #124 (WB-008 Spike B, redacted redo of #123); Spike B: attribution partial, no SEC-01 finding
+**By:** Ripley, Bishop
+**What:** Review verdicts: APPROVE PR #124 (WB-008 Spike B, redacted redo of #123); Spike B: attribution partial, no SEC-01 finding
+**References:** #8, PR #124, PR #123, WB-008, WB-011
+**Why:** PR #124 (prepared by Kane from Parker's capture; Parker locked out) at 0b2df01. Ripley APPROVE and Bishop APPROVE.
+
+Bishop: no leaks in either commit; 47e4614 not reachable; redact.py reproduces all 7 committed fixtures byte for byte from the rejected fixture, is idempotent, fails on markers, quota data, request IDs, UUIDs, paths and token prefixes. Ripley: all WB-008 criteria and tasks hold (705 events in seq order, parentId chain unchanged, mapping to 2.9 complete, attribution partial); his advisories addressed.
+
+Spike B findings for WB-011: member attribution partial (agentId reliable per dispatch; name model-supplied; agentName always general-purpose); members' shell calls reach the ConfigureSession handler (no SEC-01 finding); PermissionInvocation.SessionId is the root session, so key approvals per request/toolCallId; build transcript from the raw OnEvent stream; tolerate unknown and unmapped events; built-in GitHub MCP server off by default until WB-036 proves routing; macOS runtime sandbox inactive (WB-036).
+
+Advisories for future captures: redact.py treats only system.message as prompt-bearing (instruction.update could carry custom instructions); it does not scan for JWT/Bearer/email; user.message datetime shows the UTC offset; per-run usage counters, experiment-group value and schema hashes remain; parentId often does not point at the previous event and timestamps can run backwards (replay by seq).
+
+### 2026-12-13: D4 decided (WB-011): Option 1, Copilot SDK through Squad.Agents.AI on the bundled runtime only; Squad.Agents.AI [2.0.0] + GitHub.Copilot.SDK [1.0.29] (runtime 1.0.107) pinned in CPM; runtime binary source left open for WB-024/WB-090
+**By:** Ripley
+**What:** D4 decided (WB-011): Option 1, Copilot SDK through Squad.Agents.AI on the bundled runtime only; Squad.Agents.AI [2.0.0] + GitHub.Copilot.SDK [1.0.29] (runtime 1.0.107) pinned in CPM; runtime binary source left open for WB-024/WB-090
+**References:** #11, PR #125, PR #126, #58, #66, #10, WB-024, WB-036, WB-090, docs/adr/0004-agent-runtime.md, docs/spikes/spike-a-sdk-approvals.md, docs/spikes/spike-b-events.md
+**Why:** Applied the spec 2.13 decision rule to Spike A (5-minute hold, literal command, deny leaves no side effect: all PASS on the bundled runtime) and Spike B (members' shell calls reach the ConfigureSession handler; attribution partial). Decision: Option 1, bundled runtime only. ADR-0004 updated to Decided in PR #125 (Closes #11); spec-change PR #126 carries the 2.13 corrections and follow-ups and needs Product Owner approval.
+
+Binding on the adapter: never set CliPath; refuse to start if the runtime Connection carries --allow-all/-tools/-paths/-urls/--yolo or is non-null; refuse when COPILOT_CLI_PATH or COPILOT_SDK_DEFAULT_CONNECTION is present (names only); set own handler on every session (Squad default is ApproveAll); allow once / deny only; key approvals per request/toolCallId, attribute members via toolCallId -> agentId; built-in GitHub MCP server off by default until WB-036; suppress GHCP001 in the adapter project only; re-capture fixtures on every SDK/runtime upgrade.
+
+Pins in root Directory.Packages.props, no PackageReference yet (WB-024 adds both to Workbench.Core; CentralPackageTransitivePinningEnabled=false, so WB-024 references GitHub.Copilot.SDK directly). Build/format/tests pass, no lock-file churn.
+
+Not decided: runtime binary source (build-time download vs pre-fetched with committed hash). Open item owned by WB-024 (dev/CI) and WB-090 (published outputs). Lead recommendation: commit per-RID SHA-256 of the 1.0.107 archives and verify in the build; refuse redirected download base URLs; CopilotCliBinaryPath with a verified archive for release builds.
+
+RuntimeCapabilities: approvals supported (allow once/deny only, no session scope); shell and URL gates verified, edit/write/read/MCP unverified; no resolved paths; no handler cancellation token; member attribution partial; model/mode selection undecided pending WB-024 (SDK documents SetModelAsync, ListModelsAsync, MessageOptions.AgentMode; Autopilot never offered unless proven safe); steering unverified (reported unsupported); macOS runtime sandbox inactive.
+
+Conditional issues: #58 in scope (comment posted); #66 stays conditional pending WB-024 (comment posted); #10 confirmed closed (comment posted).
+
+### 2026-12-13: Review verdicts: REJECT PR #125 (WB-011 ADR) and PR #126 (runtime spec-change); revisions to Kane (#125) and Parker (#126)
+**By:** Parker, Kane, Bishop
+**What:** Review verdicts: REJECT PR #125 (WB-011 ADR) and PR #126 (runtime spec-change); revisions to Kane (#125) and Parker (#126)
+**References:** #11, PR #125, PR #126, WB-024, WB-036, WB-053, WB-078, WB-090, SEC-02
+**Why:** PR #125 (author Ripley) at 2a88984. Parker REJECT, Bishop REJECT. Required:
+1. (Parker) ApprovalRequestKey: toolCallId repeats (curl raised url then shell with the same toolCallId; spec 2.9 Approval id is separate). The adapter mints the ApprovalId per handler invocation; toolCallId is for correlation and member attribution only; several approvals can be pending under one session id.
+2. (Parker) Approvals row overstates coverage: only shell and url requests verified to reach the handler; the runtime decides which tool calls raise a request (task raised none). Add to RuntimeCapabilities.
+3. (Parker) IRuntimeSession.ProcessIds unverified: neither spike checked whether the SDK exposes the copilot-runtime PID or its descendants (e.g. github-mcp-server). Record as unverified, owned by WB-024/WB-064, reported until proven.
+4. (Bishop) Runtime-binary item: SDK 1.0.29 targets skip download and checksum when CopilotCliBinaryPath or CopilotSkipCliDownload is set; CopilotCliVersion can be overridden; obj/ cache trusted by marker; MSBuild reads properties from env. Required: every build compares the runtime files actually copied to output (at least the copilot-runtime wrapper and runtime.node / libcopilot_runtime; better a committed per-file manifest per RID) against committed values; build fails when COPILOT_CLI_DOWNLOAD_BASE_URL, CopilotCliReleaseBaseUrl, CopilotSkipCliDownload, a CopilotCliVersion other than 1.0.107, or CopilotCliBinaryPath is set (except the repo's own release target pointing at the verified pre-fetched archive); the check runs after _DownloadCopilotCli and before _CopyCopilotCliToOutput/_RegisterCopilotCliForCopy.
+Advisories: model/mode rows "Unverified; reported as unsupported"; link Spike B mapping and default rule in EventStream row; task success:true means member finished; runtime writes session state to <project>/.squad/session-state/; ApprovalGates should name every kind SDK 1.0.29 defines.
+
+PR #126 (author Ripley) at 53709e2. Kane REJECT, Bishop REJECT. Required (merged, deduplicated):
+A. WB-024: add an AC refusing a non-null CopilotClientOptions.Connection after Squad applies its values (Kane 1, Bishop 1); env-var refusal tests per variable and per place including the connection environment; sentinel-value observable proving the value is never read or logged; state whether present-but-empty is refused; state Windows case-insensitivity of Environment keys.
+B. WB-024: flag/refusal ACs need a side-effect observable (no runtime process started; recorder argv absent); the Squad-injected-flag case is produced with CliPath set to a recorder inside the test using the production hook — say so.
+C. WB-024 runtime hash AC: check the runtime files copied to output on every build; fail on COPILOT_CLI_DOWNLOAD_BASE_URL, CopilotCliReleaseBaseUrl, CopilotSkipCliDownload, a CopilotCliVersion override and CopilotCliBinaryPath (except the release target's verified archive); tampered obj/ cache fails; hold for both binary sources; name the layer (CI build test). WB-090: keep the hash task, add an AC, add WB-024 to Depends on.
+D. WB-024: add the task to check whether other environment variables (e.g. NODE_OPTIONS) can open permissions or redirect the runtime (ADR open item).
+E. WB-024 MCP-off AC must be checkable: name the disable setting the test asserts and/or a live check that the event stream shows no builtin github-mcp-server connected (session.mcp_server_tools_loaded); prefer disabling the server over excluding tools by name.
+F. WB-036 MCP AC needs pass/fail: a local test MCP server in the disposable repo whose tool writes a marker; handler receives the request; deny leaves no marker; allow creates it; if the request never reaches the handler the test fails and the server stays disabled.
+G. WB-036 tool-kind AC: per-kind observables (request kind, member agentId, side effect on deny); an outcome for a kind that never asks; how the test forces the tool kind (writes arrive as shell); also cover the coordinator's edit/write/read routing, not only members.
+H. WB-036: replace the stale "cover all three permission gates: tools, paths and URLs" task (full-CLI route, closed by SEC-02) with the new tool-kind task.
+I. WB-036: name the layer for "handler on every session is the adapter's, not ApproveAll" (unit test of the hook in CI plus live test).
+J. WB-036 approval keying: adapter-minted ApprovalId per handler invocation; toolCallId for correlation only (Parker's #125 finding).
+K. WB-053 traversal AC: sentinel observable; assert the refusal reason is confinement and build the roster directly so the SEC-11 parse check does not short-circuit it.
+L. WB-078 control-run AC: define the marker as written only by the injected command, absent before each run, separate path or deletion between control and real run, same arguments in both.
+M. 5.2: list every permission kind SDK 1.0.29 defines (shell, url, read, write, mcp, custom-tool, hook, memory, workflow, extension-env-access, extension-management, extension-permission-access) and a rule that an unrecognised kind is shown as unknown and denied, never approved.
+N. SEC-02: "refuses", not "controls or refuses" (the SDK falls back to the process environment).
+O. 2.13 ConfigureSession row: qualify "covers team members" to members' shell calls (verified), others pending WB-036.
+Advisories: per-request fixture test derives attribution from dispatch-two.events.jsonl; Spike A url/shell pair expected attribution "unknown member"; env-mutating tests in a non-parallel collection; Windows recorder must be an .exe; junction helper via P/Invoke or mklink /J outside the no-cmd.exe rule; first 2.21 bullet out of date; MCP servers configured by repo/user, hooks, extensions and custom agents need threat-model coverage; Bishop updates checklist after merge.
+
+Lockout: Ripley may not revise #125 or #126. #125 revision to Kane (re-review by Parker and Bishop); #126 revision to Parker (re-review by Kane and Bishop).
+
+**Scribe note:** Superseded for PR #125 by the re-reviews below and its APPROVE and merge (0f14183); for PR #126 by the re-reviews below and Kane's and Bishop's APPROVE at d067adc.
+
+### 2026-12-13: Review verdicts: REJECT PR #125 revision 873d948; revision to Brett, runtime-binary item recorded as requirements for WB-024
+**By:** Parker, Bishop
+**What:** Review verdicts: REJECT PR #125 revision 873d948; revision to Brett, runtime-binary item recorded as requirements for WB-024
+**References:** #11, PR #125, WB-024, WB-064, WB-090
+**Why:** PR #125 at 873d948 (Kane's revision; Ripley locked out). Parker REJECT, Bishop REJECT. Permission kinds (12), ApprovalId identity and the unknown-event rule confirmed.
+
+Parker required:
+1. The 5-minute hold was verified only for the coordinator's shell and url requests (Spike A); members' requests reached the handler and were held 5 seconds (Spike B). Split the claim.
+2. ProcessIds example: neither spike observed a descendant process (copilot-runtime only, "no other descendant", even with github-mcp-server connected). Remove the github-mcp-server child example; PID was obtained only by watching processes. (Advisory: SDK RPC Pid fields HostStartResult.Pid, TaskInfoShell.Pid for WB-024.)
+3. With CopilotSkipCliDownload alone, nothing is downloaded, checked or copied (targets lines 176, 230); correct the parenthetical; the manifest check must fail on missing files.
+
+Bishop required:
+4. SDK private properties: an environment `_CopilotCliBinaryPath` survives (targets lines 85, 99, 179, 233) and is copied (211, 250) with the normal download and checksum running; refusal must cover Copilot* and _Copilot* names in environment and global properties; IntermediateOutputPath / BaseIntermediateOutputPath move the cache.
+5. File list: output gets copilot/copilot.exe from _CopilotCliBinaryPath, copilot-runtime via prebuilds glob, runtime.node and every root/prebuild asset; a full per-RID manifest (no extra, missing or changed file under runtimes/<rid>/native/) is required, not preferred.
+6. Targets description: with CopilotCliBinaryPath set, runtime.node and all root/prebuild assets including copilot-runtime still come from the obj/ cache (lines 201–206, 212, 244–249, 260–264), so the release exception as written controls only the copilot file.
+7. Release exception abuse: global properties (/p:) override target-set values; the exception applies only when the property is not global and equals the release target's computed path, the release target fills the cache from the verified archive, and the full manifest check still runs on release builds.
+8. PreserveNewest leaves tampered files in referencing projects' bin/; verify final runtimes/<rid>/native/ contents in build and publish output, or verify the manifest before launch.
+Placement: after download, wired BeforeTargets on both copy targets.
+Advisory: whether SDK 1.0.29 delivers an unrecognised kind to the handler or fails to deserialize is unverified (WB-036).
+
+Coordinator scoping: the runtime-binary design is WB-024's (and WB-090's) work. The ADR records items 3–8 as factual SDK behaviour plus requirements WB-024 must meet and prove, not as a complete implementation design.
+
+Lockout: Ripley and Kane may not revise #125. Revision assigned to Brett; re-review by Parker and Bishop.
+
+**Scribe note:** Superseded by the re-review of PR #125 at 2ccb170, below, and then by its APPROVE and merge.
+
+### 2026-12-13: Re-review of spec-change PR #126 at 54b411c: Bishop APPROVE, Kane REJECT (two WB-036 items); revision to Lambert
+**By:** Bishop, Kane
+**What:** Re-review of spec-change PR #126 at 54b411c: Bishop APPROVE, Kane REJECT (two WB-036 items); revision to Lambert
+**References:** PR #126, WB-036, WB-024, WB-090
+**Why:** PR #126 at 54b411c (Parker's revision; Ripley locked out).
+
+Bishop APPROVE: all six items fixed; runtime-binary ACs testable and close every route found (verified against SDK 1.0.29 targets); SessionConfigBase.DisabledMcpServers exists; SEC-02 stricter, no SEC weakened. Advisories for WB-024/WB-090: launch-time manifest check is additional, not a replacement; any COPILOT_* env var fails the build (CI runners must not set them); cover resume session config for DisabledMcpServers; manifest must include .copilot-runtime-assets and .copilot-explicit-cli (release and normal manifests differ); environment-driven MSBuild imports can disable the check (threat-model line, WB-090 publish check as backstop); add refusal tests for variables found by the NODE_OPTIONS investigation.
+
+Kane REJECT, two required:
+1. WB-036 unknown-kind AC names the Fixture layer, but only shell and url payloads are captured: make it a CI unit test that builds each SDK 1.0.29 PermissionRequest* type (using the captured shell/url fixtures where they exist) and states how the unrecognised kind is fed to the adapter's mapping.
+2. WB-036 per-kind live AC (edit/write, URL fetch, read; coordinator and member) checks only deny: add an allow-once run per kind showing the side effect happens (file written, local listener hit, read content appears), per 2.15.
+Kane advisories: empty env value must be tested in a child process (empty string deletes in .NET); live MCP-off check needs a positive control (local test MCP server connected in the same run); add a "CI build test" row to 2.15; WB-024 should list the Copilot* names its build tests use; WB-078 checks the marker after the shim exits, with a timeout.
+
+Lockout: Ripley and Parker may not revise #126. Revision assigned to Lambert; re-review by Kane (and Bishop for the changed blocks).
+
+**Scribe note:** Superseded by Kane's re-review at d74f63d, below, and then by Kane's and Bishop's APPROVE at d067adc.
+
+### 2026-12-13: Re-review of PR #125 at 2ccb170: Parker APPROVE, Bishop REJECT (ADR/spec WB-090 mismatch only); revision to Lambert
+**By:** Parker, Bishop
+**What:** Re-review of PR #125 at 2ccb170: Parker APPROVE, Bishop REJECT (ADR/spec WB-090 mismatch only); revision to Lambert
+**References:** #11, PR #125, PR #126, WB-090, WB-046
+**Why:** PR #125 at 2ccb170 (Brett's revision; Ripley and Kane locked out).
+
+Parker APPROVE: hold-time split, ProcessIds evidence and SDK targets facts all fixed and verified line by line; ADR sufficient for WB-012. Advisory: record the member 5-minute hold in WB-046's spec task (being added in #126).
+
+Bishop REJECT, one required: the ADR phase table gives WB-090 requirements 1–6 on publish output, while #126's WB-090 only requires a publish check with no negative test. Fix in lockstep: ADR WB-090 row = requirements 1 and 2 on each RID's publish output plus a CI test that a changed/extra/missing published file fails the publish job, requirements 3–5 inherited from WB-024's targets; #126 WB-090 gains that negative test AC. Every route from Bishop's earlier reviews is closed by requirements 1–6. Advisories: runtime.node is also copied under its own name via the prebuilds glob; IntermediateOutputPath/BaseIntermediateOutputPath as global properties (defence in depth, caught by requirement 1); COPILOT_* variables on CI runners; spell out two checks (before copy, final output); prefer build/publish-time verification over launch-time.
+
+Lockout: Ripley, Kane and Brett may not revise #125. Revision assigned to Lambert (also revising #126); re-review by Bishop.
+
+**Scribe note:** Superseded by Bishop's APPROVE at 0512eff and the merge of PR #125, below.
+
+### 2026-12-13: WB-011 (PR #125) APPROVED and merged; Bishop APPROVE on #126 at d74f63d
+**By:** Bishop, Parker
+**What:** WB-011 (PR #125) APPROVED and merged; Bishop APPROVE on #126 at d74f63d
+**References:** #11, PR #125, PR #126, WB-036, WB-090
+**Why:** PR #125 (ADR-0004, WB-011): Parker APPROVE at 2ccb170; Bishop APPROVE at 0512eff (Lambert's revision aligning the WB-090 row with #126 and naming two separate checks in requirements 2 and 5). CI green on macOS, Windows, Ubuntu. Squash-merged as 0f14183; issue #11 closed; lockout wb-011 cleared.
+
+PR #126 (spec change, runtime): Bishop APPROVE at d74f63d (all changes keep or tighten security; WB-090 negative publish test closes his #125 finding). Advisory: WB-036 says a live check of whether the SDK delivers an unrecognised permission kind to the handler belongs with the live tests, but no task or AC creates it; record it as a follow-up task or RuntimeCapabilities entry. Kane's re-review pending; then Product Owner approval before merge.
+
+### 2026-12-13: REJECT spec-change PR #126 at d74f63d (two items); revision to Brett
+**By:** Kane
+**What:** REJECT spec-change PR #126 at d74f63d (two items); revision to Brett
+**References:** PR #126, WB-036, WB-090
+**Why:** Kane re-review of #126 at d74f63d (Lambert's revision). Prior two items fixed (unknown-kind is a CI unit test; per-kind live tests have deny and allow-once legs). Kane verified by reflection over SDK 1.0.29: the 12 kinds match PermissionRequest's JsonDerivedType list; the base type is public, constructible, UnknownDerivedTypeHandling = FallBackToBaseType.
+
+Required:
+1. WB-036 unknown-kind AC: replace "a live check belongs with the other live tests" (unowned) with a requirement that the CI unit test also deserialises a JSON request with an unrecognised kind through the SDK's own JSON contract, obtains the base PermissionRequest, and feeds it to the adapter's production entry point (shown as unknown, denied). This also closes Bishop's advisory.
+2. WB-090 new AC: name the layer "CI build test" (widen the 2.15 row to cover publish); the observable is the publish-output check step/command exiting non-zero naming the cause against a tampered published runtimes/<rid>/native/ (not "the publish job"); and test the inheritance claim with at least one publish-mode case (a forbidden property or environment variable makes dotnet publish fail naming the cause), or cite a WB-024 test that runs under publish.
+
+Lockout: Ripley, Parker, Lambert may not revise #126. Assigned to Brett; re-review by Kane and Bishop.
+
+**Scribe note:** Superseded by Kane's and Bishop's APPROVE verdicts for PR #126 at d067adc after Brett's revision, below.
+
+### 2026-12-13: Spec-change PR #126 APPROVED by Kane and Bishop at d067adc; awaiting Product Owner approval
+**By:** Kane, Bishop
+**What:** Spec-change PR #126 APPROVED by Kane and Bishop at d067adc; awaiting Product Owner approval
+**References:** PR #126, WB-024, WB-036, WB-046, WB-053, WB-078, WB-090
+**Why:** PR #126 at d067adc (Brett's revision; Ripley, Parker, Lambert locked out). Kane APPROVE: WB-036 unknown kind now a CI unit test through the SDK's own JSON contract and the adapter's production entry point; WB-090 negative test is a CI build test on the check step with a publish-mode inheritance case; 2.15 row widened. Bishop APPROVE: no security gap; consistent with merged ADR-0004 WB-090 row; resolves his earlier advisory. No required changes, no advisories. Lockout spec-runtime cleared. Merge waits for the Product Owner's explicit approval (working agreement 2).
+
+**Scribe note:** The Product Owner approved PR #126 and it was merged as d6bc0c0, below.
+
+### 2026-12-13: WB-012 runtime contract shape: broker required on SessionStartRequest; ApprovalDecision is a two-instance sealed class; NFR-08 enforced inside Core by namespace, not by package absence
+**By:** Parker
+**What:** WB-012 runtime contract shape: broker required on SessionStartRequest; ApprovalDecision is a two-instance sealed class; NFR-08 enforced inside Core by namespace, not by package absence
+**References:** #12, PR #127, WB-012, WB-013, WB-019, WB-024, WB-025, WB-035, WB-036, ADR-0004, Ripley, Kane
+**Why:** From WB-012 (PR #127). Contracts in Workbench.Core.Runtime / .Approvals / .Sessions.
+1. SessionStartRequest has a required IApprovalBroker: no session can start without a broker, so no adapter can fall back to Squad's ApproveAll default. IRuntimeSession gains SessionId (2.10 sketch adjusted as allowed).
+2. ApprovalDecision is a sealed class with a private constructor and exactly two instances (AllowOnce, Deny), not an enum, so no cast or default makes a third decision. ApprovalState (2.9) is separate; every state but Allowed goes to the runtime as Deny.
+3. PermissionKind = the 12 SDK 1.0.29 kinds + Unknown (default 0). FromWireName is exact and case-sensitive; Unknown and undefined values are always denied and never pending in the broker.
+4. Broker cancellation completes as Deny (state Cancelled), not by throwing; the adapter also maps any broker exception to deny. ApprovalRequest has no member field; Sessions attributes via ToolCallId and events.
+5. RuntimeEvent hierarchy is closed; RuntimeEventMap (internal) gives each type its 2.9 entry kind and/or state change; UnmappedRuntimeEvent is the only log-only type; events never cause Starting/Stopping/Stopped. Tests enforce exhaustiveness by reflection.
+6. NFR-08: because WB-024 will add the SDK to Core (adapter in Workbench.Core.Runtime.Copilot), the architecture tests do not assert Core has no SDK package. They assert: no type outside Workbench.Core.Runtime.Copilot exposes a GitHub.Copilot*/Squad.Agents* type in any signature; no .cs under src outside src/Workbench.Core/Runtime/Copilot names those namespaces; no project but Core references those packages. WB-024 must put all SDK code in that namespace and folder.
+7. SessionStatus and TranscriptEntryKind were added as 2.9 vocabulary enums; WB-019 and WB-025 own the models and should reuse them.
+
+**Scribe note:** Item 5 is superseded by Ripley's R1 in the PR #127 review below: UnmappedRuntimeEvent was removed from the hierarchy and the adapter logs unmappable events through its own injected logger.
+
+### 2026-12-13: REJECT PR #127 (WB-012 contracts) at c298b17; revision to Brett
+**By:** Ripley, Kane, Bishop
+**What:** REJECT PR #127 (WB-012 contracts) at c298b17; revision to Brett
+**References:** #12, PR #127, WB-012, ADR-0004
+**Why:** All three reviewers REJECT PR #127 at c298b17 (Parker). Parker locked out; revision assigned to Brett.
+
+Ripley (Lead) required:
+R1. AC "every runtime event maps to a 2.9 entry kind or state change": remove UnmappedRuntimeEvent from the hierarchy and map; the adapter logs unmappable events through its own injected logger (ADR-0004 EventStream row requires only "logged and not shown"). Coordinator ruling: Ripley's fix adopted; Kane considered the exemption acceptable, but removal satisfies both readings and the ADR.
+R2a. PermissionRequested ordering contradicts itself (in Pending vs yielded before RequestAsync): pick one order, e.g. broker registers in Pending before RequestAsync returns its task; adapter calls RequestAsync, yields the event, then awaits. Always-denied kinds never appear in Pending.
+R2b. Cancelled/Expired PermissionResolved are yielded before the terminal event; PermissionResolved moves to Running only from AwaitingApproval with no other pending approval; a Cancelled outcome changes no state (no transition from Stopping other than to Stopped).
+R2c. PermissionRequested for an always-denied kind makes a system entry only, no state change.
+Ripley confirmed: AC "no reference to any SDK package" is satisfied at this PR and Parker's guard approach is correct given spec 2.8; all design choices endorsed; contracts fit both SDK and ACP runtime options.
+
+Bishop required: state in adapter guarantees that the only path to allow is a non-null ApprovalDecision.AllowOnce from RequestAsync followed by a successful PermissionResolved; every other exit (any exception anywhere in the handler, null or faulted result, cancellation) is deny (ADR-0004 HandlerCancellation, threat model T-A1, checklist Sec01_NoCodePathReturnsAllowWithoutBrokerDecision).
+
+Kane required (mutations passed 34/34):
+1. SDK use via <Using Include> in a project or Directory.Build.props, Compile Include from outside src/, attributes and generic constraints escape the guards: scan all MSBuild files repo-wide for SDK <Using> and out-of-src Compile Include, and/or scan method IL outside the adapter for SDK tokens (no new dependency; Roslyn would need a spec change per WA9).
+2. Package check reads only PackageReference in csproj: a conditional PackageReference in Directory.Build.props or GlobalPackageReference escapes; check non-Core projects' lock-file Direct entries (or referenced assemblies).
+3. Committed positive controls for the source regex, package and MSBuild scans.
+
+Advisories: move FromWireName into the Copilot adapter or name it Copilot's; RuntimeCapabilities record equality with a set; ModeSelection has no request field yet; ADR-0004 names WB-023 as RuntimeCapabilities owner (wrong); null broker runtime check; VerifiedPermissionKinds immutable and Unknown-free; SessionStartRequest Agent/Model SEC-11 note; pin entry kind per event; capability default test covers non-bool; align source-scan and signature-scan exemptions.
+
+**Scribe note:** Superseded by the re-review of PR #127 at 0cc70a8, below, and then by its APPROVE and merge at 858732d.
+
+### 2026-12-13: PR #127 at 0cc70a8: Bishop APPROVE, Ripley and Kane REJECT; revision to Lambert with compiled-output guard direction
+**By:** Ripley, Kane, Bishop
+**What:** PR #127 at 0cc70a8: Bishop APPROVE, Ripley and Kane REJECT; revision to Lambert with compiled-output guard direction
+**References:** #12, PR #127, WB-012, WB-019, WB-036, WB-044
+**Why:** PR #127 (WB-012) at 0cc70a8 (Brett's revision; Parker locked out; now Brett locked out too).
+
+Bishop APPROVE: fail-closed exits stated; ordering/termination open no allow path. Advisory for WB-036/WB-044: on any handler failure the adapter withdraws/cancels the broker request so the journal matches what the runtime received.
+
+Ripley REJECT (R1, R2a/b/c fixed). R3: EffectOf fallback admits transitions not in 2.9 (AwaitingInput from Starting/AwaitingApproval; Completed from Starting/AwaitingApproval/AwaitingInput). Restrict AwaitingInput and SessionCompleted to change state only from Running (entry-only elsewhere) and add an exhaustive event x state x pending test that every non-null change is a 2.9 edge. Advisory: "cancelled or expired by the end of the session" wording; end of session yields only Cancelled.
+
+Kane REJECT: m1a/m1b/m2/m2b now caught; new escapes m5 (imported .targets Compile Include resolved against the wrong base dir), m6 (Using Include via $(property) not fail-closed), m7 (dot-directory .props skipped); root cause R4: no compiled scan of Cli/App, and after WB-024 the SDK arrives transitively. Same EffectOf finding as Ripley (R5), with mutations e1/e2 passing.
+
+Coordinator direction for the revision (to end the text-scan arms race): prove the rules on compiled output. (1) Workbench.Cli, Workbench.App and the test assembly reference no SDK assembly (GetReferencedAssemblies), so transitive SDK cannot be used there; (2) Core's actual compile set, read from the built assembly's portable PDB source documents (System.Reflection.Metadata, in-box), contains only files under src/Workbench.Core, and SDK-using source is only under the adapter folder; (3) keep Core IL and signature scans; (4) make the MSBuild Using scan fail closed on $(, @(, %( and scan dot-directories except .git and .claude/worktrees. Positive controls for each.
+
+**Scribe note:** Superseded by the APPROVE verdicts and merge of PR #127 at 858732d, below.
+
+### 2026-12-13: WB-012 (PR #127) APPROVED and merged; WB-013 started (Kane)
+**By:** Ripley, Kane, Bishop
+**What:** WB-012 (PR #127) APPROVED and merged; WB-013 started (Kane)
+**References:** #12, #13, PR #127, WB-012, WB-013
+**Why:** PR #127 at 858732d (Lambert's revision): Ripley APPROVE (R3 fixed, 2.9 edge set exact, Lead review AC met against both runtime options), Kane APPROVE (m0 passes; m1a–m11 and e1–e7 caught; guards fail on stale, missing or mismatched builds; Windows CI exercised), Bishop APPROVE at 0cc70a8 (fail-closed exits), unaffected by the last revision. CI green on three systems. Squash-merged as 5347298; #12 closed; lockout wb-012 cleared.
+
+Advisories carried forward: WB-019/WB-036 surface a pending approval while AwaitingInput and keep AwaitingApproval-with-nothing-pending short; WB-036/WB-044 withdraw the broker request on handler failure so the journal matches the runtime; contributor docs note that compiled-output tests need a full solution build; tighten the obj/ generated-file allowlist to exact names and flag CreateItem/Output ItemName=Compile (defence in depth); move FromWireName into the Copilot adapter or name it Copilot's; ADR-0004 names WB-023 as RuntimeCapabilities owner (WB-012 added it).
+
+WB-013 (#13, owner Kane, go:yes, depends on #12) started.
+
+### 2026-12-13: WB-013: fake runtime lives in tests/Workbench.Tests/Fakes; fake agent is a new test-only project tests/Workbench.FakeAgent with fail-closed guards
+**By:** kane
+**What:** WB-013: fake runtime lives in tests/Workbench.Tests/Fakes; fake agent is a new test-only project tests/Workbench.FakeAgent with fail-closed guards
+**References:** WB-013, #13, PR #128, WB-012, WB-026, WB-035, WB-064
+**Why:** 1. Placement (spec 2.8 "Core tests with the fake runtime"): FakeSessionRuntime, FakeApprovalBroker, ManualTimeProvider, SessionStateTracker, RuntimeEventAssert, ScenarioDriver live in tests/Workbench.Tests/Fakes (namespace Workbench.Tests.Fakes). None of it is product code.
+2. Scenarios are JSON files in tests/Workbench.Tests/Fakes/Scenarios. They are copied to the test output and loaded strictly (unknown fields rejected, step order validated). Each file can carry `run` (how the human plays) and `expect` (event order, states, decisions returned). One theory plays them all.
+3. The fake agent is a new executable project, tests/Workbench.FakeAgent, referenced by Workbench.Tests so its apphost is copied next to the tests. It references nothing. Guard extension: a Rules entry (no Core/App/Cli/Tests, no Avalonia/SDK), plus allow-lists: no reference items in the csproj, an empty lock file, a built dll that references only System.*, and no SDK namespace in Fakes/ or FakeAgent sources.
+4. Process tree kill in FakeAgentProcess is test support only. It uses Process.Kill(entireProcessTree: true) on PIDs we started. The child is reached only through a handle opened while the agent reported it. WB-026 owns the product's tree kill and WB-064 owns orphan reaping. "Gone" is proven by process exit and by EOF on the inherited stdout pipe.
+5. ManualTimeProvider is our own because Microsoft.Extensions.TimeProvider.Testing is not in spec 2.17 (WA9).
+6. The adapter cannot tell Expired from Denied through RequestAsync, so the fake reports a deny that did not come from the end of the session as Denied. Flag for WB-024/WB-035 if Expired must be reported distinctly.
+
+### 2026-12-13: PR #128 (WB-013) at 360b848: Brett APPROVE, Parker REJECT (stop race); revision to Lambert; Expired-vs-Denied contract gap recorded for Ripley
+**By:** Parker, Brett
+**What:** PR #128 (WB-013) at 360b848: Brett APPROVE, Parker REJECT (stop race); revision to Lambert; Expired-vs-Denied contract gap recorded for Ripley
+**References:** #13, PR #128, WB-013, WB-012, WB-045, WB-035
+**Why:** PR #128 (Kane, fake runtime) at 360b848.
+
+Brett APPROVE: FakeAgent wiring, locked restore, no lock drift, tree kill by handle only, CI TRX shows all process tests pass on three OSes, entireProcessTree:false mutation fails 4 tests at the 30 s bound with no hang, guards fail-closed. Advisory: control test should wait briefly before Assert.False(BothEnded.IsCompleted) so the EOF evidence is meaningful.
+
+Parker REJECT, one required: FakeRuntimeSession.StopCoreAsync cancels _approvalsCts before _sessionCts with an await between; a runner parked on a waited approval resumes and can play to SessionCompleted after StopAsync (11/2000 probe runs), violating the IRuntimeSession contract (after stop, Cancelled per pending approval, then end without a terminal event). Fix: stop the runner before releasing handlers (cancel _sessionCts first, or refuse all emits except PermissionResolved once stopped) and add a stop test for a waited approval followed by more steps. Advisories: await the broker with the session token (WaitAsync) inside the existing catch; Cancelled event vs broker-recorded Allowed mismatch on stop (safe, records disagree).
+
+Contract gap (not blocking #128, untracked until now): WB-012's PermissionResolved.Outcome can be Expired, but IApprovalBroker.RequestAsync returns only AllowOnce/Deny, so an adapter cannot distinguish Expired from Denied. Must be resolved before the deny-after timeout (WB-045) lands — options: RequestAsync reports the final ApprovalState, or the adapter reads the outcome back from the broker. Owner: Ripley (contracts), against WB-045/WB-035/WB-024. Needs an issue with PO go:yes.
+
+Lockout: Kane may not revise #128. Assigned to Lambert; re-review by Parker (and Brett for the control-test change).
+
+**Scribe note:** The stop-race REJECT is superseded by Parker's and Brett's APPROVE verdicts and the merge of PR #128 at e5e2cba, below. The Expired-vs-Denied contract gap remains open.
+
+### 2026-12-13: WB-013 (PR #128) APPROVED and merged
+**By:** Parker, Brett
+**What:** WB-013 (PR #128) APPROVED and merged
+**References:** #13, PR #128, WB-013
+**Why:** PR #128 at e5e2cba (Lambert's revision after Parker's REJECT; Kane locked out): Parker APPROVE (stop race gone: 5x5,000 runs per mode clean; token-ignoring broker no longer hangs stop; old code fails all probes), Brett APPROVE (500 ms control wait meaningful, tree kill on every path, CI green on three OSes). Squash-merged as 0342d75; #13 closed; lockout wb-013 cleared.
+Advisory: FakeRuntimeSession doc should say after stop the events are Cancelled resolutions of still-pending requests plus the resolution of any decision already made (Allowed can be yielded if the human decided before the session token was cancelled), or Emit could refuse non-Cancelled resolutions while stopping.
+
+### 2026-12-13: PO approved spec-change PR #126 (runtime decision follow-through); merged as d6bc0c0
+**By:** Coordinator
+**What:** PO approved spec-change PR #126 (runtime decision follow-through); merged as d6bc0c0
+**References:** PR #126, Ripley, #24, #36, #46, #51, #52, #53, #78, #90
+**Why:** On 2026-12-13, Chris Woodruff (Product Owner) wrote "approve PR #126". That is the WA2 sign-off for the spec change covering SEC-02, WB-024, WB-036, WB-046, WB-053, WB-078, WB-090, 5.2 and 2.15. The PR had been approved by Kane and Bishop, CI was green, and it was squash-merged at head d067adc as d6bc0c0. Next step: Ripley updates the bodies of issues #24, #36, #46, #51, #52, #53, #78 and #90 from the merged spec.
+
+### 2026-12-13: PO merged PR #117 (WB-009, Spike C) as d646ad1; issue #9 closed
+**By:** Coordinator
+**What:** PO merged PR #117 (WB-009, Spike C) as d646ad1; issue #9 closed
+**References:** PR #117, #9, WB-009, Ripley, Bishop
+**Why:** On 2026-12-13, Chris Woodruff (Product Owner) accepted and merged PR #117 himself, as commit d646ad1, and issue #9 is closed. Two steps planned for before the merge did not happen:
+- A non-author did not record the H6 result or the "carry Spike C Windows to M5" decision in docs/spikes/spike-c-shell.md and on #9.
+- Ripley and Bishop did not re-review.
+
+On main, the spike doc still says H6 is unproven and does not mention the M5 carry. Follow-up: once the PO gives the H6 outcome, record it and the M5 carry in a docs-only PR from a non-Lambert member, reviewed by Ripley.
+
+**Scribe note:** The follow-up was done in docs-only PR #129, squash-merged as c53fc7b; see the H6 entry below.
+
+### 2026-12-13: PO verified M0 locally on macOS: tests pass, empty app window opens
+**By:** Coordinator
+**What:** PO verified M0 locally on macOS: tests pass, empty app window opens
+**References:** #18, WB-018, docs/dev/setup.md
+**Why:** On 2026-12-13, Chris Woodruff (Product Owner) ran M0 on his own Mac:
+- The prerequisite check passed. The telemetry opt-out variables were then set.
+- The CI test suite passes.
+- Workbench.App opens its empty window.
+
+Before this, the solution would not load. The cause was environmental: the IDE resolved .NET from /usr/local/share/dotnet, which had only SDKs 8.0.427 and 11.0.101, and global.json pins 10.0.4xx. Installing the .NET 10 SDK fixed it, with no repo change. Possible docs follow-up: docs/dev/setup.md could warn that IDEs launched from the Dock use /usr/local/share/dotnet, not a dotnetup or terminal install. This counts as evidence for the WB-018 (#18) exit review, not as the exit sign-off.
+
+### 2026-12-13: Spike C check H6 PASSED on the PO's Mac: an ad-hoc-signed .app delivers macOS notifications once allowed
+**By:** Coordinator
+**What:** Spike C check H6 PASSED on the PO's Mac: an ad-hoc-signed .app delivers macOS notifications once allowed
+**References:** #9, WB-009, PR #117, PR #129, Brett, Parker, Ripley
+**Why:** On 2026-12-13, Chris Woodruff (Product Owner) ran check H6 on his Mac (macOS 27.3, arm64) and reported "H6 passes".
+
+His first run returned authorizationStatus=0 (not determined) and macOS showed no prompt, because the bundle was not registered with Launch Services. After the bundle was ad-hoc signed (make-bundle.sh adhoc) and registered with lsregister -f, the prompt appeared. Once he allowed notifications, banners were delivered.
+
+Consequence: macOS notifications through Avalonia.Labs.Notifications in a .app bundle do not need Developer ID signing. Signing remains required for distribution (2.12 Trust). Developers must register a local bundle with Launch Services before it can ask for permission. H7 (clicking a banner activates the app) has not been reported.
+
+Follow-up: a non-Lambert member records H6 and the Windows-to-M5 carry decision in docs/spikes/spike-c-shell.md and on #9, in a docs-only PR.
+
+Recorded: PR #129 was squash-merged as c53fc7b on 2026-12-13, after Ripley approved head 165f99c, Parker's revision after Brett was locked out.
+
+### 2026-12-13: PR #129 (head 8b6bc5d) REJECT: Spike C H6 doc claims more than the facts, keeps stale H6 text, and its new reproduce step can drop notify un
+**By:** Ripley
+**What:** PR #129 (head 8b6bc5d) REJECT: Spike C H6 doc claims more than the facts, keeps stale H6 text, and its new reproduce step can drop notify un
+**References:** PR #129, #9, #117, WB-009, Brett, docs/spikes/spike-c-shell.md
+**Why:** Verdict: REJECT. Reviewed PR #129 (Brett, head 8b6bc5dcc91661f64b57ff230e058aba80aeffb1), docs/spikes/spike-c-shell.md only. Scope is fine: no other file changed, and it says "Refs #9", which is correct for a closed issue. What is right: the H6 pass on 2026-12-13 on macOS 27.3 arm64, the first attempt's log values (authorizationStatus=0, granted=False, UNErrorDomain code=1, no prompt, no Settings entry, bundle id found), the second attempt (adhoc plus lsregister -f, then the prompt, allow, banners), H7 still open, Windows carried to M5 (section note and H9 row), and Developer ID still required for distribution under 2.12 Trust.
+
+Required changes:
+1. Claims beyond the facts about the backend. Nothing in the doc says which backend produced the banners is unknown. Summary row "macOS notification approach" (line 18) and Recommendation 2 (line 196) put "Avalonia.Labs.Notifications ... inside a .app bundle" next to "H6 passed ... delivers notifications". That reads as Labs being proven to deliver. The "H6 result" section must state that the backend is unknown (H6 sent both notify un and notify labs), and the Labs recommendation must not cite H6 as proof that Labs delivers.
+2. Claim beyond the facts about System Settings. "The System Settings > Notifications entry appears only after that first request" (line 166, and again in the paragraph at line 189) is not an accepted fact. The accepted fact is only that the app asks for permission when it receives notify un. Remove the sentence or reword it to state only what was observed.
+3. The H6 check row (line 151) contradicts the new facts. It still says to click Allow first and then send notify un and notify labs, but the prompt appears only after notify un. Its expected result also still says "This decides whether macOS notifications work without Developer ID signing". Fix the order to: notify un, then Allow, then send again. Also mark the row as passed or point to the H6 result.
+4. The osascript stopgap line is now misleading. Line 94 says "Use it only as a stopgap if H6 fails and signing is not yet available". H6 passed, so the condition can no longer happen, and with the summary row (line 18, "only as a stopgap") it suggests a live fallback plan. Reword both to say it is not needed now that H6 passed, or mark them as superseded.
+5. The new reproduce step is racy. `echo "notify un" >> /tmp/spikec.ctl` comes right after `open -n`, but `open` returns before the app starts polling. Control.Start (App.cs:44, after the window, tray and Notifiers init) sets the read offset to the current file length (Control.cs:22). A line written before that point is skipped silently, so the step can fail to trigger the prompt. Add a wait, for example until /tmp/spikec.log contains "control channel polling", before sending notify un.
+
+Advisory (not part of the verdict): line 159 says "his Mac". The facts do not state this, so "the Product Owner's Mac" is safer. The headline "Developer ID signing is not." at line 20 is qualified in the same cell, but it would read better as "not for notifications".
+
+**Scribe note:** Superseded by Ripley's APPROVE of PR #129 at 165f99c, below, and its merge as c53fc7b.
+
+### 2026-12-13: PR #129 head 165f99c (Spike C H6 result doc): APPROVE
+**By:** Ripley
+**What:** PR #129 head 165f99c (Spike C H6 result doc): APPROVE
+**References:** PR #129, Parker, WB-009, Spike C
+**Why:** Re-review of PR #129 at 165f99c2c48f1577d2130c3d209ebe123f611a6c (previous rejection at 8b6bc5d). Only docs/spikes/spike-c-shell.md changed (PR file list and compare 8b6bc5d...165f99c).
+
+All five rejection reasons are resolved:
+1. Labs overclaim: the doc now says which backend delivered is unknown and calls Labs delivery on macOS "unproven". It says this in the summary row (l.18), the "What this shows" section (l.92), macOS rec 1 and 4 (l.98, l.101), the H6 result (l.166) and Recommendation 2 (l.202). Each place says a labs-only test must confirm Labs.
+2. The "Settings entry appears only after the first request" claim is removed from the H6 result and the reproduce prose. Line 92 ("created a settings entry") and line 172 (the leftover entry) describe the original spike run, not H6. Leaving them is acceptable.
+3. The H6 check row now has the right order (lsregister, launch, notify un, Allow, then notify un and notify labs) and is marked Passed on 2026-12-13.
+4. The osascript stopgap is marked superseded because H6 passed (l.18, l.94).
+5. The control-channel race is fixed. Both launches are followed by `until grep -q "control channel polling" /tmp/spikec.log`. Control.Start creates the file if it is missing, sets the offset to the current length, starts the timer, and only then calls Log.Write("control channel polling {path}"). Log.Init runs in Program before App, and Log.Write appends with File.AppendAllText, with a timestamp prefix, so a substring grep matches. The wait string is correct and the offset is already set when it appears. The `rm -f /tmp/spikec.log` before each launch is correct because Log appends; without it the second wait would match the first run's line.
+
+Advisories: "his Mac" is now "the Product Owner's Mac". The signing headline now says signing is "required for distribution, not for notifications", which matches the facts.
+
+No new claim goes beyond the accepted facts: H6 passed on 2026-12-13 on macOS 27.3 arm64; first attempt status 0, granted=False, code=1; backend unknown; permission asked only on notify un; H7 still open; Windows carried to M5; Developer ID needed for distribution.
+
+No changes required. No new advisories.
+
 ## Governance
 
 - All meaningful changes require team consensus
