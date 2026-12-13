@@ -33,7 +33,7 @@ The status of each record matches the Status column of section 2.4.
 |---|---|---|
 | Decided | Section 2.4 says "Decided by owner" or "Decided in this spec". The record quotes which | A `spec-change` pull request |
 | Assumed | A default chosen so the backlog could be written | WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)): the Product Owner confirms or changes it, and the record becomes "decided" with the Product Owner named |
-| Pending | Waiting on spike results. Only D4 has this status ("Pending spikes, see 2.13") | WB-011 ([#11](https://github.com/cwoodruff/squad-workbench/issues/11)) applies the decision rule in section 2.13 and marks the record "decided" |
+| Pending | Waiting on spike results. Only D4 had this status ("Pending spikes, see 2.13"); WB-011 decided it | WB-011 ([#11](https://github.com/cwoodruff/squad-workbench/issues/11)) applies the decision rule in section 2.13 and marks the record "decided" |
 | Superseded | Replaced by a later record | Not used yet |
 
 ## Index
@@ -43,7 +43,7 @@ The status of each record matches the Status column of section 2.4.
 | [ADR-0001](0001-ui-framework.md) | D1 UI framework | Decided (by owner) |
 | [ADR-0002](0002-target-framework.md) | D2 Target framework | Decided (in this spec) |
 | [ADR-0003](0003-platforms-and-tiers.md) | D3 Platforms and tiers | Assumed |
-| [ADR-0004](0004-agent-runtime.md) | D4 Agent runtime | Pending spikes |
+| [ADR-0004](0004-agent-runtime.md) | D4 Agent runtime | Decided (by WB-011: Option 1, Copilot SDK through `Squad.Agents.AI`, bundled runtime only) |
 | [ADR-0005](0005-hosts.md) | D5 Hosts | Assumed |
 | [ADR-0006](0006-distribution.md) | D6 Distribution | Assumed |
 | [ADR-0007](0007-license.md) | D7 License | Assumed |
