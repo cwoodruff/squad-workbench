@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Workbench.Core.Journal;
 using Workbench.Core.Sessions;
 
 namespace Workbench.Tests.Journal;
@@ -11,11 +12,21 @@ namespace Workbench.Tests.Journal;
 /// so the kill lands while it is writing, not between test steps (M1 design review R10).
 /// </summary>
 /// <remarks>
+/// <para>
 /// The writer hands each line to the operating system in one unbuffered write, and a kill does not
 /// split a write that is already in the kernel: in local runs (macOS, 20 kills of a writer of 64 KB
 /// lines) the file always ended on a line feed. A cut line needs a crash below the process, such as
 /// power loss, so that case is proven separately by cutting a real journal at every byte of its
 /// last line (<see cref="JournalReaderTests.ALastLineCutAtAnyByteReadsBackWithoutErrorAndLosesOnlyThatLine"/>).
+/// </para>
+/// <para>
+/// The writer stops after <see cref="MaxEntries"/> entries and waits for the kill. Unbounded, a
+/// writer of 64 KB entries passes <see cref="JournalFormat.MaxJournalBytes"/> in well under a
+/// second (about 430 MB a second measured locally), so a test host slow to send the kill (a loaded
+/// machine, a full test run) left a journal the reader rightly refused as too large. The budget
+/// keeps every valid run under half that limit. A kill that arrives after the budget is spent
+/// lands on a writer that has stopped mid-session, which is still a crashed session.
+/// </para>
 /// </remarks>
 public sealed class JournalCrashTests : IDisposable
 {
@@ -38,23 +49,27 @@ public sealed class JournalCrashTests : IDisposable
     public async Task KillingTheWriterMidWriteLeavesAJournalThatReadsBackWithoutError(int textChars, int entriesBeforeKill)
     {
         var id = SessionId.New();
+        var maxEntries = MaxEntries(textChars);
+        Assert.InRange(entriesBeforeKill, 1, maxEntries - 1);
         long lastReported = -1;
         var enoughWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        using (var writer = StartWriter(id, textChars))
+        using (var writer = StartWriter(id, textChars, maxEntries))
         {
             try
             {
                 // Drain the writer's output the whole time, so it never waits on a full pipe and is
-                // killed while it writes the journal, not while it reports.
+                // killed while it writes the journal, not while it reports. The kill is sent from
+                // here, as soon as the line is read, so no further thread-pool hop delays it.
                 var drain = Task.Run(
                     async () =>
                     {
                         while (await writer.StandardOutput.ReadLineAsync(CancellationToken.None) is { } line)
                         {
                             Volatile.Write(ref lastReported, long.Parse(line, NumberStyles.None, CultureInfo.InvariantCulture));
-                            if (lastReported >= entriesBeforeKill)
+                            if (lastReported >= entriesBeforeKill && !enoughWritten.Task.IsCompleted)
                             {
+                                writer.Kill(entireProcessTree: true);
                                 enoughWritten.TrySetResult();
                             }
                         }
@@ -64,7 +79,6 @@ public sealed class JournalCrashTests : IDisposable
                     CancellationToken.None);
 
                 await enoughWritten.Task.WaitAsync(Bound, Ct);
-                writer.Kill(entireProcessTree: true);
                 await writer.WaitForExitAsync(Ct).WaitAsync(Bound, Ct);
                 await drain.WaitAsync(Bound, Ct);
             }
@@ -82,7 +96,7 @@ public sealed class JournalCrashTests : IDisposable
         Assert.Equal(id, journal.Header.SessionId);
         Assert.Null(journal.End);
         Assert.Equal(SessionStatus.Running, journal.LastStatus);
-        Assert.InRange(journal.Entries.Count, lastReported + 1, long.MaxValue);
+        Assert.InRange(journal.Entries.Count, lastReported + 1, maxEntries);
         for (var sequence = 0; sequence < journal.Entries.Count; sequence++)
         {
             var entry = journal.Entries[sequence];
@@ -95,11 +109,18 @@ public sealed class JournalCrashTests : IDisposable
         Assert.Equal(id, record.SessionId);
     }
 
+    /// <summary>
+    /// How many entries of <paramref name="textChars"/> characters the writer may append: as many as
+    /// fit in half of <see cref="JournalFormat.MaxJournalBytes"/>, counting each record at its text
+    /// plus 1 KB, far more than its JSON framing, escapes and line feed take.
+    /// </summary>
+    private static long MaxEntries(int textChars) => JournalFormat.MaxJournalBytes / 2 / (textChars + 1024L);
+
     /// <summary>The text tests/Workbench.JournalWriter writes for entry <paramref name="sequence"/>.</summary>
     private static string EntryText(long sequence, int textChars) =>
         string.Create(CultureInfo.InvariantCulture, $"entry {sequence} \"é\\ ") + new string('x', textChars);
 
-    private Process StartWriter(SessionId id, int textChars)
+    private Process StartWriter(SessionId id, int textChars, long maxEntries)
     {
         var path = Path.Combine(
             AppContext.BaseDirectory,
@@ -115,6 +136,7 @@ public sealed class JournalCrashTests : IDisposable
         startInfo.ArgumentList.Add(_root.Root);
         startInfo.ArgumentList.Add(id.Value.ToString("D"));
         startInfo.ArgumentList.Add(textChars.ToString(CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(maxEntries.ToString(CultureInfo.InvariantCulture));
 
         return Process.Start(startInfo) ?? throw new InvalidOperationException("The journal writer did not start.");
     }
