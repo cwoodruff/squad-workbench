@@ -23,6 +23,11 @@
       so the process tree tests can start it. Its code is not used from the test assembly.
     -->
     <ProjectReference Include="..\Workbench.FakeAgent\Workbench.FakeAgent.csproj" />
+    <!--
+      Test support (WB-022): the journal writer the crash test kills mid-write, built and copied
+      next to the tests in the same way. Its code is not used from the test assembly.
+    -->
+    <ProjectReference Include="..\Workbench.JournalWriter\Workbench.JournalWriter.csproj" />
   </ItemGroup>
 
   <!-- Fake runtime scenarios are data (WB-013): copied next to the test assembly and loaded at run time. -->

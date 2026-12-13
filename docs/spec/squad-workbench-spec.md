@@ -765,17 +765,17 @@ Eight milestones. Each ends with an exit review issue owned by the Product Owner
 
 | Milestone | Release | Issues | Human-owned | Conditional |
 |---|---|---|---|---|
-| M0 Foundations and spikes | v0.1.0 | 18 | 3 | 2 |
-| M1 Walking skeleton | v0.1.0 | 18 | 1 | 0 |
+| M0 Foundations and spikes | v0.1.0 | 18 | 2 | 2 |
+| M1 Walking skeleton | v0.1.0 | 20 | 2 | 0 |
 | M2 Approvals | v0.1.0 | 14 | 1 | 1 |
 | M3 Squad tab and health | v0.1.0 | 14 | 1 | 1 |
 | M4 Daily-driver hardening on macOS | v0.1.0 | 15 | 2 | 1 |
 | M5 Windows and Linux pass | v0.2.0 | 12 | 1 | 0 |
 | M6 Packaging and distribution | v0.3.0 | 11 | 1 | 2 |
 | M7 Optional | backlog | 8 | 0 | 0 |
-| Total | | 110 | 10 | 7 |
+| Total | | 112 | 10 | 7 |
 
-The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap (WB-012b and WB-024b in M1, by the Product Owner's rulings of 2026-12-13). The check in section 1.9 compares it with every issue in each milestone, whenever it was created.
+The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap: WB-012b and WB-024b in M1 (the Product Owner's rulings of 2026-12-13), WB-012c in M1 (the Product Owner's decision of 2026-12-13), and WB-015b in M0, the checklist fix opened as #119 during M0. WB-017 is counted in M1, where the Product Owner moved it on 2026-12-13. The check in section 1.9 compares it with every issue in each milestone, whenever it was created, with no exclusions.
 
 ## 3.4 Dependency rules
 
@@ -1187,6 +1187,33 @@ The app starts agents that run commands and reads files chosen by repository con
 - [ ] The threat model names what is out of scope and why
 - [ ] The Lead and the Product Owner have read it
 
+### [WB-015b] Fix SEC-05 and SEC-07 rows in the security checklist
+
+- Milestone: M0 Foundations and spikes
+- Issue: #119 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:docs`, `priority:p2`, `release:v0.1.0`, `area:security`, `area:docs`
+- Owner role: security
+- Depends on: WB-015
+- Spec refs: 2.7, SEC-05, SEC-07
+
+**Context**
+
+Bishop's triage of four automated review comments on PR #111 (WB-015) found real gaps in `docs/security/checklist.md` and one wording issue in `docs/security/threat-model.md`. The Product Owner approved fixing them on 2026-12-12 (see `.squad/decisions.md`).
+
+**Tasks**
+
+- [ ] SEC-05: make WB-049 the M3 owning issue with `Sec05_OnlyShimPresent_ReportsUnavailable` as the owning test, move WB-078's `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect` to "Also covered by" as the M5 follow-up, and update the SEC-05 detail header, so WB-061's review no longer depends on an M5 test
+- [ ] SEC-05: add a control run to the WB-078 attack test that proves the fixture really triggers the injection when executed directly through `cmd.exe`
+- [ ] SEC-07: add proposed rows for symlinked `config.json` (WB-051) and symlinked `squad.agent.md` / `team.md` (WB-052) refused before open, add WB-051 and WB-052 to "Also covered by", and update the gaps section to point at the spec-change that adds the criteria
+- [ ] threat-model.md: reword the batch-file injection sentence so it states the unquoted-command-line prerequisite, keeping the `[Inferred]` label
+
+**Acceptance criteria**
+
+- [ ] WB-061's SEC-05 row can pass at M3 without any M5 issue
+- [ ] Every Squad-tab file read has a SEC-07 test row
+- [ ] The SEC-05 attack test is shown to be a real attack by its control run
+- [ ] No other checklist row changes meaning
+
 ### [WB-016] Add license, notice, contribution and security files
 
 - Milestone: M0 Foundations and spikes
@@ -1212,29 +1239,6 @@ The repository needs its legal and process files before code lands.
 - [ ] All five files exist and agree with the specification
 - [ ] The pull request template is applied to new pull requests
 - [ ] The README does not claim any feature that does not exist yet
-
-### [WB-017] Product Owner: tell the squad-hub maintainer and report the health bug
-
-- Milestone: M0 Foundations and spikes
-- Labels: `type:chore`, `priority:p2`, `release:v0.1.0`, `area:docs`, `human`
-- Owner role: human
-- Depends on: none
-- Spec refs: 2.2, 2.4
-
-**Context**
-
-Squad-Workbench reuses squad-hub ideas. Decision D12 says the maintainer is told, and squad-hub has a confirmed bug with Squad 2.0 health output that is worth reporting either way.
-
-**Tasks**
-
-- [ ] Open an issue on `swigerb/squad-hub` describing that its health parser rejects reports containing `info` or `warn` statuses from Squad 2.0
-- [ ] Tell the maintainer about Squad-Workbench and that it is an independent project
-- [ ] Record the link to the upstream issue in the D12 record
-
-**Acceptance criteria**
-
-- [ ] The upstream issue exists and is linked from the D12 record
-- [ ] The maintainer has been told about the project
 
 ### [WB-018] Milestone M0 exit review
 
@@ -1425,6 +1429,52 @@ The fail-closed rules do not change. The only path to allow is still a non-null 
 - [ ] A test shows a result with `State` `Allowed` but `Decision` `Deny`, a null result, and a null `Decision` are each treated as deny by the fake adapter path
 - [ ] No other behaviour of `IApprovalBroker` changes: `Pending`, `Decide` and the ordering guarantees keep their existing tests
 - [ ] Kane and Bishop have reviewed the change
+
+### [WB-012c] Allow named BCL source generators in Core's compile-set guard
+
+- Milestone: M1 Walking skeleton
+- Issue: #140 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:chore`, `priority:p2`, `release:v0.1.0`, `area:core`, `area:security`
+- Owner role: tester
+- Reviewer: Ripley (lead) and Bishop (security)
+- Depends on: WB-012
+- Related: WB-020, WB-021, WB-090 must not decide on trimming before this issue lands
+- Spec refs: 2.15, 2.17
+
+**Context**
+
+Opened by the Product Owner's decision of 2026-12-13, following the Lead's rulings on PR #135 (WB-021, Q3) and PR #136 (WB-020, Q1). Core's compile-set guard (`CompileSetViolations` in `tests/Workbench.Tests/Architecture/ProjectDependencyTests.CompiledOutput.cs`, added by WB-012) reads the source documents in Core's portable PDB and allows a document under `obj/` only when it is one of the build's generated files named in `GeneratedBuildFileSuffixes`. A Roslyn source generator's output is therefore a violation, so Core cannot use `[GeneratedRegex]`, a source-generated `JsonSerializerContext` or `[LoggerMessage]`.
+
+This issue allow-lists exactly three first-party generators. None of them is a new dependency under the 2.17 package rules (team working agreement WA9): the Regex and System.Text.Json generators ship in the targeting pack, and the logging generator ships in `Microsoft.Extensions.Logging.Abstractions`, which WB-020 and WB-021 add to Core (both allowed by the 2.17 Hosting row).
+
+| Generator assembly | Used by |
+|---|---|
+| `System.Text.RegularExpressions.Generator` | `[GeneratedRegex]` |
+| `System.Text.Json.SourceGeneration` | `JsonSerializerContext` subclasses |
+| `Microsoft.Extensions.Logging.Generators` | `[LoggerMessage]` |
+
+Allow-listing a generator does not exempt its output from the guard's other rules. Generated documents still go through the SDK-namespace scan and the checksum check, so a generator cannot be used to bring SDK text into Core outside `src/Workbench.Core/Runtime/Copilot`.
+
+Until this lands, the workarounds already merged or in review stay: run-time `Regex` in WB-021 and the reflection-based System.Text.Json serializer in WB-020. Moving `SettingsJsonContext` (WB-020) and the WB-021 regexes to the generators is optional later work and is **not** in this issue. The issue does not block M1, but it must land before WB-090 decides on trimming.
+
+**Tasks**
+
+- [ ] In `CompileSetViolations`, admit a document under Core's `obj/` when its path in Core's PDB contains the generator path the compiler gives generated documents (`<generator assembly>/<generator type>/<hint name>`) for one of the three generators above, and for no other. Match on the whole path segments, not on a substring of the file name
+- [ ] Keep the checksum check and the SDK-namespace scan applied to every admitted generated document, exactly as for hand-written files
+- [ ] Record the allow-list in one place in the test file, with a comment naming the package or targeting pack each generator ships in
+- [ ] Add compile-set test cases (in the style of `CompileSetCheckFlagsOutsideFilesAndSdkTextOutsideTheAdapter`) for an allowed generator's document, an unknown generator's document, an allowed generator's document whose text names an SDK namespace, and an allowed generator's document whose text no longer matches its hash
+- [ ] Update the guard's remarks to describe the allow-list
+
+**Acceptance criteria**
+
+- [ ] A document from each of the three allowed generators passes the compile-set check, proven by a test case per generator
+- [ ] Positive control: a generated document from a generator not on the list still fails, and the violation names its path
+- [ ] A document from an allowed generator whose text names an SDK namespace still fails the SDK-namespace scan
+- [ ] A document from an allowed generator whose text does not match its recorded SHA-256 still fails the checksum check
+- [ ] A file in `obj/` that only imitates a generator path in its file name, without the generator path segments, still fails
+- [ ] `CoreCompilesOnlyItsOwnSourcesAndOnlyTheAdapterNamesTheSdk` still passes on the real build, and no other rule of the guard changes meaning
+- [ ] No production code changes in this issue
+- [ ] Ripley and Bishop have reviewed the change
 
 ### [WB-024] Copilot adapter: start a session with a prompt
 
@@ -1753,6 +1803,29 @@ Where the user watches a session work.
 - [ ] A 50,000 entry transcript scrolls without visible stutter on macOS
 - [ ] Text containing markup characters is shown literally, proven by a headless test
 - [ ] Stop ends the session and the screen shows the final state
+
+### [WB-017] Product Owner: tell the squad-hub maintainer and report the health bug
+
+- Milestone: M1 Walking skeleton
+- Labels: `type:chore`, `priority:p2`, `release:v0.1.0`, `area:docs`, `human`
+- Owner role: human
+- Depends on: none
+- Spec refs: 2.2, 2.4
+
+**Context**
+
+Squad-Workbench reuses squad-hub ideas. Decision D12 says the maintainer is told, and squad-hub has a confirmed bug with Squad 2.0 health output that is worth reporting either way.
+
+**Tasks**
+
+- [ ] Open an issue on `swigerb/squad-hub` describing that its health parser rejects reports containing `info` or `warn` statuses from Squad 2.0
+- [ ] Tell the maintainer about Squad-Workbench and that it is an independent project
+- [ ] Record the link to the upstream issue in the D12 record
+
+**Acceptance criteria**
+
+- [ ] The upstream issue exists and is linked from the D12 record
+- [ ] The maintainer has been told about the project
 
 ### [WB-034] Milestone M1 exit review
 

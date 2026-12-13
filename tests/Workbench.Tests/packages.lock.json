@@ -243,6 +243,12 @@
       "workbench.fakeagent": {
         "type": "Project"
       },
+      "workbench.journalwriter": {
+        "type": "Project",
+        "dependencies": {
+          "Workbench.Core": "[0.1.0-dev, )"
+        }
+      },
       "GitHub.Copilot.SDK": {
         "type": "CentralTransitive",
         "requested": "[1.0.29, 1.0.29]",

@@ -2,7 +2,7 @@
 
 Generated during bootstrap from `docs/spec/squad-workbench-spec.md`, Part 4.
 
-WB-N is issue #N for every bootstrap item. Items added later with a suffix do not follow that rule: WB-012b is #133 and WB-024b is #132 (Product Owner rulings S1 and S4 on the M1 design review, 2026-12-13).
+WB-N is issue #N for every bootstrap item. Items added later with a suffix do not follow that rule: WB-012b is #133 and WB-024b is #132 (Product Owner rulings S1 and S4 on the M1 design review, 2026-12-13), WB-012c is #140 (Product Owner decision, 2026-12-13), and WB-015b is #119 (the M0 checklist fix, given a spec block later so the section 1.9 count stays exact). WB-017 (#17) moved from M0 to M1 by Product Owner decision on 2026-12-13.
 
 | ID | Issue number | Title | Milestone | Owner role | Team member |
 |---|---|---|---|---|---|
@@ -21,8 +21,8 @@ WB-N is issue #N for every bootstrap item. Items added later with a suffix do no
 | WB-013 | #13 | Build the fake runtime and scenario scripts for tests | M0 Foundations and spikes | tester | Kane |
 | WB-014 | #14 | Capture real fixtures from Squad 2.0 projects | M0 Foundations and spikes | tester | Kane |
 | WB-015 | #15 | Write the threat model and the security test checklist | M0 Foundations and spikes | security | Bishop |
+| WB-015b | #119 | Fix SEC-05 and SEC-07 rows in the security checklist | M0 Foundations and spikes | security | Bishop |
 | WB-016 | #16 | Add license, notice, contribution and security files | M0 Foundations and spikes | docs | Ripley |
-| WB-017 | #17 | Product Owner: tell the squad-hub maintainer and report the health bug | M0 Foundations and spikes | human | Chris Woodruff |
 | WB-018 | #18 | Milestone M0 exit review | M0 Foundations and spikes | human | Chris Woodruff |
 | WB-019 | #19 | Implement the session domain model and state machine | M1 Walking skeleton | core | Parker |
 | WB-020 | #20 | Implement the per-user settings store | M1 Walking skeleton | core | Parker |
@@ -30,6 +30,7 @@ WB-N is issue #N for every bootstrap item. Items added later with a suffix do no
 | WB-022 | #22 | Implement the journal: session events and child process records | M1 Walking skeleton | core | Parker |
 | WB-023 | #23 | Detect Squad projects, repository roots and the agent to request | M1 Walking skeleton | core | Parker |
 | WB-012b | #133 | Approval broker: RequestAsync returns ApprovalResolution(Decision, State) | M1 Walking skeleton | core | Parker |
+| WB-012c | #140 | Allow named BCL source generators in Core's compile-set guard | M1 Walking skeleton | tester | Kane |
 | WB-024 | #24 | Copilot adapter: start a session with a prompt | M1 Walking skeleton | core | Parker |
 | WB-024b | #132 | Runtime binary integrity: per-RID manifest, refused build inputs and CI build tests | M1 Walking skeleton | platform | Brett |
 | WB-025 | #25 | Map runtime events to transcript entries with a bounded buffer | M1 Walking skeleton | core | Parker |
@@ -41,6 +42,7 @@ WB-N is issue #N for every bootstrap item. Items added later with a suffix do no
 | WB-031 | #31 | Build the Sessions screen | M1 Walking skeleton | ui | Lambert |
 | WB-032 | #32 | Build the New session flow | M1 Walking skeleton | ui | Lambert |
 | WB-033 | #33 | Build the session detail screen with a live transcript | M1 Walking skeleton | ui | Lambert |
+| WB-017 | #17 | Product Owner: tell the squad-hub maintainer and report the health bug | M1 Walking skeleton | human | Chris Woodruff |
 | WB-034 | #34 | Milestone M1 exit review | M1 Walking skeleton | human | Chris Woodruff |
 | WB-035 | #35 | Implement the approval domain and broker | M2 Approvals | core | Parker |
 | WB-036 | #36 | Copilot adapter: route permission requests to the approval broker | M2 Approvals | core | Parker |
