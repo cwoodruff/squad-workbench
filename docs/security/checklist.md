@@ -18,7 +18,7 @@
 | Requirement | Threats | Test that will prove it | Layer (2.15) | Owning issue | Also covered by | Status |
 |---|---|---|---|---|---|---|
 | SEC-01 Never approve on its own | T-A1, T-A6 | `Sec01_PendingApproval_NeverAllowedWithoutDecision` (waits, then asserts still pending) | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-036, WB-040, WB-044, WB-045, WB-046, WB-007; review WB-047 | Not started |
-| SEC-02 No permission-opening flags | T-A2, T-R6 | `Sec02_LaunchArguments_ContainNoPermissionOpeningFlag` (the stripping test is superseded pending WB-011, see [gaps](#gaps)) | Unit | WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | WB-036, WB-007; review WB-047 | Not started |
+| SEC-02 No permission-opening flags | T-A2, T-R6 | `Sec02_LaunchArguments_ContainNoPermissionOpeningFlag` and `Sec02_FlagAddedByDependency_IsStripped` | Unit | WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | WB-036, WB-007; review WB-047 | Not started |
 | SEC-03 Never allowed by timeout | T-A3 | `Sec03_PendingApproval_NeverResolvesToAllowed_WithoutDecision` (waits, then asserts not allowed) | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-045 (`Sec03_UnansweredApproval_StaysPending_WithControlledClock`, `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed`); review WB-047 | Not started |
 | SEC-04 No shell, argument list, absolute path | T-P1, T-P2, T-P7, T-R9 | `Sec04_ArgumentWithShellMetacharacters_ArrivesLiterally_NoSideEffect` and `Sec04_Locator_ResolvesAbsolutePath_IgnoresWorkingDirectory` | Core integration | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | WB-024, WB-078; review WB-061 | Not started |
 | SEC-05 No `.cmd`/`.bat` through `cmd.exe` on Windows | T-P3 | `Sec05_OnlyShimPresent_ReportsUnavailable` (M3 rule: a shim is never executed) | Core integration, Windows CI | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | WB-078 (M5 follow-up: `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect` on `windows-latest`, with a control run); review WB-061 | Not started |
@@ -58,7 +58,7 @@ Owning issue: WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/
 | Test | Proves | Issue | Source |
 |---|---|---|---|
 | `Sec02_LaunchArguments_ContainNoPermissionOpeningFlag`: inspect the launch arguments and fail on any of `--allow-all`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls`, `--yolo` (5.3) | The adapter never passes them | WB-024 | From AC |
-| `Sec02_FlagAddedByDependency_IsStripped`: simulate a dependency that adds `--allow-all` (as `Squad.Agents.AI` does when no permission flag was passed, 2.13) and assert it is removed before launch. Cannot work as written: Spike A ([spike-a-sdk-approvals.md](../spikes/spike-a-sdk-approvals.md)) showed that `Squad.Agents.AI` 2.0.0 restores `--allow-all` after the host removes it, so a host cannot strip it. On that route the control is to never set `SquadAgentOptions.CliPath` and to refuse to start when `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is set. The test that replaces this row waits for WB-011's runtime decision (see [gaps](#gaps)) | "Removes them if a dependency adds them" | WB-024 | Proposed: superseded pending WB-011 |
+| `Sec02_FlagAddedByDependency_IsStripped`: simulate a dependency that adds `--allow-all` (as `Squad.Agents.AI` does when no permission flag was passed, 2.13) and assert it is removed before launch | "Removes them if a dependency adds them" | WB-024 | Proposed (task in WB-024) |
 | `Sec02_AgentOrModelNameShapedLikeFlag_IsRejected`: an agent named `--allow-all` never reaches the argument list | Repository text cannot smuggle a flag | WB-023 / WB-024 | Proposed (follows from SEC-11) |
 | Spike record: no permission-opening flag was used in any run | Baseline for the runtime decision | WB-007 ([#7](https://github.com/cwoodruff/squad-workbench/issues/7)) | From AC |
 
@@ -96,13 +96,13 @@ Owning issue: WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/
 
 | Test | Proves | Issue | Source |
 |---|---|---|---|
-| `Sec05_OnlyShimPresent_ReportsUnavailable`: on Windows with only `squad.cmd` on `PATH`, the result is "unavailable" with a reason and nothing is executed | The M3 rule: no shim reaches `cmd.exe` | WB-049 | From AC |
+| `Sec05_OnlyShimPresent_ReportsUnavailable`: on Windows with only a fake `squad.cmd` on `PATH`, where the fake `squad.cmd` writes a marker file if it runs, the result is "unavailable" with a reason and the marker file does not exist | The M3 rule: no shim reaches `cmd.exe` | WB-049 | From AC |
 
 Also covered by WB-078 (M5 follow-up):
 
 | Test | Proves | Issue | Source |
 |---|---|---|---|
-| `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect`: on `windows-latest`, a `PATH` directory whose name contains command separators holds the shim; run health and assert the marker the injected command would create does not exist. **Control run** in the same test, before the real run: execute the same shim from the same directory directly through `cmd.exe /c` and assert the marker **is** created, then delete it. If the control run does not create the marker, the test fails, because the fixture is not a real attack and a "no side effect" result would prove nothing | The attack from 2.20 does not work, and the fixture is shown to be a real attack | WB-078 | From AC (control run proposed, see gaps) |
+| `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect`: on `windows-latest`, a `PATH` directory whose name contains command separators holds the shim; run health and assert the marker the injected command would create does not exist. **Control run** (proposed, not in WB-078's AC, see [gaps](#gaps)) in the same test, before the real run: start the same shim from the same `PATH` directory the way a caller that applies only SEC-04 would, with `ProcessStartInfo` where `FileName` is the absolute shim path, the arguments go through `ArgumentList`, and `UseShellExecute = false`. Windows runs a `.cmd` or `.bat` started this way through `cmd.exe /c`. Assert the marker file **is** created, then delete it. If the control run does not create the marker, the test fails, because the fixture is not a real attack and a "no side effect" result would prove nothing. The injected payload never appears unquoted on any command line the test itself builds, so the only route by which it can reach `cmd.exe` is the shim's directory name, as in the attack | The attack from 2.20 does not work, and the fixture is shown to be a real attack | WB-078 | From AC (control run proposed, see gaps) |
 | `Sec05_NpmInstall_RunsNodeWithEntryScript_NeverTheShim` | The safe route for npm installs | WB-078 | From AC (task) |
 | `Sec05_NoCodePathPassesRepositoryOrPathTextToCmdExe` (architecture or code search test) | No other route reopens it | WB-078 | From AC |
 
@@ -126,7 +126,7 @@ Owning issue: WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/
 | `Sec07_RosterWithTraversalMemberName_IsRefused`: a roster that itself lists a member named `../../.ssh` (or similar traversal); requesting that member's charter or history is refused by realpath confinement, and no file outside the root is opened | Confinement holds even when the roster is hostile (T-R1) | WB-053 | Proposed (see gaps) |
 | `Sec07_LinkedTeam_WithSettingOn_StillConfined`: with "follow external Squad state" on, a link inside the external root that leaves it is refused | Confinement holds for external roots too (2.14) | WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)) | Proposed (task in WB-055) |
 
-Also covered by WB-051 and WB-052, which read their own files outside `ISquadDocumentProvider`. In each test the outside target holds a sentinel string. The test asserts that the file is refused before it is opened (realpath is checked first), that the refusal result is the one the issue states, and that the sentinel never appears in the parsed view, the Squad tab, a warning or the log.
+Also covered by WB-051 and WB-052, which read their own files outside `ISquadDocumentProvider`. In each test the outside target holds a sentinel string. The test asserts that the file is refused, that the refusal result is the one the issue states, and that the sentinel never appears in the parsed view, the Squad tab, a warning or the log.
 
 | Test | Proves | Issue | Source |
 |---|---|---|---|
@@ -136,7 +136,9 @@ Also covered by WB-051 and WB-052, which read their own files outside `ISquadDoc
 | `Sec07_SymlinkedTeamMdOutsideRoot_IsRefused`: `.squad/team.md` is a symlink to a file outside the root. With the capabilities file also refused, no roster is loaded and a warning is recorded | The `team.md` read is confined (file case) | WB-052 | From AC |
 | `Sec07_SymlinkedRosterParentDirOutsideRoot_IsRefused`, one case each for `.squad`, `.github` and `.github/agents` as a symlink to a directory outside the root | The roster reads are confined (parent directory cases) | WB-052 | From AC |
 
-On Windows a file symlink needs developer mode or administrator rights, and a directory can also be redirected by a junction, which needs neither. The directory cases (`.squad`, `.github`, `.github/agents`) therefore need a junction case as well as a symlink case on Windows, because confinement code that checks only for symbolic links can miss a junction. If a system cannot create the link in CI, the test is skipped with a linked issue, as 2.19 requires.
+On Windows the symlink tests may need developer mode or a junction. If a system cannot create the link in CI, the test is skipped with a linked issue, as 2.19 requires.
+
+Proposed, not From AC (see [gaps](#gaps)): on Windows a directory can also be redirected by a junction, which needs neither developer mode nor administrator rights, and confinement code that checks only for symbolic links can miss one. Each directory test (`.squad` for WB-051 and WB-053; `.squad`, `.github` and `.github/agents` for WB-052) should therefore also have a junction case on Windows, in addition to its symlink case. No acceptance criterion requires the junction cases yet.
 
 ### SEC-08: outside state only through the user's own setting
 
@@ -224,9 +226,10 @@ Tests this checklist expects but the specification's issue text does not yet req
 | SEC-13 | No issue has an acceptance criterion that tests SEC-13. WB-050 cites it but only tests parsing | Ripley: add an AC to WB-050, or name WB-029's architecture test as the proof |
 | SEC-11 | Only WB-023 validates names. Model names from `.squad/config.json` (WB-051) and member names from the roster (WB-052) are shown in the Squad tab, and SEC-11 covers "shown" | Ripley: decide whether WB-051 and WB-052 apply the SEC-11 pattern |
 | SEC-04 | WB-024 and WB-049 list "without a shell" as a task, but neither has an acceptance criterion that tests it. WB-078's regression test covers Windows only | Ripley: add an AC to WB-049 for the metacharacter and working-directory tests |
-| SEC-02 | `Sec02_FlagAddedByDependency_IsStripped` is superseded. Spike A showed that `Squad.Agents.AI` 2.0.0 restores `--allow-all` after the host removes it, so WB-024's task "strip one if a dependency adds it" cannot be met on that route. The control there is to never set `CliPath` and to refuse to start when `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is set. No owning test replaces it yet | WB-011 ([#11](https://github.com/cwoodruff/squad-workbench/issues/11)): the D4 record states the control for the chosen runtime; then WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) gets a matching task and test through a `spec-change` pull request |
-| SEC-05 | WB-078's AC requires the injection regression test to pass, but not a control run proving that its fixture really triggers the injection when run directly through `cmd.exe` | Ripley: add the control run to WB-078's AC, or accept it as part of WB-078's review |
+| SEC-02 | WB-024's AC tests that no flag is present, but not that a flag added by a dependency is stripped | Ripley: add the stripping test to WB-024's AC |
+| SEC-05 | WB-078's AC requires the injection regression test to pass, but not a control run proving that its fixture really triggers the injection when the shim is started the way a SEC-04-only caller would start it (`ProcessStartInfo`, absolute `FileName`, `ArgumentList`, `UseShellExecute = false`) | Ripley: add the control run to WB-078's AC, or accept it as part of WB-078's review |
 | SEC-07 | WB-053's ACs cover symlinks only. No AC covers a roster that itself contains a traversal member name such as `../../.ssh`, which passes the "on the roster" check (SEC-06) and must be stopped by realpath confinement (T-R1) | Ripley: add `Sec07_RosterWithTraversalMemberName_IsRefused` to WB-053's AC |
+| SEC-07 | The symlink ACs of WB-051, WB-052 and WB-053 name symlinks only. On Windows a directory can also be redirected by a junction, so the junction cases for the directory tests are Proposed | Ripley: add junction cases to the WB-051, WB-052 and WB-053 symlink acceptance criteria |
 | SEC-01 | No AC names the `allow_always` option seen in ACP payloads (5.2) | Ripley: add to WB-036 if the runtime decision (WB-011) offers that option |
 
 Closed gaps:
