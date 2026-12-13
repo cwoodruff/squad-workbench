@@ -1,0 +1,16 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Workbench.App.ViewModels"
+             x:Class="Workbench.App.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <!-- Placeholder page (WB-029): heading and empty state only. -->
+  <StackPanel Spacing="8">
+    <TextBlock Text="{Binding Title}"
+               FontSize="24"
+               FontWeight="SemiBold"
+               AutomationProperties.HeadingLevel="1" />
+    <TextBlock x:Name="EmptyState"
+               Text="{Binding EmptyText}"
+               TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>
