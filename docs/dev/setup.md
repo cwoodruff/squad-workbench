@@ -15,12 +15,14 @@ From [specification section 0.1](../spec/squad-workbench-spec.md#01-what-you-nee
 | Node.js | 22.5 or later | n/a | the Squad CLI |
 | Squad CLI (`@bradygaster/squad-cli`) | 2.0 or later | n/a | working with the team |
 | Claude Code | any recent | yes | working with the team |
-| .NET SDK | 10.0, as pinned in [`global.json`](../../global.json) (10.0.402 or a later 10.0 feature band) | n/a | building and testing, from milestone M0 onward |
+| .NET SDK | exactly 10.0.405, as pinned in [`global.json`](../../global.json) | n/a | building and testing, from milestone M0 onward |
 | GitHub Copilot CLI | any recent | yes, with a Copilot entitlement | the spikes and all live tests |
 
 You can build the app, run it and run the CI test suite with only Git and the .NET SDK. The other tools are needed to work with the Squad team, and Copilot is needed for the spikes and for the local-only tests described in [Local-only tests](#local-only-tests).
 
-`global.json` pins SDK 10.0.402 with `rollForward: latestFeature` and `allowPrerelease: false`. Any installed 10.0 SDK at feature band 10.0.4xx or later (10.0.402 or newer) works. A .NET 11 SDK or a preview SDK is ignored, so having one installed is fine, but it does not satisfy the pin on its own.
+`global.json` pins SDK 10.0.405 with `rollForward: disable` and `allowPrerelease: false`, so only SDK 10.0.405 builds this repository. A newer 10.0 patch, a .NET 11 SDK or a preview SDK is ignored; having one installed is fine, but it does not satisfy the pin. CI installs exactly the SDK `global.json` names, and moving to a new SDK patch is a deliberate pull request that changes `global.json` and adds the reviewed analyzer pins for that SDK (see [Which SDK builds the tests accept](#which-sdk-builds-the-tests-accept)).
+
+The recommended way to install it on every system is Microsoft's install script with `--jsonfile global.json`, described in [Check the .NET SDK version](#check-the-net-sdk-version-all-systems). It always installs the build the tests accept.
 
 ## 1. Install the tools
 
@@ -42,10 +44,13 @@ brew install gh
 # Node.js 22.5 or later. Any current LTS release from https://nodejs.org also works.
 brew install node
 
-# .NET 10 SDK: download the macOS installer (.pkg) for the latest 10.0 SDK
-# from https://dotnet.microsoft.com/download/dotnet/10.0 and run it.
+# .NET SDK 10.0.405: install it with `dotnet-install.sh --jsonfile global.json`
+# after you clone (see "Check the .NET SDK version" below). On Apple silicon you
+# can instead run Microsoft's installer for exactly SDK 10.0.405 (Arm64 .pkg)
+# from https://dotnet.microsoft.com/download/dotnet/10.0. Not the "latest"
+# download, and not the x64 .pkg: see "Which SDK builds the tests accept".
 # Do not use `brew install --cask dotnet-sdk`: that cask follows the newest
-# .NET major version, which does not satisfy global.json.
+# .NET version, which does not satisfy global.json.
 
 # Squad CLI
 npm install -g @bradygaster/squad-cli
@@ -72,9 +77,11 @@ winget install --id GitHub.cli
 # Node.js 22.5 or later (LTS)
 winget install OpenJS.NodeJS.LTS
 
-# .NET 10 SDK
-winget install Microsoft.DotNet.SDK.10
-# or download the installer from https://dotnet.microsoft.com/download/dotnet/10.0
+# .NET SDK 10.0.405: install it with `dotnet-install.ps1 -JSonFile global.json`
+# after you clone (see "Check the .NET SDK version" below). Do not use winget or
+# the Windows installer: they install the latest 10.0 patch, which does not
+# satisfy global.json, and their builds of the analyzers are not reviewed
+# (see "Which SDK builds the tests accept").
 
 # Open a new PowerShell window so node and npm are on PATH, then:
 
@@ -107,9 +114,10 @@ sudo dnf install git          # Fedora, RHEL
 # Node.js 22.5 or later: from https://nodejs.org/en/download (a version
 # manager such as nvm works well). Many distributions ship an older Node.js.
 
-# .NET 10 SDK: see https://learn.microsoft.com/dotnet/core/install/linux.
-# Distribution-built packages often ship only the 10.0.1xx feature band, which
-# does not satisfy global.json. See "Check the .NET SDK version" below.
+# .NET SDK 10.0.405: install it with `dotnet-install.sh --jsonfile global.json`
+# after you clone (see "Check the .NET SDK version" below). Distribution and
+# Microsoft packages (apt, dnf, snap) and source-built SDKs ship other versions or
+# builds, which global.json or the analyzer tests reject.
 
 # Squad CLI
 npm install -g @bradygaster/squad-cli
@@ -127,7 +135,7 @@ To run the app itself on Linux you need a graphical desktop session. Building an
 
 ### Check the .NET SDK version (all systems)
 
-Run `dotnet --list-sdks`. You need a 10.0 SDK at 10.0.402 or later (feature band 4xx or higher). An installer or package can give you an older 10.0 feature band, such as 10.0.1xx. If so, install the version that `global.json` asks for with Microsoft's install script, run from the repository root after you clone it (step 4). See [About the install scripts](#about-the-install-scripts) first.
+Run `dotnet --list-sdks`. You need SDK 10.0.405 exactly. Install it with Microsoft's install script and `--jsonfile global.json`, run from the repository root after you clone it (step 4). This is the recommended route on every system: it installs the version `global.json` names, from the same files on nuget.org that CI uses, so the analyzer tests accept it. See [About the install scripts](#about-the-install-scripts) first.
 
 ```sh
 # macOS, Linux: installs to ~/.dotnet
@@ -143,7 +151,64 @@ powershell -ExecutionPolicy Bypass -File .\dotnet-install.ps1 -JSonFile global.j
 Remove-Item dotnet-install.ps1
 ```
 
-The script does not change your permanent `PATH`. Add the install folder to `PATH` and set `DOTNET_ROOT` to it in your shell profile or user environment variables, as described in [the script's documentation](https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script#set-environment-variables). The prerequisite check in step 4 tells you whether the SDK it finds satisfies `global.json`.
+The script does not change your permanent `PATH`. Add the install folder to `PATH`, ahead of any other folder that holds a `dotnet`, and set `DOTNET_ROOT` to it in your shell profile or user environment variables, as described in [the script's documentation](https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script#set-environment-variables). If you have more than one .NET install, read the next section first. The prerequisite check in step 4 tells you whether the SDK it finds satisfies `global.json`.
+
+### If you have more than one .NET install
+
+A machine can have several .NET installs: the script's folder, Microsoft's installer, Homebrew, dotnetup, Visual Studio. They do not share SDKs. When you run `dotnet`, the first `dotnet` on `PATH` uses only the SDKs in its own install folder. An SDK in another install is invisible to it, and `DOTNET_ROOT` does not change that. `DOTNET_ROOT` tells the test host and other .NET programs which runtime to use, so set it to the same folder as the `dotnet` that comes first on `PATH`. If that folder has no SDK 10.0.405, every `dotnet` command in this repository fails with "A compatible .NET SDK was not found", even though `/usr/local/share/dotnet/dotnet --version` or another install's `dotnet` reports 10.0.405.
+
+To see which installs you have and which one wins:
+
+```sh
+# macOS, Linux: the first line is the one that runs
+which -a dotnet
+echo "DOTNET_ROOT=$DOTNET_ROOT"
+```
+
+```powershell
+# Windows: the first line is the one that runs
+where.exe dotnet
+"DOTNET_ROOT=$env:DOTNET_ROOT"
+```
+
+Then do one of these:
+
+- **Install 10.0.405 into the folder that wins.** Run the install script with `--install-dir` (Windows: `-InstallDir`) set to that folder, for example `bash dotnet-install.sh --jsonfile global.json --install-dir "<that folder>"`. The SDK it installs is a reviewed build. On Windows, `C:\Program Files\dotnet` needs an administrator terminal.
+- **Put a reviewed install first.** Put the folder of a reviewed 10.0.405 install (see [Which SDK builds the tests accept](#which-sdk-builds-the-tests-accept)) first on `PATH`, and set `DOTNET_ROOT` to the same folder. On Windows, folders in the system `PATH` come before folders in your user `PATH`, so a user-level install loses to `C:\Program Files\dotnet` unless you put it first yourself.
+
+Then open a new terminal and run `dotnet --version` from the repository root. It must print `10.0.405`.
+
+**dotnetup.** dotnetup (Microsoft's preview .NET toolchain manager) installs to `~/Library/Application Support/dotnetup/dotnet` on macOS, puts that folder first on `PATH` and sets `DOTNET_ROOT` to it from your shell profile. If you use it, it is the install that wins. **SDK 10.0.405 installed by dotnetup has not been reviewed against the analyzer pins.** Do not install 10.0.405 through dotnetup and expect the architecture tests to pass; they may fail `CoreGeneratorsComeFromTheTargetingPackOrTheirPinnedPackage`. Use one of the two options above instead.
+
+**Example: macOS with dotnetup and the Arm64 .pkg.** `which -a dotnet` prints:
+
+```text
+/Users/<you>/Library/Application Support/dotnetup/dotnet/dotnet
+/opt/homebrew/bin/dotnet
+/usr/local/share/dotnet/dotnet
+```
+
+dotnetup's `dotnet` comes first on `PATH`, so `dotnet` uses only the SDKs in the dotnetup folder, which has SDK 10.0.402 and an 11.0 release candidate but not 10.0.405. `/opt/homebrew/bin/dotnet` is a link to `/usr/local/share/dotnet/dotnet`, Microsoft's Arm64 .pkg install, which has SDK 10.0.405 and is a reviewed build. Put the .pkg install first:
+
+```sh
+# This terminal only
+export DOTNET_ROOT=/usr/local/share/dotnet
+export PATH="/usr/local/share/dotnet:$PATH"
+rehash   # zsh; in bash use: hash -r
+which -a dotnet          # first line must be /usr/local/share/dotnet/dotnet
+dotnet --version         # from the repository root: 10.0.405
+```
+
+To keep it for new terminals, add the two `export` lines to `~/.zshrc` after the `# dotnetup: end` line, so they run after dotnetup's own setup. Or run `dotnetup env set none`, which turns off dotnetup's `PATH` and `DOTNET_ROOT` setup for `dotnet` and keeps the `dotnetup` command itself on `PATH`; check with `dotnetup env show` (`dotnet access` must read `none`). In a new terminal `/opt/homebrew/bin/dotnet` then wins and finds the .pkg's SDKs without `DOTNET_ROOT`. Either way, `dotnetup`'s SDKs are still installed but are no longer the ones `dotnet` uses.
+
+### Which SDK builds the tests accept
+
+The architecture tests check the bytes of each source generator the compiler is given against reviewed SHA-256 pins (`PinnedGeneratorAnalyzers` in `tests/Workbench.Tests/Architecture/ProjectDependencyTests.Analyzers.cs`). Microsoft's distributions do not all ship the same bytes, so only these SDK 10.0.405 builds pass:
+
+- SDK 10.0.405 from `dotnet-install --jsonfile global.json`, or from `actions/setup-dotnet` in CI. Their analyzers match the packages on nuget.org.
+- Microsoft's macOS installer (.pkg) for SDK 10.0.405 on Apple silicon (Arm64), installed to `/usr/local/share/dotnet`.
+
+Any other build fails `CoreGeneratorsComeFromTheTargetingPackOrTheirPinnedPackage`, even at version 10.0.405. That includes the Windows installer and winget, the macOS x64 .pkg, dotnetup, Linux distribution packages and source-built SDKs, none of which has been reviewed. The failure prints the analyzer's SHA-256 and the review steps (`PinReviewHint` in the same file) to follow before anyone pins a new build. Do not pin a hash only because a build printed it. If you hit this, install the SDK with the script above instead.
 
 ### About the install scripts
 
@@ -151,9 +216,9 @@ Some commands in this step download a script from the vendor and run it as-is, w
 
 - `curl -fsSL https://claude.ai/install.sh | bash` and `irm https://claude.ai/install.ps1 | iex` (Claude Code)
 - `curl -fsSL https://gh.io/copilot-install | bash` (GitHub Copilot CLI)
-- `dotnet-install.sh` and `dotnet-install.ps1` (.NET SDK fallback above)
+- `dotnet-install.sh` and `dotnet-install.ps1` (.NET SDK, above)
 
-These are the vendors' documented install commands, and the URLs are the vendors' own. If you prefer not to run a remote script, use the package-manager route listed next to each one: Homebrew, WinGet, npm, or the apt and dnf repositories. Those install signed or checksummed packages through a tool you already trust. If you do use a script, you can download it, read it, and then run the local copy, as the .NET fallback does.
+These are the vendors' documented install commands, and the URLs are the vendors' own. If you prefer not to run a remote script, use the package-manager route listed next to each one: Homebrew, WinGet, npm, or the apt and dnf repositories. Those install signed or checksummed packages through a tool you already trust. If you do use a script, you can download it, read it, and then run the local copy, as the .NET steps do. The .NET SDK has no such package-manager route here, because `global.json` needs exactly SDK 10.0.405 and the tests accept only reviewed builds of it; on Apple silicon, Microsoft's Arm64 .pkg for SDK 10.0.405 is the alternative.
 
 `curl -fsSL` makes `curl` fail on an HTTP error instead of passing an error page to the shell (`-f`), print nothing but errors (`-sS`), and follow redirects (`-L`).
 
