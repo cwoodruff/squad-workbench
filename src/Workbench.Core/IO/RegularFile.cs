@@ -41,6 +41,7 @@ internal static class RegularFile
     private const int Eacces = 13;
     private const int Eperm = 1;
     private const int Enoent = 2;
+    private const int Enotdir = 20;
 
     /// <summary>
     /// Opens <paramref name="path"/> for reading. Returns null when it is not a regular file (a
@@ -50,7 +51,7 @@ internal static class RegularFile
     /// <param name="attributes">The file's attributes as the caller read them. Used on Windows only,
     /// where a reparse point, directory or device is refused before the open.</param>
     /// <param name="share">The sharing to allow other handles while this one is open (Windows only).</param>
-    /// <exception cref="FileNotFoundException">The file does not exist.</exception>
+    /// <exception cref="FileNotFoundException">The file does not exist, or a folder on its path is a file.</exception>
     /// <exception cref="IOException">The file could not be opened or checked, or this platform or its C library
     /// does not support a safe open (an unbound <c>fstat</c> or <c>open</c> lands here).</exception>
     /// <exception cref="UnauthorizedAccessException">Access was denied.</exception>
@@ -85,7 +86,8 @@ internal static class RegularFile
                 return null;
             }
 
-            if (errno == Enoent)
+            // ENOTDIR: a folder on the path is a file, so the file cannot exist either.
+            if (errno is Enoent or Enotdir)
             {
                 throw new FileNotFoundException($"{Path.GetFileName(path)} does not exist.", path);
             }
