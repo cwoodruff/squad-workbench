@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Throwaway Spike B console program (WB-008). Not part of Workbench.sln. Never reference it from src/. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SpikeB</AssemblyName>
+    <RootNamespace>SpikeB</RootNamespace>
+    <!-- GHCP001: PermissionDecision is "for evaluation purposes only" (Spike A limit 2). -->
+    <NoWarn>$(NoWarn);GHCP001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Squad.Agents.AI" />
+    <PackageReference Include="GitHub.Copilot.SDK" />
+  </ItemGroup>
+
+</Project>
