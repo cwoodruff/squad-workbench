@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Test support only (WB-013): a tiny agent stand-in that starts one child process and then waits,
+    so the tests can prove that stopping a session ends the whole process tree on every system.
+    It references no project and no package; tests/Workbench.Tests/Architecture enforces this.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

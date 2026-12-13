@@ -1,0 +1,16 @@
+{
+  "name": "hang",
+  "description": "The runtime stops producing events and never ends by itself. Only a stop ends it, with no terminal event.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "text", "messageId": "m1", "text": "Thinking", "final": false },
+    { "do": "hang" }
+  ],
+  "run": {
+    "stopAfterEvents": 2
+  },
+  "expect": {
+    "events": ["SessionNotice:Started", "AssistantText:Partial"],
+    "states": ["Running", "Stopping", "Stopped"]
+  }
+}

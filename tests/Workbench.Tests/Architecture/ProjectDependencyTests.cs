@@ -25,6 +25,12 @@ public sealed partial class ProjectDependencyTests
             Directory: "src",
             ForbiddenProjects: ["Workbench.App", "Workbench.Tests"],
             ForbiddenPackagePrefixes: ["Avalonia"]),
+
+        // WB-013 test support. ProjectDependencyTests.TestSupport.cs also holds it to allow-lists.
+        ["Workbench.FakeAgent"] = new(
+            Directory: "tests",
+            ForbiddenProjects: ["Workbench.Core", "Workbench.App", "Workbench.Cli", "Workbench.Tests"],
+            ForbiddenPackagePrefixes: ["Avalonia", "GitHub.Copilot", "Squad.Agents"]),
     };
 
     public static TheoryData<string> RuledProjects => [.. Rules.Keys];

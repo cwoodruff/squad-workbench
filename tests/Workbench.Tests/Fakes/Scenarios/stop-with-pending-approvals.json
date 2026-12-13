@@ -1,0 +1,31 @@
+{
+  "name": "stop-with-pending-approvals",
+  "description": "Two requests are pending when the user stops the session: each is resolved as Cancelled and denied to the runtime, then the sequence ends with no terminal event.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    {
+      "do": "permission",
+      "approval": "p1",
+      "kind": "write",
+      "command": "src/Program.cs",
+      "paths": ["src/Program.cs"],
+      "wait": false
+    },
+    { "do": "permission", "approval": "p2", "kind": "shell", "command": "git push", "wait": false },
+    { "do": "hang" }
+  ],
+  "run": {
+    "stopAfterEvents": 3
+  },
+  "expect": {
+    "events": [
+      "SessionNotice:Started",
+      "PermissionRequested",
+      "PermissionRequested",
+      "PermissionResolved:Cancelled",
+      "PermissionResolved:Cancelled"
+    ],
+    "states": ["Running", "AwaitingApproval", "Stopping", "Stopped"],
+    "returned": { "p1": "Deny", "p2": "Deny" }
+  }
+}

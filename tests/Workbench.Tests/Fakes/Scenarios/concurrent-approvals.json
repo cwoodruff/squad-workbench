@@ -1,0 +1,57 @@
+{
+  "name": "concurrent-approvals",
+  "description": "Three requests pending at once under one session, two of them under one tool call id (a curl raising url then shell). Decided out of order; the session leaves AwaitingApproval only when none is pending.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "toolStarted", "toolCallId": "t1", "toolName": "bash", "arguments": "dotnet build" },
+    { "do": "toolStarted", "toolCallId": "t2", "toolName": "bash", "arguments": "curl https://example.invalid/data" },
+    { "do": "permission", "approval": "p1", "kind": "shell", "toolCallId": "t1", "command": "dotnet build", "wait": false },
+    {
+      "do": "permission",
+      "approval": "p2",
+      "kind": "url",
+      "toolCallId": "t2",
+      "command": "https://example.invalid/data",
+      "urls": ["https://example.invalid/data"],
+      "wait": false
+    },
+    {
+      "do": "permission",
+      "approval": "p3",
+      "kind": "shell",
+      "toolCallId": "t2",
+      "command": "curl https://example.invalid/data",
+      "wait": false
+    },
+    { "do": "awaitApprovals" },
+    { "do": "toolFinished", "toolCallId": "t1", "approval": "p1" },
+    { "do": "toolFinished", "toolCallId": "t2", "approval": "p2" },
+    { "do": "complete" }
+  ],
+  "run": {
+    "decideWhenPending": 3,
+    "decisions": [
+      { "approval": "p2", "decision": "deny" },
+      { "approval": "p3", "decision": "allow" },
+      { "approval": "p1", "decision": "allow" }
+    ]
+  },
+  "expect": {
+    "events": [
+      "SessionNotice:Started",
+      "ToolCallStarted",
+      "ToolCallStarted",
+      "PermissionRequested",
+      "PermissionRequested",
+      "PermissionRequested",
+      "PermissionResolved:Denied",
+      "PermissionResolved:Allowed",
+      "PermissionResolved:Allowed",
+      "ToolCallFinished:Succeeded",
+      "ToolCallFinished:Failed",
+      "SessionCompleted"
+    ],
+    "states": ["Running", "AwaitingApproval", "Running", "Completed"],
+    "returned": { "p1": "AllowOnce", "p2": "Deny", "p3": "AllowOnce" }
+  }
+}
