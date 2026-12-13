@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -13,12 +14,25 @@ namespace Workbench.Tests.Architecture;
 /// WB-012c, Bishop on PR #145: the compile-set guard admits generator output by the generator's
 /// assembly and type names in the document path, and whoever writes a generator picks both. So
 /// each generator is also bound to where it really comes from. The analyzers Core's compiler is
-/// given are read from the build itself (the <c>/analyzer:</c> arguments MSBuild passes to the
-/// compiler for Core, in this configuration), and every analyzer assembly that contains a source
-/// generator, or that carries the name of one, must be in <see cref="KnownGeneratorAnalyzers"/>,
-/// sit in the targeting pack or in its pinned package, and carry the expected strong-name public
-/// key token. A generator document in Core's PDB must name a generator one of those verified
-/// analyzers contains.
+/// given are read from MSBuild (the <c>/analyzer:</c> arguments of Core's compile in this
+/// configuration, asked for as a design-time build asks; see <see cref="QueryCoreAnalyzers"/>), and
+/// every analyzer assembly that contains a source generator, or that carries the name of one, must
+/// be in <see cref="KnownGeneratorAnalyzers"/>, sit in the targeting pack or in its pinned package,
+/// and have exactly the bytes pinned for that source and version in
+/// <see cref="PinnedGeneratorAnalyzers"/> (SHA-256). The strong-name public key token is checked
+/// too, but only as an extra: a public-signed copy carries the genuine token without the private
+/// key, and .NET does not validate strong-name signatures, so the token proves nothing alone. A
+/// generator document in Core's PDB must name a generator one of those verified analyzers contains.
+/// <para>
+/// Out of scope (Product Owner, 2026-12-13, "runtime integrity enforced at launch time" item 3, and
+/// "PO on spec PR #143" R4: anyone who can run commands during the build is out of scope for the
+/// build-time checks): MSBuild logic (<c>build/</c> and <c>buildTransitive/</c> .props and
+/// .targets) shipped by the packages pinned in Core's lock file runs during the build, so it is
+/// trusted and this guard does not defend against it. Such a target can tell the design-time query
+/// apart from the real compile (by <c>SkipCompilerExecution</c>, <c>ProvideCommandLineArgs</c> or
+/// <c>NonExistentFile</c>) and give the real compile analyzers the query never sees. The threat
+/// model's section 8 row "a compromised build of a pinned dependency" covers that case.
+/// </para>
 /// </summary>
 public sealed partial class ProjectDependencyTests
 {
@@ -53,6 +67,35 @@ public sealed partial class ProjectDependencyTests
         new("Microsoft.Extensions.Options.SourceGeneration", "Microsoft.Extensions.Options", "adb9793829ddae60"),
     ];
 
+    /// <summary>
+    /// The exact bytes (SHA-256) of each known generator analyzer, per source version: the
+    /// <c>Microsoft.NETCore.App.Ref</c> targeting pack version, or the package version Core's lock
+    /// file pins. An analyzer with a known name whose source version has no pin here, or whose bytes
+    /// differ, is a violation, so a new SDK patch or package version fails closed until its analyzers
+    /// are reviewed and pinned (the failure prints the hash to review). The targeting pack hashes
+    /// match the <c>analyzers/dotnet/cs</c> files of the <c>microsoft.netcore.app.ref</c> package on
+    /// nuget.org at that version: 10.0.13 ships with SDK 10.0.402 (global.json), 10.0.16 with SDK
+    /// 10.0.405 (what CI installs today). The package hashes are of the
+    /// <c>analyzers/dotnet/roslyn4.4/cs</c> file the SDK gives the compiler.
+    /// </summary>
+    private static readonly PinnedAnalyzer[] PinnedGeneratorAnalyzers =
+    [
+        new("System.Text.RegularExpressions.Generator", "10.0.13", "a65fc1b5eff815d2ba7e5541bcf64b15dd2199767335338523f17f9f8115087a"),
+        new("System.Text.Json.SourceGeneration", "10.0.13", "ff23bc71c4143eddc782400a68789885a424ffb0bdcbcd7ccd8264cee730d3d1"),
+        new("Microsoft.Interop.ComInterfaceGenerator", "10.0.13", "5faa5fddcb1287bddac5271e4ceaf3545063956893c01f7a51d7fe831c0d1e25"),
+        new("Microsoft.Interop.JavaScript.JSImportGenerator", "10.0.13", "503ba2e22f97c77be9b0091cbbf7e068dcaff68e4916146d81adc398712fdd90"),
+        new("Microsoft.Interop.LibraryImportGenerator", "10.0.13", "b02424a730eaea2e1fd7556d193749e07d0085f25ded0e25bf10d27cfb354393"),
+
+        new("System.Text.RegularExpressions.Generator", "10.0.16", "d3f36f2ca63a5d88c49a684ccf310efc69de8ccf0f4bc7dbaac732f4f343d951"),
+        new("System.Text.Json.SourceGeneration", "10.0.16", "b9d8062a5e420ab33fd944d7eb6a00596e158cd04f60b7aa7e493938bbb36f33"),
+        new("Microsoft.Interop.ComInterfaceGenerator", "10.0.16", "f78fa5af9f91dbdd0f68de82e6ee59bc7363b7fbc6f2ac4d253b4623852f5cb8"),
+        new("Microsoft.Interop.JavaScript.JSImportGenerator", "10.0.16", "ae35807b9fa1b38fd9d556b327a63000c458d7360343894510592aeb01d6ed34"),
+        new("Microsoft.Interop.LibraryImportGenerator", "10.0.16", "95b1600b0fed4e8a592d02fa77d8c83a954bbf8f47b60a34ff928c6896153556"),
+
+        new("Microsoft.Extensions.Logging.Generators", "10.0.14", "3ba99d8b7990134d864380b25e34da338959d825880a2144748cfb94d71fb3fe"),
+        new("Microsoft.Extensions.Options.SourceGeneration", "10.0.14", "40089537a63c8ae1aee1623668ddf738bc68615f0239c8951560b94d64eafa92"),
+    ];
+
     private static readonly Lazy<CoreAnalyzerQuery> CoreBuildAnalyzers = new(QueryCoreAnalyzers);
 
     [Fact]
@@ -64,9 +107,24 @@ public sealed partial class ProjectDependencyTests
         }
     }
 
+    /// <summary>Every pin names a known generator analyzer, once per source version, as a lower-case SHA-256.</summary>
+    [Fact]
+    public void EveryPinnedAnalyzerHashIsForAKnownAnalyzer()
+    {
+        foreach (var pinned in PinnedGeneratorAnalyzers)
+        {
+            Assert.Contains(KnownGeneratorAnalyzers, known => known.Assembly == pinned.Assembly);
+            Assert.Matches("^[0-9a-f]{64}$", pinned.Sha256);
+        }
+
+        Assert.Equal(
+            PinnedGeneratorAnalyzers.Length,
+            PinnedGeneratorAnalyzers.Select(pinned => (pinned.Assembly, pinned.SourceVersion)).Distinct().Count());
+    }
+
     /// <summary>
     /// On the real build: every analyzer Core's compiler is given that contains a generator, or is
-    /// named like one, comes from its known source with its public key token; and every generator
+    /// named like one, comes from its known source with its pinned SHA-256; and every generator
     /// document in Core's PDB names a generator that one of those verified analyzers contains.
     /// </summary>
     [Fact]
@@ -97,7 +155,8 @@ public sealed partial class ProjectDependencyTests
     /// that contains <c>LoggerMessageGenerator</c> but sits outside the package fails, as do an
     /// unknown generator, a spoof of a known generator that may not emit, the genuine logging
     /// generator copied elsewhere, and a spoof placed in the trusted folder without the public key
-    /// token. An analyzer without a generator, such as the SDK's code analyzers, passes.
+    /// token. An analyzer without a generator, such as the SDK's code analyzers, passes. The
+    /// public-signed spoofs are in <see cref="AnalyzerCheckFlagsPublicSignedSpoofsInTheTrustedFolders"/>.
     /// </summary>
     [Fact]
     public void AnalyzerCheckFlagsSpoofedGenerators()
@@ -140,22 +199,108 @@ public sealed partial class ProjectDependencyTests
                 new[]
                 {
                     copiedLogging, // genuine bytes and token, wrong place
-                    spoofedLogging, spoofedLogging, // Bishop's spoof: wrong place, no token
+                    spoofedLogging, spoofedLogging, spoofedLogging, // Bishop's spoof: wrong place, no token, other bytes
                     unknown, // a generator that is not known
-                    spoofedInert, spoofedInert, // a spoof of a known generator that may not emit
-                    spoofedNameOnly, spoofedNameOnly, // an allowed name, no generator type, wrong place, no token
+                    spoofedInert, spoofedInert, spoofedInert, // a spoof of a known generator that may not emit
+                    spoofedNameOnly, spoofedNameOnly, spoofedNameOnly, // an allowed name, no generator type, wrong place, no token, other bytes
                 }.Order(StringComparer.Ordinal),
                 flagged.Order(StringComparer.Ordinal));
 
-            // The token is checked even in the trusted folder.
+            // In the trusted folder, an unsigned spoof fails on its bytes (and, as an extra, its token).
             var inTrustedFolder = AnalyzerViolations(
                 [ReadAnalyzer(spoofedInTrustedFolder)], sources with { TargetingPackAnalyzers = trustedFolder });
-            Assert.Equal([$"{spoofedInTrustedFolder}: public key token '' is not cc7b13ffcd2ddd51"], inTrustedFolder);
+            Assert.Equal(
+                [
+                    $"{spoofedInTrustedFolder}: public key token '' is not cc7b13ffcd2ddd51",
+                    $"{spoofedInTrustedFolder}: SHA-256 {ReadAnalyzer(spoofedInTrustedFolder).Sha256} is not the one pinned for System.Text.Json.SourceGeneration from the targeting pack {sources.TargetingPackVersion}",
+                ],
+                inTrustedFolder);
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>
+    /// Positive control, Bishop's Gap 2 on PR #145: a spoof public-signed with the genuine public
+    /// key and no private key (as <c>PublicSign=true</c> builds it: the key in the metadata, the
+    /// strong-name flag set, the signature left empty) carries the genuine public key token, and
+    /// .NET does not check the signature. Placed exactly where the genuine analyzer sits, in the
+    /// targeting pack's folder or in its pinned package's <c>roslyn4.4/cs</c> folder, it passes the
+    /// location and token checks and fails only on its SHA-256.
+    /// </summary>
+    [Fact]
+    public void AnalyzerCheckFlagsPublicSignedSpoofsInTheTrustedFolders()
+    {
+        var (analyzers, sources) = CoreAnalyzers();
+        const string Json = "System.Text.Json.SourceGeneration";
+        const string Logging = "Microsoft.Extensions.Logging.Generators";
+        const string LoggingPackage = "Microsoft.Extensions.Logging.Abstractions";
+        var genuineJson = Assert.Single(analyzers, analyzer => analyzer.Name == Json);
+        var genuineLogging = Assert.Single(analyzers, analyzer => analyzer.Name == Logging);
+
+        var directory = Directory.CreateTempSubdirectory("wb012c-public-signed-");
+        try
+        {
+            var packFolder = Directory.CreateDirectory(Path.Combine(directory.FullName, "pack", "analyzers", "dotnet", "cs")).FullName;
+            var packageAnalyzers = Path.Combine(directory.FullName, "package", "analyzers", "dotnet");
+            var packageFolder = Directory.CreateDirectory(Path.Combine(packageAnalyzers, "roslyn4.4", "cs")).FullName;
+            var trusted = sources with
+            {
+                TargetingPackAnalyzers = packFolder,
+                PackageAnalyzers = new Dictionary<string, string>(sources.PackageAnalyzers, StringComparer.Ordinal) { [LoggingPackage] = packageAnalyzers },
+            };
+
+            var spoofedJson = EmitAnalyzerFixture(
+                packFolder, Json, "System.Text.Json.SourceGeneration.JsonSourceGenerator", PublicKeyOf(genuineJson.Path));
+            var spoofedLogging = EmitAnalyzerFixture(
+                packageFolder, Logging, "Microsoft.Extensions.Logging.Generators.LoggerMessageGenerator", PublicKeyOf(genuineLogging.Path));
+
+            foreach (var (spoofPath, genuine, source) in new[]
+            {
+                (spoofedJson, genuineJson, $"the targeting pack {sources.TargetingPackVersion}"),
+                (spoofedLogging, genuineLogging, $"{LoggingPackage} {sources.PackageVersions[LoggingPackage]}"),
+            })
+            {
+                // The fixture is a public-signed spoof: the genuine token, a generator, other bytes.
+                using (var pe = new PEReader(File.OpenRead(spoofPath)))
+                {
+                    Assert.True(pe.PEHeaders.CorHeader!.Flags.HasFlag(CorFlags.StrongNameSigned), $"{spoofPath} is not marked strong-name signed.");
+                }
+
+                var spoof = ReadAnalyzer(spoofPath);
+                Assert.Equal(genuine.PublicKeyToken, spoof.PublicKeyToken);
+                Assert.NotEmpty(spoof.Generators);
+                Assert.NotEqual(genuine.Sha256, spoof.Sha256);
+
+                Assert.Equal(
+                    [$"{spoofPath}: SHA-256 {spoof.Sha256} is not the one pinned for {genuine.Name} from {source}"],
+                    AnalyzerViolations([spoof], trusted));
+            }
+
+            // The genuine analyzers, in their real folders, pass the same check.
+            Assert.Empty(AnalyzerViolations([genuineJson, genuineLogging], sources));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A known analyzer from a source version with no pin fails closed, whatever its bytes, and the
+    /// failure gives the hash to review.
+    /// </summary>
+    [Fact]
+    public void AnalyzerCheckFailsClosedOnAnUnpinnedSourceVersion()
+    {
+        var (analyzers, sources) = CoreAnalyzers();
+        var genuineJson = Assert.Single(analyzers, analyzer => analyzer.Name == "System.Text.Json.SourceGeneration");
+
+        Assert.Equal(
+            [$"{genuineJson.Path}: no SHA-256 is pinned for System.Text.Json.SourceGeneration from the targeting pack 99.0.0; review sha256:{genuineJson.Sha256} and pin it"],
+            AnalyzerViolations([genuineJson], sources with { TargetingPackVersion = "99.0.0" }));
     }
 
     /// <summary>
@@ -189,14 +334,30 @@ public sealed partial class ProjectDependencyTests
     /// <summary>An analyzer assembly that contains a source generator, and where it must come from.</summary>
     /// <param name="Assembly">The assembly's simple name, from its metadata.</param>
     /// <param name="Package">The NuGet package that ships it, or null for the targeting pack.</param>
-    /// <param name="PublicKeyToken">The strong-name public key token it must carry.</param>
+    /// <param name="PublicKeyToken">
+    /// The strong-name public key token it must carry. An extra check only: a public-signed copy
+    /// carries it too. <see cref="PinnedGeneratorAnalyzers"/> is what binds the bytes.
+    /// </param>
     private sealed record GeneratorAnalyzer(string Assembly, string? Package, string PublicKeyToken);
+
+    /// <summary>The SHA-256 a known generator analyzer must have when it comes from <paramref name="SourceVersion"/>.</summary>
+    /// <param name="Assembly">The analyzer's simple name, as in <see cref="KnownGeneratorAnalyzers"/>.</param>
+    /// <param name="SourceVersion">The targeting pack version, or the package version Core's lock file pins.</param>
+    /// <param name="Sha256">The lower-case hex SHA-256 of the analyzer file.</param>
+    private sealed record PinnedAnalyzer(string Assembly, string SourceVersion, string Sha256);
 
     /// <summary>One analyzer assembly as the compiler is given it, read from its metadata.</summary>
     private sealed record AnalyzerAssembly(string Path, string Name, string Version, string PublicKeyToken, string Sha256, string[] Generators);
 
-    /// <summary>The trusted analyzer folders of this build: the targeting pack's, and each known package's.</summary>
-    private sealed record AnalyzerSources(string TargetingPackAnalyzers, IReadOnlyDictionary<string, string> PackageAnalyzers);
+    /// <summary>
+    /// The trusted analyzer folders of this build, the targeting pack's and each known package's,
+    /// with the versions those pins are looked up by.
+    /// </summary>
+    private sealed record AnalyzerSources(
+        string TargetingPackAnalyzers,
+        string TargetingPackVersion,
+        Dictionary<string, string> PackageAnalyzers,
+        Dictionary<string, string> PackageVersions);
 
     /// <summary>What MSBuild resolved for Core's compile in this configuration.</summary>
     private sealed record CoreAnalyzerQuery(
@@ -216,6 +377,7 @@ public sealed partial class ProjectDependencyTests
         using var lockFile = LoadLockFile("src", CoreProjectName);
         var entries = LockFileEntries(lockFile).ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
         var packages = new Dictionary<string, string>(StringComparer.Ordinal);
+        var versions = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var package in KnownGeneratorAnalyzers.Select(known => known.Package).OfType<string>().Distinct())
         {
             // Pinned: a direct reference to exactly one version, which the lock file resolved.
@@ -225,9 +387,14 @@ public sealed partial class ProjectDependencyTests
             Assert.Equal($"[{version}, {version}]", entry.GetProperty("requested").GetString());
 
             packages[package] = Path.Combine(query.NuGetPackageRoot, package.ToLowerInvariant(), version, "analyzers", "dotnet");
+            versions[package] = version;
         }
 
-        var sources = new AnalyzerSources(Path.Combine(query.TargetingPackDirectory, "analyzers", "dotnet", "cs"), packages);
+        var sources = new AnalyzerSources(
+            Path.Combine(query.TargetingPackDirectory, "analyzers", "dotnet", "cs"),
+            Path.GetFileName(query.TargetingPackDirectory),
+            packages,
+            versions);
         return (query.AnalyzerPaths.Select(ReadAnalyzer).ToList(), sources);
     }
 
@@ -235,7 +402,8 @@ public sealed partial class ProjectDependencyTests
     /// Violations of the analyzer rules, each starting with the analyzer path and ": ". An analyzer
     /// that contains a generator, or has the name of a known generator analyzer, must be known,
     /// must sit directly in the targeting pack's analyzer folder or in its package's
-    /// <c>analyzers/dotnet/[roslyn*/]cs</c> folder, and must carry the known public key token.
+    /// <c>analyzers/dotnet/[roslyn*/]cs</c> folder, must have the SHA-256 pinned for that source's
+    /// version, and must carry the known public key token (an extra; the hash is the binding).
     /// </summary>
     private static List<string> AnalyzerViolations(IEnumerable<AnalyzerAssembly> analyzers, AnalyzerSources sources)
     {
@@ -265,6 +433,21 @@ public sealed partial class ProjectDependencyTests
             if (!string.Equals(analyzer.PublicKeyToken, known.PublicKeyToken, StringComparison.Ordinal))
             {
                 violations.Add($"{analyzer.Path}: public key token '{analyzer.PublicKeyToken}' is not {known.PublicKeyToken}");
+            }
+
+            var (sourceName, sourceVersion) = known.Package is null
+                ? ("the targeting pack", sources.TargetingPackVersion)
+                : (known.Package, sources.PackageVersions.GetValueOrDefault(known.Package, string.Empty));
+            var pinned = PinnedGeneratorAnalyzers.SingleOrDefault(pin =>
+                string.Equals(pin.Assembly, known.Assembly, StringComparison.Ordinal)
+                && string.Equals(pin.SourceVersion, sourceVersion, StringComparison.Ordinal));
+            if (pinned is null)
+            {
+                violations.Add($"{analyzer.Path}: no SHA-256 is pinned for {known.Assembly} from {sourceName} {sourceVersion}; review sha256:{analyzer.Sha256} and pin it");
+            }
+            else if (!string.Equals(analyzer.Sha256, pinned.Sha256, StringComparison.Ordinal))
+            {
+                violations.Add($"{analyzer.Path}: SHA-256 {analyzer.Sha256} is not the one pinned for {known.Assembly} from {sourceName} {sourceVersion}");
             }
         }
 
@@ -363,8 +546,14 @@ public sealed partial class ProjectDependencyTests
     /// <summary>
     /// Asks MSBuild what Core's compiler is given, as a design-time build does: the <c>Compile</c>
     /// target runs with the compiler call skipped, and the <c>/analyzer:</c> arguments of the
-    /// compiler command line it would have run are read back, so analyzer items added by any
-    /// target before the compile are included. Nothing is compiled; Core's assembly is untouched.
+    /// compiler command line it would have run are read back. Analyzer items that targets add
+    /// before the compile are included when those targets run the same way in this query as in a
+    /// real build. A target that tests <c>SkipCompilerExecution</c>, <c>ProvideCommandLineArgs</c>
+    /// or <c>NonExistentFile</c> can behave differently here, so the real compile may be given
+    /// analyzers this query does not see. That needs MSBuild logic in Core or in a package pinned in
+    /// Core's lock file, which runs during the build and is trusted and out of scope for this guard
+    /// (Product Owner, 2026-12-13; see the class summary). Nothing is compiled; Core's assembly is
+    /// untouched.
     /// </summary>
     private static CoreAnalyzerQuery QueryCoreAnalyzers()
     {
@@ -420,12 +609,22 @@ public sealed partial class ProjectDependencyTests
     /// <summary>
     /// A test fixture analyzer: an assembly named <paramref name="assemblyName"/>, written to
     /// <paramref name="directory"/>, with a type <paramref name="generatorType"/> that carries its
-    /// own <c>Microsoft.CodeAnalysis.GeneratorAttribute</c>, as a spoofed generator would. It has no
-    /// strong name. Returns the file path.
+    /// own <c>Microsoft.CodeAnalysis.GeneratorAttribute</c>, as a spoofed generator would. Without
+    /// <paramref name="publicKey"/> it has no strong name. With it, it is public-signed as
+    /// <c>PublicSign=true</c> builds it: the public key in the metadata, the strong-name flag set
+    /// in the CLI header and the signature space left as zeros, since there is no private key.
+    /// Returns the file path.
     /// </summary>
-    private static string EmitAnalyzerFixture(string directory, string assemblyName, string? generatorType)
+    private static string EmitAnalyzerFixture(string directory, string assemblyName, string? generatorType, byte[]? publicKey = null)
     {
-        var builder = new PersistedAssemblyBuilder(new AssemblyName(assemblyName), typeof(object).Assembly);
+        var name = new AssemblyName(assemblyName);
+        if (publicKey is not null)
+        {
+            name.SetPublicKey(publicKey);
+            name.Flags |= AssemblyNameFlags.PublicKey;
+        }
+
+        var builder = new PersistedAssemblyBuilder(name, typeof(object).Assembly);
         var module = builder.DefineDynamicModule(assemblyName);
 
         var attribute = module.DefineType(
@@ -441,7 +640,36 @@ public sealed partial class ProjectDependencyTests
         }
 
         var path = Path.Combine(directory, $"{assemblyName}.{Guid.NewGuid():N}.dll");
-        builder.Save(path);
+        if (publicKey is null)
+        {
+            builder.Save(path);
+            return path;
+        }
+
+        // An RSA public key blob is a 12-byte header, a 20-byte RSA header and the modulus, and
+        // the signature is as long as the modulus.
+        var metadata = builder.GenerateMetadata(out var il, out var fieldData);
+        var pe = new ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            new MetadataRootBuilder(metadata),
+            il,
+            fieldData,
+            strongNameSignatureSize: publicKey.Length - 32,
+            flags: CorFlags.ILOnly | CorFlags.StrongNameSigned);
+        var image = new BlobBuilder();
+        pe.Serialize(image);
+        using var file = File.Create(path);
+        image.WriteContentTo(file);
         return path;
+    }
+
+    /// <summary>The full public key in an assembly's metadata, as a public-signed spoof would copy it.</summary>
+    private static byte[] PublicKeyOf(string path)
+    {
+        using var pe = new PEReader(File.OpenRead(path));
+        var metadata = pe.GetMetadataReader();
+        var key = metadata.GetBlobBytes(metadata.GetAssemblyDefinition().PublicKey);
+        Assert.NotEmpty(key);
+        return key;
     }
 }

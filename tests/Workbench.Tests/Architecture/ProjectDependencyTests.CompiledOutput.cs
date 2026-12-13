@@ -58,7 +58,8 @@ public sealed partial class ProjectDependencyTests
     /// name&gt;</c>, and Core's output dir is <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;</c>. None of the
     /// three is a new dependency under working agreement 9. Their output still gets the checksum
     /// check and the SDK-namespace scan. Any other generator is a violation. The names alone prove
-    /// nothing: <see cref="KnownGeneratorAnalyzers"/> binds each to its source and public key token.
+    /// nothing: <see cref="KnownGeneratorAnalyzers"/> binds each to its source, and
+    /// <see cref="PinnedGeneratorAnalyzers"/> to its exact bytes (SHA-256).
     /// </summary>
     private static readonly (string Assembly, string Type)[] AllowedSourceGenerators =
     [
