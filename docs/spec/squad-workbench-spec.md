@@ -1190,7 +1190,7 @@ The app starts agents that run commands and reads files chosen by repository con
 ### [WB-015b] Fix SEC-05 and SEC-07 rows in the security checklist
 
 - Milestone: M0 Foundations and spikes
-- Issue: #119 (the suffixed ID does not follow WB-N = #N; the issue was opened before this block, so its GitHub title has no ID)
+- Issue: #119 (the suffixed ID does not follow WB-N = #N)
 - Labels: `type:docs`, `priority:p2`, `release:v0.1.0`, `area:security`, `area:docs`
 - Owner role: security
 - Depends on: WB-015
