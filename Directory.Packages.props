@@ -20,7 +20,8 @@
     Agent runtime (spec 2.17, D4 decided by WB-011, docs/adr/0004-agent-runtime.md).
     Squad.Agents.AI 2.0.0 was built against GitHub.Copilot.SDK 1.0.29 and its buildTransitive props
     select 1.0.29's build targets (bundled runtime copilot-runtime 1.0.107). Do not move the SDK on its own.
-    No project references these yet: WB-024 adds both PackageReferences to Workbench.Core.
+    WB-024b (#132) added both PackageReferences directly to Workbench.Core; GitHub.Copilot.SDK is
+    referenced directly so the lock file pins 1.0.29 (CentralPackageTransitivePinningEnabled is false).
   -->
   <ItemGroup Label="Agent runtime">
     <PackageVersion Include="Squad.Agents.AI" Version="[2.0.0]" />

@@ -39,18 +39,20 @@
 
   <!--
     Copilot runtime integrity (WB-024b, ADR-0004): Directory.Build.targets imports the checks.
-    These two values beat an environment variable of the same name, so the environment cannot
-    switch that import off; the target below fails the build if a global property did.
+    These two values beat an environment variable of the same name, but only if this file is
+    imported, and ImportDirectoryBuildProps or DirectoryBuildPropsPath in the environment, or any of
+    these names as a global property, removes this file or that import. That route is closed by
+    build/copilot-runtime/CopilotRuntimeGuard.targets, which every project file under src/ and tests/
+    imports itself: it fails the build (WBRT017, WBRT009) unless the item below and the one
+    CopilotRuntime.targets adds are both present. Items cannot be set from the environment or the
+    command line, so a caller cannot fake them.
   -->
   <PropertyGroup>
     <ImportDirectoryBuildTargets>true</ImportDirectoryBuildTargets>
     <DirectoryBuildTargetsPath>$(MSBuildThisFileDirectory)Directory.Build.targets</DirectoryBuildTargetsPath>
   </PropertyGroup>
-
-  <Target Name="_WorkbenchRequireCopilotRuntimeChecks" BeforeTargets="BeforeBuild;_DownloadCopilotCli"
-          Condition="'$(_WorkbenchCopilotRuntimeTargetsImported)' != 'true'">
-    <Error Code="WBRT009"
-           Text="Copilot runtime check: build/copilot-runtime/CopilotRuntime.targets was not imported (ImportDirectoryBuildTargets or DirectoryBuildTargetsPath overridden), so the runtime would not be verified (WB-024b)." />
-  </Target>
+  <ItemGroup>
+    <_WorkbenchDirectoryBuildPropsImported Include="$(MSBuildThisFileFullPath)" />
+  </ItemGroup>
 
 </Project>

@@ -1,0 +1,30 @@
+<Project>
+
+  <!--
+    Copilot runtime integrity guard (WB-024b, #132; ADR-0004 requirement 3).
+
+    Every project under src/ and tests/ imports this file from its own project file, with no
+    condition, so no environment variable and no global property can remove it. (Directory.Build.props
+    and Directory.Build.targets can both be switched off that way: ImportDirectoryBuildProps and
+    ImportDirectoryBuildTargets are read from the environment like any other property, and a global
+    property beats the values Directory.Build.props pins.) scripts/test-copilot-runtime-integrity.sh
+    fails if a project file under src/ or tests/ does not import it.
+
+    The guard trusts no property. It checks items: Directory.Build.props and CopilotRuntime.targets
+    each add one, and MSBuild has no way to set an item from the environment or the command line, so
+    a caller cannot fake either. It runs before BeforeBuild, before the SDK's download target and
+    before both of its copy targets, so a build that skipped either import reports each missing one
+    and stops before anything is downloaded, extracted or copied. Only names of imports are reported, never property values.
+  -->
+  <Target Name="_WorkbenchCopilotRuntimeGuard"
+          BeforeTargets="BeforeBuild;_DownloadCopilotCli;_CopyCopilotCliToOutput;_RegisterCopilotCliForCopy">
+    <Error Code="WBRT017" ContinueOnError="ErrorAndContinue" Condition="'@(_WorkbenchDirectoryBuildPropsImported)' == ''"
+           Text="Copilot runtime check: Directory.Build.props was not imported (ImportDirectoryBuildProps or DirectoryBuildPropsPath overridden, in the environment or as a global property), so the build conventions and the import pins it sets are missing (WB-024b)." />
+    <Error Code="WBRT009" ContinueOnError="ErrorAndContinue" Condition="'@(_WorkbenchCopilotRuntimeTargetsImported)' == ''"
+           Text="Copilot runtime check: build/copilot-runtime/CopilotRuntime.targets was not imported (ImportDirectoryBuildTargets or DirectoryBuildTargetsPath overridden, in the environment or as a global property), so the runtime would not be verified (WB-024b)." />
+    <!-- Both causes are reported above; this one stops the target, so nothing after it runs. -->
+    <Error Code="WBRT018" Condition="'@(_WorkbenchDirectoryBuildPropsImported)' == '' Or '@(_WorkbenchCopilotRuntimeTargetsImported)' == ''"
+           Text="Copilot runtime check: stopped before the runtime is downloaded, extracted or copied, because a required import is missing (see WBRT017 or WBRT009 above) (WB-024b)." />
+  </Target>
+
+</Project>

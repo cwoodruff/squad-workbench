@@ -27,7 +27,6 @@
   -->
 
   <PropertyGroup>
-    <_WorkbenchCopilotRuntimeTargetsImported>true</_WorkbenchCopilotRuntimeTargetsImported>
     <WorkbenchCopilotRuntimeSource Condition="'$(WorkbenchCopilotRuntimeSource)' == ''">Prefetched</WorkbenchCopilotRuntimeSource>
     <_WorkbenchCopilotExpectedVersion>1.0.107</_WorkbenchCopilotExpectedVersion>
     <_WorkbenchCopilotDirectory>$(MSBuildThisFileDirectory)</_WorkbenchCopilotDirectory>
@@ -39,6 +38,11 @@
     <_WorkbenchCopilotReleaseUrl>https://github.com/github/copilot-cli/releases/download/v$(_WorkbenchCopilotExpectedVersion)</_WorkbenchCopilotReleaseUrl>
     <_WorkbenchCopilotTasks>$(MSBuildThisFileDirectory)CopilotRuntimeTasks.cs</_WorkbenchCopilotTasks>
   </PropertyGroup>
+
+  <!-- Read by CopilotRuntimeGuard.targets (WBRT009). An item, because no caller can set one. -->
+  <ItemGroup>
+    <_WorkbenchCopilotRuntimeTargetsImported Include="$(MSBuildThisFileFullPath)" />
+  </ItemGroup>
 
   <UsingTask TaskName="WorkbenchCheckCopilotBuildInputs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
     <Task><Code Type="Class" Language="cs" Source="$(_WorkbenchCopilotTasks)" /></Task>
@@ -60,7 +64,7 @@
   <Target Name="_WorkbenchCopilotCheckInputs" BeforeTargets="BeforeBuild;_DownloadCopilotCli">
     <WorkbenchCheckCopilotBuildInputs
       RefusedPrefixes="Copilot;_Copilot;_MicrosoftAgentsAICopilot;WorkbenchCopilot;_WorkbenchCopilot"
-      RefusedNames="ImportDirectoryBuildTargets;DirectoryBuildTargetsPath;_DirectoryBuildTargetsFile;_DirectoryBuildTargetsBasePath;CustomBeforeDirectoryBuildTargets;CustomAfterDirectoryBuildTargets;CustomAfterMicrosoftCSharpTargets;AfterMicrosoftNETSdkTargets"
+      RefusedNames="ImportDirectoryBuildProps;DirectoryBuildPropsPath;ImportDirectoryBuildTargets;DirectoryBuildTargetsPath;_DirectoryBuildTargetsFile;_DirectoryBuildTargetsBasePath;CustomBeforeDirectoryBuildTargets;CustomAfterDirectoryBuildTargets;CustomAfterMicrosoftCSharpTargets;AfterMicrosoftNETSdkTargets"
       RefusedEnvironmentNames="IntermediateOutputPath;BaseIntermediateOutputPath"
       AllowedGlobalNames="WorkbenchCopilotRuntimeSource" />
 

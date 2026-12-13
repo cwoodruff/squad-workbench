@@ -106,6 +106,27 @@ else
   fail "workflow scan positive control: $(workflow_violations "$planted")"
 fi
 
+# Every project file under src/ and tests/ imports the guard itself, so no environment variable or
+# global property can remove it (WBRT017, WBRT009). A project that does not import it is a project
+# whose build can skip the checks through ImportDirectoryBuildProps/ImportDirectoryBuildTargets.
+GUARD_IMPORT='<Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />'
+missing_guard() {
+  local file
+  for file in "$@"; do
+    grep -qF -- "$GUARD_IMPORT" "$file" || printf '%s\n' "${file#"$REPO"/}"
+  done
+}
+projects=$(find "$REPO/src" "$REPO/tests" -name '*.csproj' -not -path '*/bin/*' -not -path '*/obj/*')
+found=$(missing_guard $projects)
+if [ -n "$projects" ] && [ -z "$found" ]; then pass "every project file under src/ and tests/ imports CopilotRuntimeGuard.targets"; else fail "project files without the guard import: $found"; fi
+planted="$WORK/planted-project"; mkdir -p "$planted"
+printf '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' > "$planted/NoGuard.csproj"
+if [ "$(missing_guard "$planted/NoGuard.csproj" | wc -l | tr -d ' ')" = "1" ]; then
+  pass "guard import scan finds a planted project file without the import (positive control)"
+else
+  fail "guard import scan positive control"
+fi
+
 # ---- Work copy ----------------------------------------------------------------------------------
 
 mkdir -p "$W" "$LOGS"
@@ -228,7 +249,24 @@ for SOURCE in $SOURCES; do
   printf '<Project />\n' > "$WORK/custom-after.targets"
   refused "environment CustomAfterDirectoryBuildTargets" 'WBRT001' 'CustomAfterDirectoryBuildTargets' -- \
     "CustomAfterDirectoryBuildTargets=$(native_path "$WORK/custom-after.targets")" --
-  refused "global property ImportDirectoryBuildTargets=false" 'WBRT009' -- -- "-p:ImportDirectoryBuildTargets=false"
+  refused "global property ImportDirectoryBuildTargets=false" 'WBRT009' 'WBRT018' -- -- "-p:ImportDirectoryBuildTargets=false"
+  # The guard checks items, not a property, so setting the old marker property changes nothing.
+  printf '#!/bin/sh\necho fake\n' > "$WORK/$SENTINEL-runtime"
+  refused "global ImportDirectoryBuildTargets=false with the marker _WorkbenchCopilotRuntimeTargetsImported=true and CopilotCliBinaryPath" \
+    'WBRT009' 'WBRT018' -- -- "-p:ImportDirectoryBuildTargets=false" "-p:_WorkbenchCopilotRuntimeTargetsImported=true" \
+    "-p:CopilotCliBinaryPath=$(native_path "$WORK/$SENTINEL-runtime")"
+  check "marker route: the fake runtime was not copied (Core's $ENTRY still matches the manifest)" [ "$(sha "$CORE_NATIVE/$ENTRY")" = "$(manifest_hash "$ENTRY")" ]
+  # Environment only (Bishop's route): with both imports switched off in the environment, neither
+  # Directory.Build.props nor Directory.Build.targets runs; the guard each project file imports does.
+  # The compile basics those files would set come from the environment too.
+  ENV_BASICS=(TargetFramework=net10.0 ImplicitUsings=enable Nullable=enable LangVersion=latest)
+  refused "environment ImportDirectoryBuildProps=false and ImportDirectoryBuildTargets=false with CopilotCliBinaryPath" \
+    'WBRT017' 'WBRT009' 'WBRT018' -- ImportDirectoryBuildProps=false ImportDirectoryBuildTargets=false "${ENV_BASICS[@]}" \
+    "CopilotCliBinaryPath=$(native_path "$WORK/$SENTINEL-runtime")" --
+  check "environment import route: the fake runtime was not copied (Core's $ENTRY still matches the manifest)" [ "$(sha "$CORE_NATIVE/$ENTRY")" = "$(manifest_hash "$ENTRY")" ]
+  refused "environment ImportDirectoryBuildProps=false alone" 'WBRT017' 'WBRT018' -- ImportDirectoryBuildProps=false "${ENV_BASICS[@]}" --
+  expect_pass "the same compile basics from the environment, imports left on (control for the environment import route)" \
+    build control-env-basics "${ENV_BASICS[@]}" --
   refused "global property WorkbenchCopilotRuntimeSource=Other" 'WBRT004' -- -- "-p:WorkbenchCopilotRuntimeSource=Other"
 
   # CopilotCliVersion other than 1.0.107 from a project file (not a global property). Only Core's
