@@ -300,16 +300,16 @@ Each decision has a default so work is never blocked. Issue WB-002 asks the Prod
 |---|---|---|---|
 | D1 | UI framework | Avalonia 12.2.x, MIT core packages only, no paid components | Decided by owner |
 | D2 | Target framework | .NET 10 | Decided in this spec |
-| D3 | Platforms and tiers | macOS tier 1 (used daily, every release verified by hand). Windows tier 2 (CI plus a manual smoke run per release from v0.2.0). Linux tier 3 (CI plus best-effort smoke run on one mainstream distribution) | Assumed |
+| D3 | Platforms and tiers | macOS tier 1 (used daily, every release verified by hand). Windows tier 2 (CI plus a manual smoke run per release from v0.2.0). Linux tier 3 (CI plus best-effort smoke run on one mainstream distribution) | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
 | D4 | Agent runtime | GitHub Copilot SDK for .NET through `Squad.Agents.AI` if Spike A passes. Otherwise a C# client for the Agent Client Protocol against `copilot --acp` | Decided by WB-011: Option 1, the Copilot SDK through `Squad.Agents.AI` on the SDK's bundled runtime only, see 2.13 |
-| D5 | Hosts | GitHub Copilot only, behind the `ISessionRuntime` adapter | Assumed |
-| D6 | Distribution | Personal use first. Signing and notarization happen only if the owner decides to distribute | Assumed |
-| D7 | License | MIT | Assumed |
-| D8 | App identity | Display name "Squad Workbench", repository `squad-workbench`, application id `dev.squadworkbench.app`, root namespace `Workbench` | Assumed |
+| D5 | Hosts | GitHub Copilot only, behind the `ISessionRuntime` adapter | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
+| D6 | Distribution | Personal use first. Signing and notarization happen only if the owner decides to distribute | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
+| D7 | License | MIT | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
+| D8 | App identity | Display name "Squad Workbench", repository `squad-workbench`, application id `dev.squadworkbench.app`, root namespace `Workbench` | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
 | D9 | Journal storage | JSON Lines files, one per session, no database | Decided in this spec |
 | D10 | MVVM library | CommunityToolkit.Mvvm with compiled bindings | Decided in this spec |
 | D11 | Approval choices in v1 | "Allow once" and "Deny" only. Pending approvals never time out into an allow | Decided in this spec |
-| D12 | Relationship to squad-hub | Independent project. Ideas are reused. Any ported code keeps the original MIT copyright notice in a `NOTICE` file. The maintainer is told about the project and about the Squad 2.0 health bug | Assumed |
+| D12 | Relationship to squad-hub | Independent project. Ideas are reused. Any ported code keeps the original MIT copyright notice in a `NOTICE` file. The maintainer is told about the project and about the Squad 2.0 health bug | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
 
 ## 2.5 Functional requirements
 

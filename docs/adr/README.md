@@ -32,7 +32,7 @@ The status of each record matches the Status column of section 2.4.
 | Status | Meaning | What changes it |
 |---|---|---|
 | Decided | Section 2.4 says "Decided by owner" or "Decided in this spec". The record quotes which | A `spec-change` pull request |
-| Assumed | A default chosen so the backlog could be written | WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)): the Product Owner confirms or changes it, and the record becomes "decided" with the Product Owner named |
+| Assumed | A default chosen so the backlog could be written | WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)): the Product Owner confirms or changes it, and the record becomes "decided" with the Product Owner named. D3, D5, D6, D7, D8 and D12 had this status; the Product Owner confirmed all six on 2026-12-13 |
 | Pending | Waiting on spike results. Only D4 had this status ("Pending spikes, see 2.13"); WB-011 decided it | WB-011 ([#11](https://github.com/cwoodruff/squad-workbench/issues/11)) applies the decision rule in section 2.13 and marks the record "decided" |
 | Superseded | Replaced by a later record | Not used yet |
 
@@ -42,13 +42,13 @@ The status of each record matches the Status column of section 2.4.
 |---|---|---|
 | [ADR-0001](0001-ui-framework.md) | D1 UI framework | Decided (by owner) |
 | [ADR-0002](0002-target-framework.md) | D2 Target framework | Decided (in this spec) |
-| [ADR-0003](0003-platforms-and-tiers.md) | D3 Platforms and tiers | Assumed |
+| [ADR-0003](0003-platforms-and-tiers.md) | D3 Platforms and tiers | Decided (by owner, confirmed by the Product Owner on 2026-12-13 through WB-002) |
 | [ADR-0004](0004-agent-runtime.md) | D4 Agent runtime | Decided (by WB-011: Option 1, Copilot SDK through `Squad.Agents.AI`, bundled runtime only) |
-| [ADR-0005](0005-hosts.md) | D5 Hosts | Assumed |
-| [ADR-0006](0006-distribution.md) | D6 Distribution | Assumed |
-| [ADR-0007](0007-license.md) | D7 License | Assumed |
-| [ADR-0008](0008-app-identity.md) | D8 App identity | Assumed |
+| [ADR-0005](0005-hosts.md) | D5 Hosts | Decided (by owner, confirmed by the Product Owner on 2026-12-13 through WB-002) |
+| [ADR-0006](0006-distribution.md) | D6 Distribution | Decided (by owner, confirmed by the Product Owner on 2026-12-13 through WB-002) |
+| [ADR-0007](0007-license.md) | D7 License | Decided (by owner, confirmed by the Product Owner on 2026-12-13 through WB-002) |
+| [ADR-0008](0008-app-identity.md) | D8 App identity | Decided (by owner, confirmed by the Product Owner on 2026-12-13 through WB-002) |
 | [ADR-0009](0009-journal-storage.md) | D9 Journal storage | Decided (in this spec) |
 | [ADR-0010](0010-mvvm-library.md) | D10 MVVM library | Decided (in this spec) |
 | [ADR-0011](0011-approval-choices-in-v1.md) | D11 Approval choices in v1 | Decided (in this spec) |
-| [ADR-0012](0012-relationship-to-squad-hub.md) | D12 Relationship to squad-hub | Assumed |
+| [ADR-0012](0012-relationship-to-squad-hub.md) | D12 Relationship to squad-hub | Decided (by owner, confirmed by the Product Owner on 2026-12-13 through WB-002; telling the maintainer is pending, WB-017 [#17](https://github.com/cwoodruff/squad-workbench/issues/17)) |

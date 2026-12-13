@@ -1,7 +1,7 @@
 # ADR-0006: Distribution
 
 - Specification decision: D6
-- Status: **Assumed** (section 2.4: "Assumed"). Confirmation step: **WB-002** ([#2](https://github.com/cwoodruff/squad-workbench/issues/2))
+- Status: **Decided** by the Product Owner, Chris Woodruff, on 2026-12-13, confirmed as written through **WB-002** ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)) (section 2.4: "Decided by owner")
 - Source: [Specification section 2.4, Decisions](../spec/squad-workbench-spec.md#24-decisions), row D6
 
 ## Context
@@ -14,7 +14,7 @@ Personal use first. Signing and notarization happen only if the owner decides to
 
 ## Status
 
-Assumed. This is a default chosen so the backlog could be written. WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)) is the confirmation step: the Product Owner decides whether other people will install the app, which controls signing work in M6, then this record is updated to "decided" with the Product Owner named. Issues labeled `conditional` that depend on this decision get a comment stating the outcome.
+Decided. The Product Owner, Chris Woodruff, confirmed this decision as written on 2026-12-13 through WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)), with no change to its content. Changing it requires a `spec-change` pull request approved by the Product Owner. Issues labeled `conditional` that depend on this decision get a comment stating the outcome: personal use first, signing and notarization happen only if the owner decides to distribute, and those issues stay conditional.
 
 ## Consequences
 

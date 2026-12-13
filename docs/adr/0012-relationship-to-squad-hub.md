@@ -1,7 +1,7 @@
 # ADR-0012: Relationship to squad-hub
 
 - Specification decision: D12
-- Status: **Assumed** (section 2.4: "Assumed"). Confirmation step: **WB-002** ([#2](https://github.com/cwoodruff/squad-workbench/issues/2))
+- Status: **Decided** by the Product Owner, Chris Woodruff, on 2026-12-13, confirmed as written through **WB-002** ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)) (section 2.4: "Decided by owner"). The "maintainer is told" item is still pending, tracked by **WB-017** ([#17](https://github.com/cwoodruff/squad-workbench/issues/17))
 - Source: [Specification section 2.4, Decisions](../spec/squad-workbench-spec.md#24-decisions), row D12
 
 ## Context
@@ -16,7 +16,9 @@ Independent project. Ideas are reused. Any ported code keeps the original MIT co
 
 ## Status
 
-Assumed. This is a default chosen so the backlog could be written. WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)) is the confirmation step: the Product Owner confirms or changes this decision, then this record is updated to "decided" with the Product Owner named. Any change that affects other sections is raised as a `spec-change` pull request.
+Decided. The Product Owner, Chris Woodruff, confirmed this decision as written on 2026-12-13 through WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)), with no change to its content. Changing it requires a `spec-change` pull request approved by the Product Owner.
+
+One part of the decision is still pending: the maintainer has not yet been told about the project or about the Squad 2.0 health bug, and no upstream issue exists. That step is tracked by WB-017 ([#17](https://github.com/cwoodruff/squad-workbench/issues/17)).
 
 ## Consequences
 
