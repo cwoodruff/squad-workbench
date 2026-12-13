@@ -21,9 +21,9 @@
 | SEC-02 No permission-opening flags | T-A2, T-R6 | `Sec02_LaunchArguments_ContainNoPermissionOpeningFlag` and `Sec02_FlagAddedByDependency_IsStripped` | Unit | WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | WB-036, WB-007; review WB-047 | Not started |
 | SEC-03 Never allowed by timeout | T-A3 | `Sec03_PendingApproval_NeverResolvesToAllowed_WithoutDecision` (waits, then asserts not allowed) | Core integration | WB-035 ([#35](https://github.com/cwoodruff/squad-workbench/issues/35)) | WB-045 (`Sec03_UnansweredApproval_StaysPending_WithControlledClock`, `Sec03_DenyAfter_ExpiresToDenied_NeverAllowed`); review WB-047 | Not started |
 | SEC-04 No shell, argument list, absolute path | T-P1, T-P2, T-P7, T-R9 | `Sec04_ArgumentWithShellMetacharacters_ArrivesLiterally_NoSideEffect` and `Sec04_Locator_ResolvesAbsolutePath_IgnoresWorkingDirectory` | Core integration | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | WB-024, WB-078; review WB-061 | Not started |
-| SEC-05 No `.cmd`/`.bat` through `cmd.exe` on Windows | T-P3 | `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect` on `windows-latest`; interim `Sec05_OnlyShimPresent_ReportsUnavailable` | Core integration, Windows CI | WB-078 ([#78](https://github.com/cwoodruff/squad-workbench/issues/78)) | WB-049 (interim rule in M3); review WB-061 | Not started |
+| SEC-05 No `.cmd`/`.bat` through `cmd.exe` on Windows | T-P3 | `Sec05_OnlyShimPresent_ReportsUnavailable` (M3 rule: a shim is never executed) | Core integration, Windows CI | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | WB-078 (M5 follow-up: `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect` on `windows-latest`, with a control run); review WB-061 | Not started |
 | SEC-06 Documents named from a fixed list | T-R1 | `Sec06_MemberNotOnRoster_IsRefused` and `Sec06_DocumentProvider_AcceptsNoPathFromCaller` | Unit, architecture | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | review WB-061 | Not started |
-| SEC-07 Realpath confinement | T-R1, T-R2 | `Sec07_SymlinkedSquadDirOutsideRoot_IsRefused` and `Sec07_SymlinkedDocumentOutsideRoot_IsRefused` | Core integration (real symlinks) | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | WB-055; review WB-061 | Not started |
+| SEC-07 Realpath confinement | T-R1, T-R2 | `Sec07_SymlinkedSquadDirOutsideRoot_IsRefused` and `Sec07_SymlinkedDocumentOutsideRoot_IsRefused` | Core integration (real symlinks) | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | WB-051 (`.squad/config.json`), WB-052 (`squad.agent.md`, `team.md`), WB-055; review WB-061 | Not started |
 | SEC-08 Outside state only by user setting | T-R3, T-R7 | `Sec08_SettingOff_NoFileOutsideProjectIsOpened` and `Sec08_RepositoryFile_CannotEnableFollowExternalState` | Core integration | WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)) | WB-020; review WB-061 | Not started |
 | SEC-09 256 KB cap, truncation stated | T-R4 | `Sec09_OversizedDocument_TruncatedAt256KB_AndFlagged` | Unit | WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/53)) | WB-056 (shows the flag) | Not started |
 | SEC-10 Rendered as text, never markup | T-R5, T-A4, T-A5 | `Sec10_TranscriptMarkup_ShownLiterally` (headless) | Headless UI | WB-033 ([#33](https://github.com/cwoodruff/squad-workbench/issues/33)) | WB-037, WB-040, WB-056; review WB-047 | Not started |
@@ -92,12 +92,17 @@ Owning issue: WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/
 
 ### SEC-05: no `.cmd` or `.bat` shim through `cmd.exe` on Windows
 
-Owning issue: WB-078 ([#78](https://github.com/cwoodruff/squad-workbench/issues/78)). Worked example in [threat model section 7](threat-model.md#7-worked-example-the-windows-npm-cmd-shim-injection).
+Owning issue: WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)), in M3. Its test proves SEC-05 on its own, because in M3 a `.cmd` or `.bat` shim is never executed. WB-061's review checks this row at M3 and does not wait for any M5 issue. WB-078 ([#78](https://github.com/cwoodruff/squad-workbench/issues/78)) is the M5 follow-up: it adds a safe route for npm installs and the attack regression test, and must keep SEC-05 passing. Worked example in [threat model section 7](threat-model.md#7-worked-example-the-windows-npm-cmd-shim-injection).
 
 | Test | Proves | Issue | Source |
 |---|---|---|---|
-| `Sec05_OnlyShimPresent_ReportsUnavailable`: on Windows with only `squad.cmd` on `PATH`, the result is "unavailable" with a reason and nothing is executed | The M3 interim rule | WB-049 ([#49](https://github.com/cwoodruff/squad-workbench/issues/49)) | From AC |
-| `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect`: on `windows-latest`, a `PATH` directory whose name contains command separators holds the shim; run health and assert the marker the injected command would create does not exist | The attack from 2.20 does not work | WB-078 | From AC |
+| `Sec05_OnlyShimPresent_ReportsUnavailable`: on Windows with only a fake `squad.cmd` on `PATH`, where the fake `squad.cmd` writes a marker file if it runs, the result is "unavailable" with a reason and the marker file does not exist | The M3 rule: no shim reaches `cmd.exe` | WB-049 | From AC |
+
+Also covered by WB-078 (M5 follow-up):
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect`: on `windows-latest`, a `PATH` directory whose name contains command separators holds the shim; run health and assert the marker the injected command would create does not exist. **Control run** (proposed, not in WB-078's AC, see [gaps](#gaps)) in the same test, before the real run: start the same shim from the same `PATH` directory the way a caller that applies only SEC-04 would, with `ProcessStartInfo` where `FileName` is the absolute shim path, the arguments go through `ArgumentList`, and `UseShellExecute = false`. Windows runs a `.cmd` or `.bat` started this way through `cmd.exe /c`. Assert the marker file **is** created, then delete it. If the control run does not create the marker, the test fails, because the fixture is not a real attack and a "no side effect" result would prove nothing. The injected payload never appears unquoted on any command line the test itself builds, so the only route by which it can reach `cmd.exe` is the shim's directory name, as in the attack | The attack from 2.20 does not work, and the fixture is shown to be a real attack | WB-078 | From AC (control run proposed, see gaps) |
 | `Sec05_NpmInstall_RunsNodeWithEntryScript_NeverTheShim` | The safe route for npm installs | WB-078 | From AC (task) |
 | `Sec05_NoCodePathPassesRepositoryOrPathTextToCmdExe` (architecture or code search test) | No other route reopens it | WB-078 | From AC |
 
@@ -121,7 +126,19 @@ Owning issue: WB-053 ([#53](https://github.com/cwoodruff/squad-workbench/issues/
 | `Sec07_RosterWithTraversalMemberName_IsRefused`: a roster that itself lists a member named `../../.ssh` (or similar traversal); requesting that member's charter or history is refused by realpath confinement, and no file outside the root is opened | Confinement holds even when the roster is hostile (T-R1) | WB-053 | Proposed (see gaps) |
 | `Sec07_LinkedTeam_WithSettingOn_StillConfined`: with "follow external Squad state" on, a link inside the external root that leaves it is refused | Confinement holds for external roots too (2.14) | WB-055 ([#55](https://github.com/cwoodruff/squad-workbench/issues/55)) | Proposed (task in WB-055) |
 
+Also covered by WB-051 and WB-052, which read their own files outside `ISquadDocumentProvider`. In each test the outside target holds a sentinel string. The test asserts that the file is refused, that the refusal result is the one the issue states, and that the sentinel never appears in the parsed view, the Squad tab, a warning or the log.
+
+| Test | Proves | Issue | Source |
+|---|---|---|---|
+| `Sec07_SymlinkedConfigJsonOutsideRoot_IsRefused`: `.squad/config.json` is a symlink to a file outside the accepted root. The config is reported as refused with a warning and the rest of the Squad tab still works | The config read is confined (file case) | WB-051 ([#51](https://github.com/cwoodruff/squad-workbench/issues/51)) | From AC |
+| `Sec07_SymlinkedSquadDirOutsideRoot_ConfigIsRefused`: `.squad` is a symlink to a directory outside the root that holds a `config.json` | The config read is confined (parent directory case) | WB-051 | From AC |
+| `Sec07_SymlinkedCapabilitiesFileOutsideRoot_IsRefused`: `.github/agents/squad.agent.md` is a symlink to a file outside the root. The roster falls back to `team.md` and the roster source is shown | The capabilities read is confined (file case) | WB-052 ([#52](https://github.com/cwoodruff/squad-workbench/issues/52)) | From AC |
+| `Sec07_SymlinkedTeamMdOutsideRoot_IsRefused`: `.squad/team.md` is a symlink to a file outside the root. With the capabilities file also refused, no roster is loaded and a warning is recorded | The `team.md` read is confined (file case) | WB-052 | From AC |
+| `Sec07_SymlinkedRosterParentDirOutsideRoot_IsRefused`, one case each for `.squad`, `.github` and `.github/agents` as a symlink to a directory outside the root | The roster reads are confined (parent directory cases) | WB-052 | From AC |
+
 On Windows the symlink tests may need developer mode or a junction. If a system cannot create the link in CI, the test is skipped with a linked issue, as 2.19 requires.
+
+Proposed, not From AC (see [gaps](#gaps)): on Windows a directory can also be redirected by a junction, which needs neither developer mode nor administrator rights, and confinement code that checks only for symbolic links can miss one. Each directory test (`.squad` for WB-051 and WB-053; `.squad`, `.github` and `.github/agents` for WB-052) should therefore also have a junction case on Windows, in addition to its symlink case. No acceptance criterion requires the junction cases yet.
 
 ### SEC-08: outside state only through the user's own setting
 
@@ -210,5 +227,11 @@ Tests this checklist expects but the specification's issue text does not yet req
 | SEC-11 | Only WB-023 validates names. Model names from `.squad/config.json` (WB-051) and member names from the roster (WB-052) are shown in the Squad tab, and SEC-11 covers "shown" | Ripley: decide whether WB-051 and WB-052 apply the SEC-11 pattern |
 | SEC-04 | WB-024 and WB-049 list "without a shell" as a task, but neither has an acceptance criterion that tests it. WB-078's regression test covers Windows only | Ripley: add an AC to WB-049 for the metacharacter and working-directory tests |
 | SEC-02 | WB-024's AC tests that no flag is present, but not that a flag added by a dependency is stripped | Ripley: add the stripping test to WB-024's AC |
+| SEC-05 | WB-078's AC requires the injection regression test to pass, but not a control run proving that its fixture really triggers the injection when the shim is started the way a SEC-04-only caller would start it (`ProcessStartInfo`, absolute `FileName`, `ArgumentList`, `UseShellExecute = false`) | Ripley: add the control run to WB-078's AC, or accept it as part of WB-078's review |
 | SEC-07 | WB-053's ACs cover symlinks only. No AC covers a roster that itself contains a traversal member name such as `../../.ssh`, which passes the "on the roster" check (SEC-06) and must be stopped by realpath confinement (T-R1) | Ripley: add `Sec07_RosterWithTraversalMemberName_IsRefused` to WB-053's AC |
+| SEC-07 | The symlink ACs of WB-051, WB-052 and WB-053 name symlinks only. On Windows a directory can also be redirected by a junction, so the junction cases for the directory tests are Proposed | Ripley: add junction cases to the WB-051, WB-052 and WB-053 symlink acceptance criteria |
 | SEC-01 | No AC names the `allow_always` option seen in ACP payloads (5.2) | Ripley: add to WB-036 if the runtime decision (WB-011) offers that option |
+
+Closed gaps:
+
+- SEC-07 for files read outside `ISquadDocumentProvider`: `.squad/config.json` (WB-051) and `.github/agents/squad.agent.md` and `.squad/team.md` (WB-052) had no confinement task or test. Closed by the `spec-change` pull request [#120](https://github.com/cwoodruff/squad-workbench/pull/120), which added realpath tasks, refusal results and symlink test criteria to both issues. The rows are in the SEC-07 detail as From AC.
