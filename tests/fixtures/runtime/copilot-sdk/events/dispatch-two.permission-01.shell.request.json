@@ -1,0 +1,49 @@
+{
+  "seq": 1,
+  "clrType": "PermissionRequestShell",
+  "kind": "shell",
+  "sessionId": "00000000-0000-0000-0000-000000000000",
+  "toolCallId": "toolu_REDACTED_03",
+  "toolName": "bash",
+  "agentIdFromEvents": "00000000-0000-0000-0000-0000000000a1",
+  "decision": "approve-once",
+  "request": {
+    "canOfferSessionApproval": true,
+    "commands": [
+      {
+        "identifier": "echo",
+        "readOnly": true
+      }
+    ],
+    "commandSegments": [
+      {
+        "fullCommandText": "echo \u0027SPIKE-B-MARKER 60df3717\u0027",
+        "identifier": "echo"
+      }
+    ],
+    "fullCommandText": "echo \u0027SPIKE-B-MARKER 60df3717\u0027 \u003E\u003E marker.txt",
+    "hasWriteFileRedirection": true,
+    "intention": "Append marker line to marker.txt",
+    "possiblePaths": [
+      "marker.txt"
+    ],
+    "possibleUrls": [],
+    "toolCallId": "toolu_REDACTED_03"
+  },
+  "invocation": {
+    "SessionId": "00000000-0000-0000-0000-000000000000",
+    "ManagedSettingsEnabled": false,
+    "AssistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    },
+    "PromptRequest": {
+      "kind": "commands",
+      "canOfferSessionApproval": false,
+      "commandIdentifiers": [],
+      "fullCommandText": "echo \u0027SPIKE-B-MARKER 60df3717\u0027 \u003E\u003E marker.txt",
+      "intention": "Append marker line to marker.txt",
+      "toolCallId": "toolu_REDACTED_03"
+    }
+  }
+}

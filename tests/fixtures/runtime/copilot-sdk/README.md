@@ -25,3 +25,5 @@ Redactions, applied before commit:
 | Build output path of the spike | `<spike-bin>` |
 
 No token, user name or environment variable appears in any file. The nonce in each marker line is random per run and identifies nothing.
+
+Session event stream fixtures from Spike B (WB-008) are in [`events/`](events/README.md).

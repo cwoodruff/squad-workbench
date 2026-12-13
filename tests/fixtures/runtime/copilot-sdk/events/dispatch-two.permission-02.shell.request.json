@@ -1,0 +1,49 @@
+{
+  "seq": 2,
+  "clrType": "PermissionRequestShell",
+  "kind": "shell",
+  "sessionId": "00000000-0000-0000-0000-000000000000",
+  "toolCallId": "toolu_REDACTED_04",
+  "toolName": "bash",
+  "agentIdFromEvents": "00000000-0000-0000-0000-0000000000a2",
+  "decision": "reject",
+  "request": {
+    "canOfferSessionApproval": true,
+    "commands": [
+      {
+        "identifier": "echo",
+        "readOnly": true
+      }
+    ],
+    "commandSegments": [
+      {
+        "fullCommandText": "echo \u0027SPIKE-B-DENIED 60df3717\u0027",
+        "identifier": "echo"
+      }
+    ],
+    "fullCommandText": "echo \u0027SPIKE-B-DENIED 60df3717\u0027 \u003E\u003E denied.txt",
+    "hasWriteFileRedirection": true,
+    "intention": "Append line to denied.txt",
+    "possiblePaths": [
+      "denied.txt"
+    ],
+    "possibleUrls": [],
+    "toolCallId": "toolu_REDACTED_04"
+  },
+  "invocation": {
+    "SessionId": "00000000-0000-0000-0000-000000000000",
+    "ManagedSettingsEnabled": false,
+    "AssistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    },
+    "PromptRequest": {
+      "kind": "commands",
+      "canOfferSessionApproval": false,
+      "commandIdentifiers": [],
+      "fullCommandText": "echo \u0027SPIKE-B-DENIED 60df3717\u0027 \u003E\u003E denied.txt",
+      "intention": "Append line to denied.txt",
+      "toolCallId": "toolu_REDACTED_04"
+    }
+  }
+}
