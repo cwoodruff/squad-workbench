@@ -65,7 +65,7 @@ internal sealed record ProjectFile(string? Agent, string? Model)
         var path = Path.Combine(directory, FileName);
         var info = new FileInfo(path);
         var isLink = info.LinkTarget is not null;
-        if (!isLink && !info.Exists && !Directory.Exists(path))
+        if (!isLink && !info.Exists && !Directory.Exists(path) && !IsListedIn(directory))
         {
             return Empty;
         }
@@ -200,6 +200,24 @@ internal sealed record ProjectFile(string? Agent, string? Model)
     {
         warnings.Add(new(SelectionWarningKind.ProjectFileInvalid, $"{FileName} was ignored because {reason}."));
         return Empty;
+    }
+
+    /// <summary>
+    /// Whether the directory lists an entry with the file's name. Some special files report as
+    /// neither a file nor a directory (on Windows, a Unix domain socket file is one), so an entry
+    /// that is listed but not a file or directory is not regular, rather than absent.
+    /// </summary>
+    private static bool IsListedIn(string directory)
+    {
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = 0,
+            IgnoreInaccessible = true,
+            MatchType = MatchType.Simple,
+            RecurseSubdirectories = false,
+        };
+
+        return Directory.EnumerateFileSystemEntries(directory, FileName, options).Any();
     }
 
     private static SelectionWarning NotRegular() =>
