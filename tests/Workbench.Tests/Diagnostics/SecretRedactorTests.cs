@@ -49,10 +49,10 @@ public sealed class SecretRedactorTests
     [InlineData("tool -password '{0}'", "tool -password '***'")]
     [InlineData("GET https://example.test/x?access_token={0}&page=2", "GET https://example.test/x?access_token=***&page=2")]
     [InlineData("clone https://user:{0}@example.test/repo.git", "clone https://user:***@example.test/repo.git")]
-    [InlineData("Authorization: Bearer {0}", "Authorization: Bearer ***")]
-    [InlineData("authorization: Basic {0}", "authorization: Basic ***")]
-    [InlineData("Authorization: token {0}", "Authorization: token ***")]
-    [InlineData("curl -H 'Authorization: Bearer {0}' https://example.test", "curl -H 'Authorization: Bearer ***' https://example.test")]
+    [InlineData("Authorization: Bearer {0}", "Authorization: ***")]
+    [InlineData("authorization: Basic {0}", "authorization: ***")]
+    [InlineData("Authorization: token {0}", "Authorization: ***")]
+    [InlineData("curl -H 'Authorization: Bearer {0}' https://example.test", "curl -H 'Authorization: ***' https://example.test")]
     [InlineData("sent bearer {0} upstream", "sent bearer *** upstream")]
     public void SecretNamedValuesAreMaskedInText(string format, string expected)
     {
@@ -69,12 +69,48 @@ public sealed class SecretRedactorTests
     [InlineData("failed: password={0}", "failed: password=***")]
     [InlineData("Error: GITHUB_TOKEN={0}", "Error: GITHUB_TOKEN=***")]
     [InlineData("env=GITHUB_TOKEN={0}", "env=GITHUB_TOKEN=***")]
-    [InlineData("header: Authorization: Basic {0}", "header: Authorization: Basic ***")]
+    [InlineData("header: Authorization: Basic {0}", "header: Authorization: ***")]
     [InlineData("System.InvalidOperationException: password={0}", "System.InvalidOperationException: password=***")]
     [InlineData("a=b c: d=e GH_TOKEN={0} model=gpt-5", "a=b c: d=e GH_TOKEN=*** model=gpt-5")]
     public void Sec13SecretAfterAnotherNamedValueIsMasked(string format, string expected)
     {
         // A name: value pair in front of the secret must not swallow it (Kane R1 on PR #135).
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, Secret);
+
+        var redacted = SecretRedactor.RedactText(text);
+
+        Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        Assert.Equal(expected, redacted);
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("{{\\\"password\\\":\\\"{0}\\\",\\\"model\\\":\\\"gpt-5\\\"}}", "{\\\"password\\\":\\\"***\\\",\\\"model\\\":\\\"gpt-5\\\"}")]
+    [InlineData("args={{\\\"token\\\": \\\"{0}\\\"}}", "args={\\\"token\\\": \\\"***\\\"}")]
+    [InlineData("{{'password': '{0}', 'model': 'gpt-5'}}", "{'password': '***', 'model': 'gpt-5'}")]
+    [InlineData("{{'api_key':'{0}'}}", "{'api_key':'***'}")]
+    public void Sec13EscapedAndSingleQuotedKeysAreMasked(string format, string expected)
+    {
+        // Kane R4 on PR #135 at 69bb2e6: tool-call arguments arrive as stringified JSON.
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, Secret);
+
+        var redacted = SecretRedactor.RedactText(text);
+
+        Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        Assert.Equal(expected, redacted);
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("Authorization: Negotiate {0}", "Authorization: ***")]
+    [InlineData("Proxy-Authorization: NTLM {0}", "Proxy-Authorization: ***")]
+    [InlineData("Authorization: Digest username=\"bob\", response=\"{0}\"", "Authorization: ***")]
+    [InlineData("curl -H 'Authorization: Negotiate {0}' https://example.test", "curl -H 'Authorization: ***' https://example.test")]
+    [InlineData("{{\"Authorization\": \"Negotiate {0}\", \"model\": \"gpt-5\"}}", "{\"Authorization\": \"***\", \"model\": \"gpt-5\"}")]
+    [InlineData("Authorization: Negotiate {0}\nnext line", "Authorization: ***\nnext line")]
+    public void Sec13AuthorizationCredentialIsMaskedWhateverTheScheme(string format, string expected)
+    {
+        // Kane R5 on PR #135 at 69bb2e6: a scheme outside bearer/basic/token/digest left the credential.
         var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, Secret);
 
         var redacted = SecretRedactor.RedactText(text);

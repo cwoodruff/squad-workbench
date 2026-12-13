@@ -12,7 +12,8 @@ namespace Workbench.Core.Diagnostics;
 /// <see cref="SecretNames.IsSecretName">looks like a secret</see> is replaced by <see cref="Mask"/>.
 /// In free text this covers <c>NAME=value</c>, <c>name: value</c>, <c>"name": "value"</c>,
 /// <c>--name value</c>, <c>--name=value</c>, <c>?name=value</c> in a URL, and
-/// <c>Authorization: Basic x</c> or <c>token x</c>.
+/// <c>'name': 'value'</c>, escaped JSON <c>\"name\":\"value\"</c>, and the whole credential after
+/// <c>Authorization:</c> or <c>Proxy-Authorization:</c> whatever its scheme.
 /// </description></item>
 /// <item><description>
 /// By shape: values that look like a credential whatever they are called: GitHub tokens
@@ -102,24 +103,45 @@ internal static class SecretRedactor
 
             var valueAt = prefix.Index + prefix.Length;
             at = valueAt;
-            if (!SecretNames.IsSecretName(prefix.Groups["name"].Value))
+            var name = prefix.Groups["name"].Value;
+            if (!SecretNames.IsSecretName(name))
             {
                 continue;
             }
 
-            var value = NamedValueValue.Match(text, valueAt);
-            if (!value.Success)
+            int end;
+            string quote;
+            if (IsAuthorizationName(name))
+            {
+                // Kane R5 on PR #135: after Authorization or Proxy-Authorization the whole
+                // credential is masked, scheme included, whatever the scheme is.
+                var scheme = prefix.Groups["scheme"];
+                var start = scheme.Success ? scheme.Index : valueAt;
+                if (!CredentialAt(text, start, prefix.Index, out end, out quote))
+                {
+                    continue;
+                }
+
+                valueAt = start;
+            }
+            else
+            {
+                var value = NamedValueValue.Match(text, valueAt);
+                if (!value.Success)
+                {
+                    continue;
+                }
+
+                end = valueAt + value.Length;
+                quote = QuoteOf(value.Value);
+            }
+
+            at = end;
+            if (end - valueAt == Mask.Length && string.CompareOrdinal(text, valueAt, Mask, 0, Mask.Length) == 0)
             {
                 continue;
             }
 
-            at = valueAt + value.Length;
-            if (value.Value == Mask)
-            {
-                continue;
-            }
-
-            var quote = value.Value[0] is '"' or '\'' ? value.Value[0].ToString() : string.Empty;
             builder ??= new StringBuilder(text.Length);
             builder.Append(text, copied, valueAt - copied).Append(quote).Append(Mask).Append(quote);
             copied = at;
@@ -131,6 +153,52 @@ internal static class SecretRedactor
         }
 
         return builder.Append(text, copied, text.Length - copied).ToString();
+    }
+
+    /// <summary>True for <c>Authorization</c>, <c>Proxy-Authorization</c> and other names that end in an authorization segment.</summary>
+    private static bool IsAuthorizationName(string name) =>
+        string.Equals(SecretNames.Segments(name).LastOrDefault(), "authorization", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Finds the credential after an authorization name, starting at <paramref name="start"/>. A
+    /// quoted credential ends at its closing quote. Otherwise it runs to the end of the line, or to
+    /// the quote that opened the header when the name itself was quoted (<c>-H 'Authorization: x'</c>).
+    /// </summary>
+    private static bool CredentialAt(string text, int start, int nameAt, out int end, out string quote)
+    {
+        end = start;
+        quote = string.Empty;
+        if (start >= text.Length)
+        {
+            return false;
+        }
+
+        if (text[start] is '"' or '\'' or '\\')
+        {
+            var value = NamedValueValue.Match(text, start);
+            if (value.Success)
+            {
+                end = start + value.Length;
+                quote = QuoteOf(value.Value);
+                return true;
+            }
+        }
+
+        var opener = nameAt > 0 && text[nameAt - 1] is '"' or '\'' ? text[nameAt - 1] : '\n';
+        var stop = text.AsSpan(start).IndexOfAny(opener, '\r', '\n');
+        end = stop < 0 ? text.Length : start + stop;
+        return end > start;
+    }
+
+    /// <summary>The quote a matched value opens with (<c>"</c>, <c>'</c>, or an escaped <c>\"</c>), so the mask keeps it.</summary>
+    private static string QuoteOf(string value)
+    {
+        if (value.Length > 1 && value[0] == '\\' && value[1] is '"' or '\'')
+        {
+            return value[..2];
+        }
+
+        return value.Length > 0 && value[0] is '"' or '\'' ? value[..1] : string.Empty;
     }
 
     /// <summary>
@@ -218,20 +286,25 @@ internal static class SecretRedactor
         MatchTimeout);
 
     /// <summary>
-    /// The name and separator of <c>name=value</c>, <c>name: value</c> and <c>"name": "value"</c>,
-    /// including environment assignments, URL query parameters and JSON or YAML fragments. An
-    /// authorization scheme word before the value (<c>Authorization: token x</c>) is part of the
-    /// prefix, so only the credential is masked. A <c>scheme://</c> is not a name and value, so the
-    /// query of a URL is still scanned. The value is matched separately by <see cref="NamedValueValue"/>.
+    /// The name and separator of <c>name=value</c>, <c>name: value</c>, <c>"name": "value"</c>,
+    /// <c>'name': 'value'</c> and escaped JSON <c>\"name\":\"value\"</c>, including environment
+    /// assignments, URL query parameters and JSON or YAML fragments. An authorization scheme word
+    /// before the value (<c>auth: token x</c>) is captured as <c>scheme</c>, so after most names only
+    /// the credential is masked; after an authorization name the scheme is masked too. A
+    /// <c>scheme://</c> is not a name and value, so the query of a URL is still scanned. The value is
+    /// matched separately by <see cref="NamedValueValue"/>.
     /// </summary>
     private static readonly Regex NamedValuePrefix = new(
-        @"(?:(?<![A-Za-z0-9_.\-])|(?<=(?:^|[^\w-])--?))(?<name>[A-Za-z_][A-Za-z0-9_.\-]*)""?\s*[=:](?!//)\s*(?:(?i:bearer|basic|token|digest)\s+)?",
+        @"(?:(?<![A-Za-z0-9_.\-])|(?<=(?:^|[^\w-])--?))(?<name>[A-Za-z_][A-Za-z0-9_.\-]*)(?:\\?[""'])?\s*[=:](?!//)\s*(?:(?<scheme>(?i:bearer|basic|token|digest))\s+)?",
         Options,
         MatchTimeout);
 
-    /// <summary>The value that starts exactly where a <see cref="NamedValuePrefix"/> ended.</summary>
+    /// <summary>
+    /// The value that starts exactly where a <see cref="NamedValuePrefix"/> ended: a double-quoted,
+    /// single-quoted or escaped-quote (<c>\"x\"</c>) string, or a bare value.
+    /// </summary>
     private static readonly Regex NamedValueValue = new(
-        @"\G(?:""(?:[^""\\]|\\.)*""|'[^']*'|[""']?[^\s,;&""'}\]\)]+)",
+        @"\G(?:""(?:[^""\\]|\\.)*""|'[^']*'|\\""(?:[^""\\]|\\[^""])*\\""|(?:\\?[""'])?[^\s,;&""'}\]\)]+)",
         Options,
         MatchTimeout);
 }

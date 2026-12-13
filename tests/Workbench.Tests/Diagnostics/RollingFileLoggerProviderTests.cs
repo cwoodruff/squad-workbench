@@ -219,10 +219,15 @@ public sealed class RollingFileLoggerProviderTests : IDisposable
         var logger = LoggerFor.Create(provider);
 
         logger.LogInformation("Bad {Value}", new ThrowingToString());
+        logger.Log(LogLevel.Information, default, "state", null, (_, _) => throw new InvalidOperationException("formatter"));
         logger.LogInformation("Good");
         provider.Dispose();
 
-        Assert.Equal("Good", Assert.Single(_logs.Entries()).GetProperty("message").GetString());
+        // An object that is not a scalar is never rendered, so its ToString is not called at all.
+        // A formatter that throws still loses only its own entry.
+        Assert.Equal(
+            ["Bad [value omitted]", "Good"],
+            _logs.Entries().Select(entry => entry.GetProperty("message").GetString()));
     }
 
     [Fact]

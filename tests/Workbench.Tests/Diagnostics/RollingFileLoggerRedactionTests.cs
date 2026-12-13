@@ -3,8 +3,7 @@ using Microsoft.Extensions.Logging;
 using Workbench.Core.Diagnostics;
 
 // These tests log the way callers do, through the LoggerExtensions methods, not LoggerMessage delegates.
-// CA2254: one test logs an interpolated template on purpose, the way a third-party library can.
-#pragma warning disable CA1848, CA1873, CA2254
+#pragma warning disable CA1848, CA1873
 
 namespace Workbench.Tests.Diagnostics;
 
@@ -58,10 +57,15 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
         Assert.Equal("Starting with *** for gpt-5-sentinel-model", entries[0].GetProperty("message").GetString());
         Assert.Equal("***", entries[0].GetProperty("properties").GetProperty("GitHubToken").GetString());
         Assert.Equal("Running gh api --token *** /user", entries[1].GetProperty("message").GetString());
+        Assert.Equal("***", entries[1].GetProperty("properties").GetProperty("Command").GetString());
         Assert.Equal("Child environment line GITHUB_TOKEN=***", entries[2].GetProperty("message").GetString());
-        Assert.Equal("Arguments --password, ***, --model, gpt-5", entries[3].GetProperty("message").GetString());
+        Assert.Equal("***", entries[2].GetProperty("properties").GetProperty("Line").GetString());
+
+        // An argument list is not a scalar, so none of its items is written (fail closed, PR #135).
+        Assert.Equal("Arguments [4 entries omitted]", entries[3].GetProperty("message").GetString());
         Assert.Equal("Value ***", entries[4].GetProperty("message").GetString());
-        Assert.Contains("Bearer ***", entries[5].GetProperty("exception").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Authorization: ***", entries[5].GetProperty("exception").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Bearer", entries[5].GetProperty("exception").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -122,9 +126,13 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
 
         // The constant-template form is spelled out so the token is literal template text, not a hole value.
         logger.LogInformation("token is ghp_0123456789abcdef0123456789abcdef0123");
+
+        // CA2254: templates built at run time, logged on purpose the way a third-party library can.
+#pragma warning disable CA2254
         logger.LogInformation("token is " + shapedToken);
         logger.LogWarning("Authorization: Bearer " + bearerSecret);
         logger.LogInformation($"Child started with GITHUB_TOKEN={interpolatedSecret} and model=gpt-5");
+#pragma warning restore CA2254
         provider.Dispose();
 
         var text = _logs.AllText();
@@ -135,7 +143,7 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
 
         var messages = _logs.Entries().Select(entry => entry.GetProperty("message").GetString()).ToList();
         Assert.Equal(
-            ["token is ***", "token is ***", "Authorization: Bearer ***", "Child started with GITHUB_TOKEN=*** and model=gpt-5"],
+            ["token is ***", "token is ***", "Authorization: ***", "Child started with GITHUB_TOKEN=*** and model=gpt-5"],
             messages);
     }
 
@@ -298,4 +306,195 @@ public sealed class RollingFileLoggerRedactionTests : IDisposable
     {
         Assert.Equal(expected, RollingFileLogger.IsContentName(name));
     }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13HoleAfterASecretNameInTheTemplateIsWithheldFromTheProperties()
+    {
+        var tokenSecret = Sentinel("holeAfterToken");
+        var passwordSecret = Sentinel("holeAfterPassword");
+        var valueSecret = Sentinel("holeAfterName");
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+
+        // Kane R3 on PR #135 at 69bb2e6: the hole's own name is not a secret, the text around it is.
+        logger.LogInformation("GITHUB_TOKEN={S}", tokenSecret);
+        logger.LogInformation("password={P}", passwordSecret);
+        logger.LogInformation("{Name}={Value}", "password", valueSecret);
+        logger.LogInformation("Model {Model}", "gpt-5");
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(tokenSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(passwordSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(valueSecret, text, StringComparison.Ordinal);
+        var entries = _logs.Entries();
+        Assert.Equal(4, entries.Count);
+        Assert.Equal("GITHUB_TOKEN=***", entries[0].GetProperty("message").GetString());
+        Assert.Equal("***", entries[0].GetProperty("properties").GetProperty("S").GetString());
+        Assert.Equal("password=***", entries[1].GetProperty("message").GetString());
+        Assert.Equal("***", entries[1].GetProperty("properties").GetProperty("P").GetString());
+        Assert.Equal("password=***", entries[2].GetProperty("message").GetString());
+        Assert.Equal("***", entries[2].GetProperty("properties").GetProperty("Name").GetString());
+        Assert.Equal("***", entries[2].GetProperty("properties").GetProperty("Value").GetString());
+
+        // Positive control: a message that redaction leaves alone keeps its property values.
+        Assert.Equal("Model gpt-5", entries[3].GetProperty("message").GetString());
+        Assert.Equal("gpt-5", entries[3].GetProperty("properties").GetProperty("Model").GetString());
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13NonStringOriginalFormatTakesTheFailClosedPath()
+    {
+        var plainValue = Sentinel("originalFormatValue");
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+        var environment = new Dictionary<string, string> { ["MY_PLAIN_VAR"] = plainValue };
+        IReadOnlyList<KeyValuePair<string, object?>> state = [new("{OriginalFormat}", environment)];
+
+        // Bishop B1 on PR #135 at 69bb2e6.
+        logger.Log(
+            LogLevel.Information,
+            default,
+            state,
+            null,
+            (_, _) => string.Join(" ", environment.Select(pair => pair.Key + "=" + pair.Value)));
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(plainValue, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("MY_PLAIN_VAR", text, StringComparison.Ordinal);
+        var entry = Assert.Single(_logs.Entries());
+        Assert.Equal("[formatted message withheld] {OriginalFormat}=[1 entries omitted]", entry.GetProperty("message").GetString());
+        Assert.False(entry.TryGetProperty("template", out _));
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Nfr10StateThatIsItselfANameValueCollectionIsNotWritten(bool objectValues)
+    {
+        var plainValue = Sentinel("stateValue");
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+
+        // Bishop B2 on PR #135 at 69bb2e6: an environment block passed as the state itself.
+        if (objectValues)
+        {
+            var state = new Dictionary<string, object?> { ["MY_PLAIN_VAR"] = plainValue };
+            logger.Log(LogLevel.Information, default, state, null, (values, _) => string.Join(" ", values.Select(pair => pair.Key + "=" + pair.Value)));
+        }
+        else
+        {
+            var state = new Dictionary<string, string> { ["MY_PLAIN_VAR"] = plainValue };
+            logger.Log(LogLevel.Information, default, state, null, (values, _) => string.Join(" ", values.Select(pair => pair.Key + "=" + pair.Value)));
+        }
+
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(plainValue, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("MY_PLAIN_VAR", text, StringComparison.Ordinal);
+        var entry = Assert.Single(_logs.Entries());
+        Assert.Equal("[formatted message withheld]", entry.GetProperty("message").GetString());
+        Assert.False(entry.TryGetProperty("properties", out _));
+        Assert.False(entry.TryGetProperty("template", out _));
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void Sec13PropertyNamesAreRedacted()
+    {
+        var holeName = "ghp_" + Guid.NewGuid().ToString("N") + "abcd";
+        var stateKey = "ghp_" + Guid.NewGuid().ToString("N") + "efgh";
+        var secondKey = "ghs_" + Guid.NewGuid().ToString("N") + "ijkl";
+        var provider = _logs.Provider();
+        var logger = LoggerFor.Create(provider);
+
+        // Bishop B3 on PR #135 at 69bb2e6: a token as a hole name, and as custom state keys.
+        IReadOnlyList<KeyValuePair<string, object?>> templated = [new(holeName, "v"), new("{OriginalFormat}", "x {" + holeName + "} y")];
+        IReadOnlyList<KeyValuePair<string, object?>> untemplated = [new(stateKey, "v"), new(secondKey, "w")];
+        logger.Log(LogLevel.Information, default, templated, null, (_, _) => "x v y");
+        logger.Log(LogLevel.Information, default, untemplated, null, (_, _) => "custom");
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(holeName, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(stateKey, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(secondKey, text, StringComparison.Ordinal);
+        var entries = _logs.Entries();
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("x v y", entries[0].GetProperty("message").GetString());
+        Assert.Equal("x {***} y", entries[0].GetProperty("template").GetString());
+        Assert.Equal(["***"], entries[0].GetProperty("properties").EnumerateObject().Select(property => property.Name));
+
+        // Two names that redact alike are both written, under distinct keys.
+        Assert.Equal(["***", "***#2"], entries[1].GetProperty("properties").EnumerateObject().Select(property => property.Name));
+        Assert.StartsWith("[formatted message withheld] ", entries[1].GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData(LogLevel.Information)]
+    [InlineData(LogLevel.Trace)]
+    public void Nfr10OnlyScalarPropertyValuesAreWritten(LogLevel level)
+    {
+        var listSecret = Sentinel("list");
+        var objectSecret = Sentinel("object");
+        var lazySecret = Sentinel("lazy");
+        var nestedSecret = Sentinel("nested");
+        var argumentSecret = Sentinel("argument");
+        var provider = _logs.Provider(new LogLevelSwitch(LogLevel.Trace));
+        var logger = LoggerFor.Create(provider);
+        var id = Guid.NewGuid();
+        var when = new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+
+        logger.Log(
+            level,
+            "{Items} {Options} {Lazy} {Nested} {Arguments}",
+            new List<string> { listSecret },
+            new Holder(objectSecret),
+            Yield(lazySecret),
+            new object[] { new Dictionary<string, object?> { ["inner"] = nestedSecret } },
+            new[] { "--model", argumentSecret });
+        logger.Log(level, "{Id} {When} {Took} {Level} {Count} {Name}", id, when, TimeSpan.FromSeconds(90), LogLevel.Warning, 3, "bob");
+        provider.Dispose();
+
+        var text = _logs.AllText();
+        Assert.DoesNotContain(listSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(objectSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(lazySecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(nestedSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(argumentSecret, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("inner", text, StringComparison.Ordinal);
+        var entries = _logs.Entries();
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(
+            "[1 entries omitted] [value omitted] [value omitted] [1 entries omitted] [2 entries omitted]",
+            entries[0].GetProperty("message").GetString());
+        var omitted = entries[0].GetProperty("properties");
+        Assert.Equal("[1 entries omitted]", omitted.GetProperty("Items").GetString());
+        Assert.Equal("[value omitted]", omitted.GetProperty("Options").GetString());
+        Assert.Equal("[value omitted]", omitted.GetProperty("Lazy").GetString());
+        Assert.Equal("[1 entries omitted]", omitted.GetProperty("Nested").GetString());
+        Assert.Equal("[2 entries omitted]", omitted.GetProperty("Arguments").GetString());
+
+        // Positive control: scalars are written.
+        var scalars = entries[1].GetProperty("properties");
+        Assert.Equal(id.ToString(), scalars.GetProperty("Id").GetString());
+        Assert.Equal(when.ToString(null, System.Globalization.CultureInfo.InvariantCulture), scalars.GetProperty("When").GetString());
+        Assert.Equal("00:01:30", scalars.GetProperty("Took").GetString());
+        Assert.Equal("Warning", scalars.GetProperty("Level").GetString());
+        Assert.Equal(3, scalars.GetProperty("Count").GetInt32());
+        Assert.Equal("bob", scalars.GetProperty("Name").GetString());
+    }
+
+    private static IEnumerable<string> Yield(string value)
+    {
+        yield return value;
+    }
+
+    private sealed record Holder(string Value);
 }
