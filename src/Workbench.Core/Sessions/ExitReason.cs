@@ -16,7 +16,7 @@ public enum ExitReason
     /// The user stopped the session while it was still starting. Terminal state
     /// <see cref="SessionStatus.Failed"/>, reached only from <see cref="SessionStatus.Starting"/>:
     /// spec 2.9 has no Starting -> Stopping edge, so a stop during Starting cancels the start and
-    /// the session fails (M1 design review, ruling G3; pending PO decision S3).
+    /// the session fails (M1 design review G3; PO decision S3, 2026-12-13).
     /// </summary>
     StoppedBeforeStart = 2,
 

@@ -17,22 +17,9 @@ public sealed class SessionTests
 
     public static TheoryData<SessionStatus, SessionStatus> LegalTransitions => SessionStateMachineTests.LegalTransitions;
 
-    public static TheoryData<SessionStatus, SessionStatus> IllegalTransitionsFromReachableStates
-    {
-        get
-        {
-            var data = new TheoryData<SessionStatus, SessionStatus>();
-            foreach (var from in AllStatuses)
-            {
-                foreach (var to in AllStatuses.Where(to => !SessionStateMachine.CanMove(from, to)))
-                {
-                    data.Add(from, to);
-                }
-            }
-
-            return data;
-        }
-    }
+    /// <summary>Built from the hand-written 2.9 matrix, not from the code under test.</summary>
+    public static TheoryData<SessionStatus, SessionStatus> IllegalTransitionsFromReachableStates =>
+        SessionStateMachineTests.IllegalTransitions;
 
     public static TheoryData<SessionStatus> TerminalStatuses => SessionStateMachineTests.TerminalStatuses;
 
@@ -79,6 +66,18 @@ public sealed class SessionTests
         Assert.Equal(new SessionStatusChanged(session.Id, from, to, _time.GetUtcNow(), "test", exitReason), change);
         Assert.Equal(to, session.Status);
         Assert.Equal(_time.GetUtcNow(), session.LastActivityAt);
+
+        // Terminal states are written out by hand so the test does not read the code under test.
+        if (to is SessionStatus.Completed or SessionStatus.Stopped or SessionStatus.Failed)
+        {
+            Assert.Equal(_time.GetUtcNow(), session.EndedAt);
+            Assert.Equal(exitReason, session.ExitReason);
+        }
+        else
+        {
+            Assert.Null(session.EndedAt);
+            Assert.Null(session.ExitReason);
+        }
     }
 
     [Theory]
@@ -126,8 +125,11 @@ public sealed class SessionTests
     {
         var session = SessionIn(terminal);
 
+        // SessionIn advances the clock before each move, so the end time is the last move's time
+        // and differs from the creation time and every earlier move.
         Assert.True(session.IsTerminal);
-        Assert.NotNull(session.EndedAt);
+        Assert.Equal(_time.GetUtcNow(), session.EndedAt);
+        Assert.NotEqual(session.CreatedAt, session.EndedAt);
         Assert.NotNull(session.ExitReason);
         Assert.Equal(terminal, SessionStateMachine.TerminalStateOf(session.ExitReason.Value));
     }
@@ -135,7 +137,8 @@ public sealed class SessionTests
     [Fact]
     public void StopDuringStartingEndsAsFailedWithStoppedBeforeStart()
     {
-        // M1 design review G3: 2.9 has no Starting -> Stopping edge (PO decision S3 pending).
+        // PO decision S3 (2026-12-13), M1 design review G3: 2.9 has no Starting -> Stopping edge, and a
+        // stop during Starting ends as Failed with StoppedBeforeStart.
         var session = NewSession();
 
         Assert.Throws<InvalidSessionTransitionException>(() => session.TransitionTo(SessionStatus.Stopping));
@@ -352,42 +355,52 @@ public sealed class SessionTests
 
     private Session NewSession() => new(SessionId.New(), "/work/project", "Fix the build", _time);
 
-    /// <summary>A new session driven along legal edges into <paramref name="status"/>.</summary>
+    /// <summary>
+    /// A new session driven along legal edges into <paramref name="status"/>, with the clock
+    /// advanced one second before each move.
+    /// </summary>
     private Session SessionIn(SessionStatus status)
     {
         var session = NewSession();
+
+        void Move(SessionStatus to, ExitReason? exitReason = null)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            session.TransitionTo(to, exitReason);
+        }
+
         switch (status)
         {
             case SessionStatus.Starting:
                 break;
             case SessionStatus.Running:
-                session.TransitionTo(SessionStatus.Running);
+                Move(SessionStatus.Running);
                 break;
             case SessionStatus.AwaitingApproval:
-                session.TransitionTo(SessionStatus.Running);
+                Move(SessionStatus.Running);
                 session.AddPendingApproval();
-                session.TransitionTo(SessionStatus.AwaitingApproval);
+                Move(SessionStatus.AwaitingApproval);
                 break;
             case SessionStatus.AwaitingInput:
-                session.TransitionTo(SessionStatus.Running);
-                session.TransitionTo(SessionStatus.AwaitingInput);
+                Move(SessionStatus.Running);
+                Move(SessionStatus.AwaitingInput);
                 break;
             case SessionStatus.Stopping:
-                session.TransitionTo(SessionStatus.Running);
-                session.TransitionTo(SessionStatus.Stopping);
+                Move(SessionStatus.Running);
+                Move(SessionStatus.Stopping);
                 break;
             case SessionStatus.Stopped:
-                session.TransitionTo(SessionStatus.Running);
-                session.TransitionTo(SessionStatus.Stopping);
-                session.TransitionTo(SessionStatus.Stopped, ExitReason.StoppedByUser);
+                Move(SessionStatus.Running);
+                Move(SessionStatus.Stopping);
+                Move(SessionStatus.Stopped, ExitReason.StoppedByUser);
                 break;
             case SessionStatus.Completed:
-                session.TransitionTo(SessionStatus.Running);
-                session.TransitionTo(SessionStatus.Completed, ExitReason.Completed);
+                Move(SessionStatus.Running);
+                Move(SessionStatus.Completed, ExitReason.Completed);
                 break;
             case SessionStatus.Failed:
-                session.TransitionTo(SessionStatus.Running);
-                session.TransitionTo(SessionStatus.Failed, ExitReason.RuntimeFailed);
+                Move(SessionStatus.Running);
+                Move(SessionStatus.Failed, ExitReason.RuntimeFailed);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(status), status, null);

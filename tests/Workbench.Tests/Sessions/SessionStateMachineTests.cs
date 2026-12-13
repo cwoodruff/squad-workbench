@@ -165,7 +165,7 @@ public sealed class SessionStateMachineTests
     [Fact]
     public void StartingCannotMoveToStopping()
     {
-        // M1 design review G3 (PO decision S3 pending): 2.9 has no Starting -> Stopping edge.
+        // PO decision S3 (2026-12-13), M1 design review G3: 2.9 has no Starting -> Stopping edge.
         Assert.False(SessionStateMachine.CanMove(SessionStatus.Starting, SessionStatus.Stopping));
     }
 

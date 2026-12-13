@@ -17,9 +17,9 @@ namespace Workbench.Core.Sessions;
 /// </summary>
 /// <remarks>
 /// There is no Starting -> Stopping edge. A stop during Starting cancels the start, and the
-/// session goes Starting -> Failed with <see cref="ExitReason.StoppedBeforeStart"/> (M1 design
-/// review, ruling G3). Whether 2.9 should gain Starting -> Stopping is open with the PO (S3); if
-/// it does, the edge is added here and nowhere else.
+/// session goes Starting -> Failed with <see cref="ExitReason.StoppedBeforeStart"/>. This is
+/// decided: M1 design review G3, confirmed by the PO as decision S3 on 2026-12-13, with no change
+/// to spec 2.9.
 /// </remarks>
 public static class SessionStateMachine
 {
