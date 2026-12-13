@@ -27,6 +27,16 @@
     <PackageVersion Include="GitHub.Copilot.SDK" Version="[1.0.29]" />
   </ItemGroup>
 
+  <!--
+    Logging (WB-021, spec 2.17 Hosting row). Core uses the abstractions only; the file provider is
+    hand-written in Workbench.Core.Diagnostics (no Serilog or other sink package, working agreement 9).
+    10.0.14 is the minimum Squad.Agents.AI 2.0.0's nuspec asks for, so WB-024 adds no downgrade.
+  -->
+  <ItemGroup Label="Logging">
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="[10.0.14]" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="[10.0.14]" />
+  </ItemGroup>
+
   <ItemGroup Label="Tests">
     <PackageVersion Include="xunit.v3" Version="[4.0.4]" />
   </ItemGroup>

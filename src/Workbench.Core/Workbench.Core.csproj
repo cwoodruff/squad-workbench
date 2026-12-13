@@ -5,6 +5,12 @@
     tests/Workbench.Tests/Architecture enforces this.
   -->
 
+  <!-- Abstractions only (M1 design review): hosts add the logging and DI implementations. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Workbench.Tests" />
   </ItemGroup>
