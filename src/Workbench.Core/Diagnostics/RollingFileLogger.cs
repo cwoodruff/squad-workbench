@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -18,27 +19,32 @@ namespace Workbench.Core.Diagnostics;
 /// construction; the pattern redactor is the defence for free text only.</para>
 /// <list type="bullet">
 /// <item><description>
+/// The formatter's text, always. A message is re-rendered from its string <c>{OriginalFormat}</c>
+/// template, each hole taking the value of the property with its name; the formatter delegate is
+/// never called, so no state is rendered through its <c>ToString</c>.
+/// </description></item>
+/// <item><description>
+/// Any state without a string <c>{OriginalFormat}</c> (a dictionary, an environment block, a list of
+/// name-value pairs with no template, a record, a string): the message is
+/// <c>[formatted message withheld]</c> and no property is written (Bishop's template-only rule,
+/// Product Owner ruling on PR #135).
+/// </description></item>
+/// <item><description>
 /// Anything but a scalar. A property value is written only when it is text, a number, a bool, an
 /// enum, a Guid, a date or time, or a duration. A collection, a dictionary or any other object is
 /// written as <c>[N entries omitted]</c> or <c>[value omitted]</c>, at every level and whatever its
 /// name, in the message and in <c>properties</c>.
 /// </description></item>
 /// <item><description>
-/// A state that is itself a name-value collection (an environment block, a dictionary): the
-/// message is <c>[formatted message withheld]</c> and no property is written.
+/// The value of a property whose name <see cref="SecretNames.IsSecretName">looks like a secret</see>:
+/// it is written as <c>***</c> in the message and in <c>properties</c>.
 /// </description></item>
 /// <item><description>
-/// The value of a property whose name <see cref="SecretNames.IsSecretName">looks like a secret</see>.
-/// The message is re-rendered from its template with that value masked, each hole taking the value
-/// of the property with its name, so the formatter's own text is never written. When there is no
-/// string template and any value or name is changed by the rules, the formatter's text is not
-/// written either: the message is built from the written properties.
-/// </description></item>
-/// <item><description>
-/// Credentials in any other text: every rendered value, the whole message (template text included),
-/// every property name and the exception pass through <see cref="SecretRedactor.RedactText"/>. A
-/// name the redactor changes is written as <c>***</c>. When the redactor changes any character of
-/// the message or of a value, no property value of that entry is written: each is <c>***</c>.
+/// Credentials in any other text: the category, the event name, the exception, every property name,
+/// the template (hole names included), every rendered value and the whole message pass through
+/// <see cref="SecretRedactor.RedactText"/>. A name the redactor changes is written as <c>***</c>.
+/// When the redactor changes any character of any of these, no value of that entry is written:
+/// every property value and every hole of the message is <c>***</c> (Kane R3 and R6 on PR #135).
 /// </description></item>
 /// <item><description>
 /// Transcript text and prompts below <see cref="LogLevel.Trace"/>: a property whose name
@@ -55,7 +61,7 @@ internal sealed class RollingFileLogger : ILogger
 
     private const string OriginalFormatKey = "{OriginalFormat}";
 
-    /// <summary>Starts a message written from the properties because the formatter's text was withheld.</summary>
+    /// <summary>The whole message of an entry whose state carries no string template.</summary>
     private const string WithheldMessage = "[formatted message withheld]";
 
     /// <summary>Written instead of a value that is not a scalar and not a collection with a count.</summary>
@@ -100,7 +106,7 @@ internal sealed class RollingFileLogger : ILogger
 
         try
         {
-            var entry = Build(logLevel, eventId, state, exception, formatter);
+            var entry = Build(logLevel, eventId, state, exception);
             var line = Serialize(entry, logLevel, eventId);
             if (line.Length > _provider.MaxFileBytes)
             {
@@ -117,94 +123,50 @@ internal sealed class RollingFileLogger : ILogger
         }
     }
 
-    private Entry Build<TState>(LogLevel level, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    private Entry Build<TState>(LogLevel level, EventId eventId, TState state, Exception? exception)
     {
         var time = _provider.TimeProvider.GetUtcNow();
-        var category = Cut(SecretRedactor.RedactText(_category));
-        var eventName = eventId.Name is null ? null : Cut(SecretRedactor.RedactText(eventId.Name));
-        var exceptionText = exception is null ? null : Cut(SecretRedactor.RedactText(exception.ToString()));
+
+        // Set when the redactor changes any text of the entry: it found a secret that the structural
+        // rules did not, and that secret may sit in any value (Kane R3 and R6 on PR #135).
+        var redacted = false;
+        var category = Cut(Redact(_category, ref redacted));
+        var eventName = eventId.Name is null ? null : Cut(Redact(eventId.Name, ref redacted));
+        var exceptionText = exception is null ? null : Cut(Redact(exception.ToString(), ref redacted));
         var exceptionType = exception?.GetType().FullName;
 
-        if (IsNameValueState(state))
+        if (!TryReadTemplate(state, out var template, out var properties))
         {
-            // The state is itself an environment block or another name-value collection: no name,
-            // value or formatter text from it is written (NFR-10, Bishop B2 on PR #135).
+            // Bishop's template-only rule on PR #135 (Product Owner ruling): without a string
+            // {OriginalFormat} the state is not the logger's own list of template values. It may be an
+            // environment block, a name-value list or a record rendered by its ToString, so neither
+            // the formatter's text nor any name or value from it is written.
             return new Entry(time, category, eventName, WithheldMessage, null, [], exceptionText, exceptionType);
         }
 
         var includeContent = level == LogLevel.Trace;
-        var properties = new List<(string Name, object? Value)>();
-        string? template = null;
-        var templateInvalid = false;
-
-        if (state is IEnumerable<KeyValuePair<string, object?>> pairs)
-        {
-            foreach (var pair in pairs)
-            {
-                if (pair.Key == OriginalFormatKey && pair.Value is string text)
-                {
-                    template = text;
-                }
-                else if (pair.Key == OriginalFormatKey)
-                {
-                    // A template that is not a string is no template. Its value stays a property, so
-                    // the rules see it, and the message fails closed (Bishop B1 on PR #135).
-                    templateInvalid = true;
-                    properties.Add((pair.Key, pair.Value));
-                }
-                else
-                {
-                    properties.Add((pair.Key, pair.Value));
-                }
-            }
-        }
-
-        if (templateInvalid)
-        {
-            template = null;
-        }
-
-        // Set when the redactor changes any text of this entry's message or values: it found a
-        // secret that the structural rules did not, and that secret may sit in any property.
-        var redacted = false;
-        var values = new List<(string Name, object Value, bool Changed)>(properties.Count);
+        var values = new List<(string Name, object Value)>(properties.Count);
         foreach (var (name, value) in properties)
         {
             var safeName = SafeName(name);
-            var shown = WrittenValue(name, value, includeContent, ref redacted, out var changed);
-            values.Add((safeName, shown, changed || !string.Equals(safeName, name, StringComparison.Ordinal)));
+            redacted |= !string.Equals(safeName, name, StringComparison.Ordinal);
+            values.Add((safeName, WrittenValue(name, value, includeContent, ref redacted)));
         }
 
-        string message;
-        if (template is not null)
-        {
-            var rendered = Render(template, properties, includeContent, ref redacted);
+        // A hole named like a token changes the template text, and so counts as a redaction.
+        var writtenTemplate = Redact(template, ref redacted);
 
-            // The template's own text can hold a secret, or turn a plain hole value into one
-            // (GITHUB_TOKEN={S}), so the rendered message as a whole goes through the redactor too.
-            message = SecretRedactor.RedactText(rendered);
-            redacted |= !string.Equals(message, rendered, StringComparison.Ordinal);
-        }
-        else if (templateInvalid || values.Any(value => value.Changed))
+        // The template's own text can hold a secret, or turn a plain hole value into one
+        // (GITHUB_TOKEN={S}), so the rendered message as a whole goes through the redactor too.
+        var message = Redact(Render(template, properties, includeContent, maskAll: false, ref redacted), ref redacted);
+        if (redacted)
         {
-            // No template to re-render from, and a value or name the rules changed. The formatter
-            // may render that value in any form (a dictionary as K=V, a key in upper case), so its
-            // text cannot be cleaned reliably: fail closed and write the message from the values.
-            var built = WithheldMessage + " " + string.Join(
-                ", ",
-                values.Select(value => value.Name + "=" + Convert.ToString(value.Value, CultureInfo.InvariantCulture)));
-            message = SecretRedactor.RedactText(built);
-            redacted |= !string.Equals(message, built, StringComparison.Ordinal);
-        }
-        else
-        {
-            var formatted = formatter is null ? string.Empty : formatter(state, exception) ?? string.Empty;
-            message = SecretRedactor.RedactText(formatted);
-            redacted |= !string.Equals(message, formatted, StringComparison.Ordinal);
+            // Kane R6 on PR #135: once the redactor has changed anything in the entry, no value of it
+            // is written, in the message or in the properties.
+            var ignored = false;
+            message = SecretRedactor.RedactText(Render(template, properties, includeContent, maskAll: true, ref ignored));
         }
 
-        // Kane R3 on PR #135: when the redactor changed any character of the message or of a value,
-        // no property value of the entry is written. The message keeps the redactor's masks.
         var written = values.Select(value => (value.Name, redacted ? SecretRedactor.Mask : value.Value)).ToList();
 
         return new Entry(
@@ -212,14 +174,65 @@ internal sealed class RollingFileLogger : ILogger
             Category: category,
             EventName: eventName,
             Message: Cut(message),
-            Template: template is null ? null : Cut(SecretRedactor.RedactText(template)),
+            Template: Cut(writtenTemplate),
             Properties: UniqueNames(written),
             Exception: exceptionText,
             ExceptionType: exceptionType);
     }
 
+    /// <summary>Passes <paramref name="text"/> through the redactor, and sets <paramref name="redacted"/> when that changes it.</summary>
+    private static string Redact(string text, ref bool redacted)
+    {
+        var clean = SecretRedactor.RedactText(text);
+        redacted |= !string.Equals(clean, text, StringComparison.Ordinal);
+        return clean;
+    }
+
+    /// <summary>
+    /// Reads the template and the other properties of a state that is the logger's own list of
+    /// template values. False when the state is anything else: not a list of name-value pairs, a
+    /// dictionary, a list without a <c>{OriginalFormat}</c>, or one whose <c>{OriginalFormat}</c> is
+    /// not a string (Bishop B1, B2 and the template-only rule on PR #135).
+    /// </summary>
+    private static bool TryReadTemplate<TState>(
+        TState state,
+        [NotNullWhen(true)] out string? template,
+        out List<(string Name, object? Value)> properties)
+    {
+        template = null;
+        properties = [];
+        if (state is IDictionary || state is not IEnumerable<KeyValuePair<string, object?>> pairs)
+        {
+            return false;
+        }
+
+        var invalid = false;
+        foreach (var pair in pairs)
+        {
+            if (pair.Key != OriginalFormatKey)
+            {
+                properties.Add((pair.Key, pair.Value));
+            }
+            else if (pair.Value is string text)
+            {
+                template = text;
+            }
+            else
+            {
+                invalid = true;
+            }
+        }
+
+        if (invalid)
+        {
+            template = null;
+        }
+
+        return template is not null;
+    }
+
     /// <summary>Renders a message template the way Microsoft.Extensions.Logging does, with each value passed through the rules.</summary>
-    private static string Render(string template, List<(string Name, object? Value)> properties, bool includeContent, ref bool redacted)
+    private static string Render(string template, List<(string Name, object? Value)> properties, bool includeContent, bool maskAll, ref bool redacted)
     {
         var builder = new StringBuilder(template.Length + 32);
         var hole = 0;
@@ -252,7 +265,9 @@ internal sealed class RollingFileLogger : ILogger
                 var nameEnd = body.IndexOfAny(',', ':');
                 var name = (nameEnd >= 0 ? body[..nameEnd] : body).ToString();
 
-                builder.Append(ValueText(name, ValueFor(name, hole, properties), format, includeContent, ref redacted));
+                builder.Append(maskAll
+                    ? SecretRedactor.Mask
+                    : ValueText(name, ValueFor(name, hole, properties), format, includeContent, ref redacted));
                 hole++;
                 i = end + 1;
             }
@@ -307,27 +322,20 @@ internal sealed class RollingFileLogger : ILogger
     /// <summary>
     /// The value written in <c>properties</c>: a number or bool as itself, any other scalar as
     /// redacted text, anything else as what <see cref="Withheld"/> puts in its place.
-    /// <paramref name="changed"/> is set when the written value is not the value itself.
     /// </summary>
-    private static object WrittenValue(string name, object? value, bool includeContent, ref bool redacted, out bool changed)
+    private static object WrittenValue(string name, object? value, bool includeContent, ref bool redacted)
     {
         if (Withheld(name, value, includeContent) is { } replacement)
         {
-            changed = true;
             return replacement;
         }
 
         if (value is bool or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal)
         {
-            changed = false;
             return value;
         }
 
-        var text = ToText(value, null);
-        var clean = SecretRedactor.RedactText(text);
-        changed = !string.Equals(clean, text, StringComparison.Ordinal);
-        redacted |= changed;
-        return Cut(clean);
+        return Cut(Redact(ToText(value, null), ref redacted));
     }
 
     /// <summary>
@@ -363,43 +371,6 @@ internal sealed class RollingFileLogger : ILogger
     private static bool IsScalar(object value) =>
         value is string or bool or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal
             or Enum or Guid or DateTime or DateTimeOffset or TimeSpan;
-
-    /// <summary>
-    /// True when the state is itself a name-value collection (an environment block, a dictionary)
-    /// rather than the logger's own list of template values.
-    /// </summary>
-    private static bool IsNameValueState(object? state) =>
-        state is IDictionary
-        || (state is not IReadOnlyList<KeyValuePair<string, object?>> && IsNameValueCollection(state));
-
-    /// <summary>True for an environment block or any other name-value collection.</summary>
-    private static bool IsNameValueCollection(object? value)
-    {
-        if (value is null or string)
-        {
-            return false;
-        }
-
-        if (value is IDictionary)
-        {
-            return true;
-        }
-
-        foreach (var type in value.GetType().GetInterfaces())
-        {
-            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-            {
-                var element = type.GetGenericArguments()[0];
-                if (element == typeof(DictionaryEntry)
-                    || (element.IsGenericType && element.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
 
     /// <summary>A property name as written: the name itself, or <see cref="SecretRedactor.Mask"/> when the redactor would change it (Bishop B3 on PR #135).</summary>
     private static string SafeName(string name) =>

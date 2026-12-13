@@ -220,13 +220,15 @@ public sealed class RollingFileLoggerProviderTests : IDisposable
 
         logger.LogInformation("Bad {Value}", new ThrowingToString());
         logger.Log(LogLevel.Information, default, "state", null, (_, _) => throw new InvalidOperationException("formatter"));
+        logger.Log(LogLevel.Information, default, new ThrowingState(), null, (_, _) => "never called");
         logger.LogInformation("Good");
         provider.Dispose();
 
         // An object that is not a scalar is never rendered, so its ToString is not called at all.
-        // A formatter that throws still loses only its own entry.
+        // The formatter is never called either (template-only rule, PR #135), so a state without a
+        // template is withheld. A state that throws while it is read loses only its own entry.
         Assert.Equal(
-            ["Bad [value omitted]", "Good"],
+            ["Bad [value omitted]", "[formatted message withheld]", "Good"],
             _logs.Entries().Select(entry => entry.GetProperty("message").GetString()));
     }
 
@@ -287,6 +289,17 @@ public sealed class RollingFileLoggerProviderTests : IDisposable
     private sealed class ThrowingToString
     {
         public override string ToString() => throw new InvalidOperationException("no text");
+    }
+
+    private sealed class ThrowingState : IReadOnlyList<KeyValuePair<string, object?>>
+    {
+        public int Count => throw new InvalidOperationException("no count");
+
+        public KeyValuePair<string, object?> this[int index] => throw new InvalidOperationException("no item");
+
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => throw new InvalidOperationException("no items");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>

@@ -188,4 +188,52 @@ public sealed class SecretRedactorTests
         Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
         Assert.EndsWith("GITHUB_TOKEN=***", redacted, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("{{\"Authorization\": [\"Basic {0}\"]}}", "{\"Authorization\": ***}")]
+    [InlineData("\"password\": [\"{0}\"]", "\"password\": ***")]
+    [InlineData("\"apiKey\": {{\"value\": \"{0}\"}}", "\"apiKey\": ***")]
+    [InlineData("{{\"token\": [[\"a\"], {{\"b\": \"{0}\"}}], \"model\": \"gpt-5\"}}", "{\"token\": ***, \"model\": \"gpt-5\"}")]
+    [InlineData("{{\"password\": [\"a]{0}\"], \"user\": \"bob\"}}", "{\"password\": ***, \"user\": \"bob\"}")]
+    [InlineData("{{\\\"password\\\":[\\\"a]{0}\\\"],\\\"user\\\":\\\"bob\\\"}}", "{\\\"password\\\":***,\\\"user\\\":\\\"bob\\\"}")]
+    [InlineData("headers: {{\"Proxy-Authorization\": [\"Negotiate {0}\"]}} sent", "headers: {\"Proxy-Authorization\": ***} sent")]
+    [InlineData("password=[{0} and the rest", "password=***")]
+    public void Sec13JsonArrayOrObjectAfterASecretNameIsMaskedWhole(string format, string expected)
+    {
+        // Bishop on PR #135 at 75d3f951: only the opening bracket was masked, so the value leaked.
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, Secret);
+
+        var redacted = SecretRedactor.RedactText(text);
+
+        Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        Assert.Equal(expected, redacted);
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void JsonValuesAfterSecretNamesAreRedactedInLinearTime()
+    {
+        // Shapes that would rescan a JSON value from every bracket if the scan were not one pass.
+        string[] shapes =
+        [
+            string.Concat(Enumerable.Repeat("password=[", 80_000)),
+            string.Concat(Enumerable.Repeat("\"token\": {", 70_000)),
+            "password=" + new string('[', 800_000),
+            "password=[" + string.Concat(Enumerable.Repeat("\"]\\\"", 130_000)),
+            "password=[" + string.Concat(Enumerable.Repeat("\\\"a\\\\", 130_000)),
+            string.Concat(Enumerable.Repeat("\"Authorization\": [] ", 40_000)),
+        ];
+
+        foreach (var shape in shapes)
+        {
+            var text = shape + " GITHUB_TOKEN=" + Secret;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            var redacted = SecretRedactor.RedactText(text);
+
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed} for a {text.Length}-char shape");
+            Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        }
+    }
 }

@@ -22,7 +22,24 @@ namespace Workbench.Core.Diagnostics;
 /// the password in <c>scheme://user:password@host</c>.
 /// </description></item>
 /// </list>
+/// After a secret name or an authorization name, a JSON array or object value
+/// (<c>"password": ["x"]</c>, <c>"Authorization": ["Basic x"]</c>, <c>"apiKey": {"value": "x"}</c>)
+/// is masked whole, up to its matching bracket, or to the end of the text when it is not closed.
 /// </summary>
+/// <remarks>
+/// <para>This is a heuristic for free text. Structured log data does not rely on it: see
+/// <see cref="RollingFileLogger"/>. The Product Owner accepted these limits on PR #135; text in these
+/// forms is not masked:</para>
+/// <list type="bullet">
+/// <item><description>XML elements and attributes, such as <c>&lt;password&gt;x&lt;/password&gt;</c>.</description></item>
+/// <item><description>URL-encoded separators, such as <c>token%3Dx</c>.</description></item>
+/// <item><description>Unquoted values with spaces: in <c>password=a b</c> only the first word is masked.</description></item>
+/// <item><description><c>authorization Basic x</c>, with no <c>:</c> or <c>=</c> after the name.</description></item>
+/// <item><description>JSON escaped twice or more (JSON in a JSON string in a JSON string).</description></item>
+/// <item><description>Indexer and placeholder forms, such as <c>ENV["GITHUB_TOKEN"]="x"</c> or <c>{GITHUB_TOKEN}=x</c>.</description></item>
+/// <item><description>PEM blocks (<c>-----BEGIN PRIVATE KEY-----</c>) and other multi-line key material.</description></item>
+/// </list>
+/// </remarks>
 internal static class SecretRedactor
 {
     /// <summary>What a masked value is replaced with.</summary>
@@ -124,6 +141,12 @@ internal static class SecretRedactor
 
                 valueAt = start;
             }
+            else if (valueAt < text.Length && text[valueAt] is '[' or '{')
+            {
+                // Bishop on PR #135 at 75d3f951: a JSON array or object is masked whole.
+                end = CompositeEnd(text, valueAt);
+                quote = string.Empty;
+            }
             else
             {
                 var value = NamedValueValue.Match(text, valueAt);
@@ -173,6 +196,12 @@ internal static class SecretRedactor
             return false;
         }
 
+        if (text[start] is '[' or '{')
+        {
+            end = CompositeEnd(text, start);
+            return true;
+        }
+
         if (text[start] is '"' or '\'' or '\\')
         {
             var value = NamedValueValue.Match(text, start);
@@ -188,6 +217,76 @@ internal static class SecretRedactor
         var stop = text.AsSpan(start).IndexOfAny(opener, '\r', '\n');
         end = stop < 0 ? text.Length : start + stop;
         return end > start;
+    }
+
+    /// <summary>
+    /// The end of the JSON array or object that opens at <paramref name="start"/>: just after its
+    /// matching bracket, or the end of the text when it is not closed (fail closed). Brackets inside
+    /// strings do not count. Strings are quoted with <c>"</c>, or with <c>\"</c> when the first quote
+    /// met is escaped (JSON inside a JSON string). One forward pass, so the scan stays linear.
+    /// </summary>
+    private static int CompositeEnd(string text, int start)
+    {
+        var depth = 0;
+        var inString = false;
+        bool? escapedQuotes = null;
+        var i = start;
+        while (i < text.Length)
+        {
+            var c = text[i];
+            var escapedQuote = c == '\\' && i + 1 < text.Length && text[i + 1] == '"';
+            if (!inString)
+            {
+                if (c == '"' || escapedQuote)
+                {
+                    escapedQuotes ??= escapedQuote;
+                    inString = escapedQuotes == escapedQuote;
+                    i += escapedQuote ? 2 : 1;
+                    continue;
+                }
+
+                if (c is '[' or '{')
+                {
+                    depth++;
+                }
+                else if (c is ']' or '}' && --depth == 0)
+                {
+                    return i + 1;
+                }
+
+                i++;
+            }
+            else if (escapedQuotes == true)
+            {
+                if (escapedQuote)
+                {
+                    inString = false;
+                    i += 2;
+                }
+                else if (c == '\\' && i + 1 < text.Length && text[i + 1] == '\\')
+                {
+                    // An escaped backslash starts an escape of the inner JSON: skip it and the
+                    // character it escapes, which is itself escaped when it is a quote or a backslash.
+                    i += 2;
+                    i += i < text.Length && text[i] == '\\' ? 2 : 1;
+                }
+                else
+                {
+                    i++;
+                }
+            }
+            else
+            {
+                if (c == '"')
+                {
+                    inString = false;
+                }
+
+                i += c == '\\' ? 2 : 1;
+            }
+        }
+
+        return text.Length;
     }
 
     /// <summary>The quote a matched value opens with (<c>"</c>, <c>'</c>, or an escaped <c>\"</c>), so the mask keeps it.</summary>
