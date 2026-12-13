@@ -5,9 +5,10 @@ namespace Workbench.Core.Runtime;
 /// <summary>
 /// Something that happened in a runtime session, as yielded by
 /// <see cref="IRuntimeSession.Events"/>. The hierarchy is closed: adapters use only the types in
-/// this file, and each maps to a transcript entry kind or a session state change of spec 2.9
-/// (see <see cref="RuntimeEventMap"/>), except <see cref="UnmappedRuntimeEvent"/>, which maps to
-/// neither by design.
+/// this file, and every type maps to a transcript entry kind or a session state change of spec
+/// 2.9 (see <see cref="RuntimeEventMap"/>), with no exemption. A runtime event the adapter cannot
+/// map is not represented here at all: the adapter logs it and never yields it (see
+/// <see cref="IRuntimeSession"/>).
 /// </summary>
 /// <remarks>
 /// Ordering and termination rules are on <see cref="IRuntimeSession"/>. Every string an event
@@ -86,9 +87,12 @@ public sealed record ToolCallFinished : RuntimeEvent
 }
 
 /// <summary>
-/// The runtime asked for permission and the adapter has put the request to the broker. Yielded
-/// before <see cref="IApprovalBroker.RequestAsync"/> is called; the request itself, with the
-/// literal command, is in <see cref="IApprovalBroker.Pending"/>.
+/// The runtime asked for permission. The adapter yields it after
+/// <see cref="IApprovalBroker.RequestAsync"/> has returned its task (so the request, with the
+/// literal command, is already in <see cref="IApprovalBroker.Pending"/>) and before it awaits
+/// that task. A request whose kind <see cref="PermissionKinds.IsAlwaysDenied"/> is yielded the
+/// same way but is never in <see cref="IApprovalBroker.Pending"/>; it makes a system entry only
+/// and does not change the session state.
 /// </summary>
 public sealed record PermissionRequested : RuntimeEvent
 {
@@ -103,9 +107,18 @@ public sealed record PermissionRequested : RuntimeEvent
 }
 
 /// <summary>
-/// A permission request left the pending state. Yielded after the broker decided and before the
-/// decision is returned to the runtime.
+/// A permission request left the pending state. Yielded after the broker's task completed and
+/// before the decision is returned to the runtime. Every <see cref="PermissionRequested"/> has
+/// exactly one, and it always comes before the terminal event (for
+/// <see cref="ApprovalState.Cancelled"/> and <see cref="ApprovalState.Expired"/> too) and before
+/// the sequence ends after a stop.
 /// </summary>
+/// <remarks>
+/// It moves the session back to <see cref="Sessions.SessionStatus.Running"/> only from
+/// <see cref="Sessions.SessionStatus.AwaitingApproval"/> and only when no other approval of the
+/// session is pending. A <see cref="ApprovalState.Cancelled"/> outcome changes no state: the
+/// session is already stopping or failing.
+/// </remarks>
 public sealed record PermissionResolved : RuntimeEvent
 {
     /// <summary>The request's id.</summary>
@@ -205,19 +218,4 @@ public sealed record SessionFailed : RuntimeEvent
 {
     /// <summary>Why, safe to show (no secrets).</summary>
     public required string Reason { get; init; }
-}
-
-/// <summary>
-/// A runtime event the adapter does not map: an event type the mapping does not list, or one
-/// the SDK itself reports as unknown. The Sessions module logs its type and ids and shows
-/// nothing. It never creates a transcript entry, never changes the session state, never fails
-/// the session and is never treated as an approval or a decision (ADR-0004, <c>EventStream</c>).
-/// </summary>
-public sealed record UnmappedRuntimeEvent : RuntimeEvent
-{
-    /// <summary>The runtime's event type name, for the log.</summary>
-    public required string RuntimeType { get; init; }
-
-    /// <summary>The runtime's event id, for the log, or null.</summary>
-    public string? RuntimeEventId { get; init; }
 }

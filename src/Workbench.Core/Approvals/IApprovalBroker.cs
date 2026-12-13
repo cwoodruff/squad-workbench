@@ -15,7 +15,13 @@ namespace Workbench.Core.Approvals;
 /// <item><description>
 /// A request whose kind <see cref="PermissionKinds.IsAlwaysDenied"/> is recorded as
 /// <see cref="ApprovalState.Denied"/> and its <see cref="RequestAsync"/> completes with
-/// <see cref="ApprovalDecision.Deny"/> at once. It is never pending, so it cannot be allowed.
+/// <see cref="ApprovalDecision.Deny"/> at once. It never appears in <see cref="Pending"/>, so
+/// it cannot be allowed.
+/// </description></item>
+/// <item><description>
+/// Any other request is in <see cref="Pending"/> before <see cref="RequestAsync"/> returns its
+/// task, so the adapter can announce it (<see cref="Runtime.PermissionRequested"/>) after the
+/// call and a consumer of that event finds it pending.
 /// </description></item>
 /// <item><description>
 /// Several requests can be pending at once, including several under one session id. Each is
@@ -37,9 +43,25 @@ namespace Workbench.Core.Approvals;
 /// <c>StopAsync</c>, disposal and session failure.
 /// </description></item>
 /// <item><description>
-/// It returns to the runtime exactly the decision it got: allow once or deny, never a broader
-/// approval the runtime offers. Any exception from <see cref="RequestAsync"/>, including
-/// <see cref="OperationCanceledException"/>, is returned to the runtime as a denial.
+/// The order is: call <see cref="RequestAsync"/>, yield <see cref="Runtime.PermissionRequested"/>,
+/// await the task, yield <see cref="Runtime.PermissionResolved"/>, return the decision to the
+/// runtime (see <see cref="Runtime.IRuntimeSession"/>).
+/// </description></item>
+/// <item><description>
+/// <b>The only path to allow.</b> The adapter returns allow to the runtime only when
+/// <see cref="RequestAsync"/> returned a non-null <see cref="ApprovalDecision.AllowOnce"/> and
+/// the <see cref="Runtime.PermissionResolved"/> for it was then yielded successfully. Every other
+/// exit from the permission handler is deny: any exception anywhere in the handler (mapping the
+/// request, minting the id, building the <see cref="ApprovalRequest"/>, calling
+/// <see cref="RequestAsync"/>, yielding either event), a null result, a faulted or cancelled
+/// task, and cancellation of the session token (SEC-01, SEC-03; ADR-0004
+/// <c>HandlerCancellation</c>).
+/// </description></item>
+/// <item><description>
+/// The adapter tests for allow with <c>decision == ApprovalDecision.AllowOnce</c> (or
+/// <see cref="ApprovalDecision.IsAllowOnce"/> on a non-null decision), never with
+/// <c>decision != ApprovalDecision.Deny</c>, so a null or unexpected value is a denial. It
+/// returns to the runtime allow once or deny only, never a broader approval the runtime offers.
 /// </description></item>
 /// </list>
 /// </remarks>

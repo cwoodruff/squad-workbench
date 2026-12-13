@@ -11,20 +11,34 @@ namespace Workbench.Core.Runtime;
 /// with <see cref="RuntimeEvent.Sequence"/> starting at 1 and increasing by 1, with no gaps.
 /// A <see cref="ToolCallFinished"/> never comes before the <see cref="ToolCallStarted"/> with
 /// the same tool call id, and a <see cref="MemberDispatchFinished"/> never before its
-/// <see cref="MemberDispatchStarted"/>. A <see cref="PermissionRequested"/> is yielded before
-/// the request is put to the broker, and its <see cref="PermissionResolved"/> after the broker
-/// has decided and before the decision is returned to the runtime.
+/// <see cref="MemberDispatchStarted"/>.
+/// </description></item>
+/// <item><description>
+/// <b>Permission requests.</b> For each request the runtime raises, in this order: the adapter
+/// mints an <see cref="Approvals.ApprovalId"/> and calls
+/// <see cref="Approvals.IApprovalBroker.RequestAsync"/>, which registers the request in
+/// <see cref="Approvals.IApprovalBroker.Pending"/> before it returns its task (a request whose
+/// kind is always denied is never registered; its task is already complete with
+/// <see cref="Approvals.ApprovalDecision.Deny"/>); then yields <see cref="PermissionRequested"/>;
+/// then awaits the task; then yields <see cref="PermissionResolved"/>; then returns the decision
+/// to the runtime. So a <see cref="PermissionRequested"/> consumer always finds the request in
+/// <see cref="Approvals.IApprovalBroker.Pending"/> unless it has already been resolved.
 /// </description></item>
 /// <item><description>
 /// <b>Termination.</b> At most one terminal event (<see cref="SessionCompleted"/> or
 /// <see cref="SessionFailed"/>) is yielded, it is always the last event, and the sequence then
-/// ends. After <see cref="StopAsync"/> or <see cref="IAsyncDisposable.DisposeAsync"/> the
-/// sequence ends without a terminal event; the Sessions module records the session as stopped.
+/// ends. Every <see cref="PermissionResolved"/>, including those for requests cancelled or
+/// expired by the end of the session, is yielded before the terminal event. After
+/// <see cref="StopAsync"/> or <see cref="IAsyncDisposable.DisposeAsync"/> the adapter yields a
+/// <see cref="PermissionResolved"/> with <see cref="Approvals.ApprovalState.Cancelled"/> for
+/// each approval still pending, then the sequence ends without a terminal event; the Sessions
+/// module records the session as stopped.
 /// </description></item>
 /// <item><description>
-/// <b>Unknown input.</b> A runtime event the adapter does not map is yielded as
-/// <see cref="UnmappedRuntimeEvent"/>, never as any other type. It never ends the session and
-/// is never treated as an approval or a decision (ADR-0004, <c>EventStream</c>).
+/// <b>Unknown input.</b> A runtime event the adapter cannot map to one of the
+/// <see cref="RuntimeEvent"/> types is logged by the adapter, through its own injected logger
+/// (type and ids only), and never yielded. It never ends the session, never changes its state
+/// and never counts as an approval or a decision (ADR-0004, <c>EventStream</c>).
 /// </description></item>
 /// <item><description>
 /// <b>Threading.</b> Events are produced on background threads. Members may be called from any
