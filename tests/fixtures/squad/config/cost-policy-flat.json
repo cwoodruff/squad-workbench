@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "clients": [
+    "copilot",
+    "claude"
+  ],
+  "costPolicy": {
+    "maxCategory": "versatile"
+  }
+}

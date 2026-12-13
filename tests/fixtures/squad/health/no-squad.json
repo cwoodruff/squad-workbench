@@ -1,0 +1,41 @@
+{
+  "schema": "squad-health/v1",
+  "metadata": {
+    "cliVersion": "2.0.0",
+    "sdkVersion": "2.0.0",
+    "stateBackend": "local",
+    "resolvedTeamDir": "/workspace/plain/project",
+    "resolvedTeamRoot": "/workspace/plain/project",
+    "resolvedSquadDir": "/workspace/plain/project/.squad",
+    "bridgeVersion": "2.0.0",
+    "launchMode": "cli"
+  },
+  "status": "fail",
+  "checks": [
+    {
+      "id": "team",
+      "status": "fail",
+      "message": ".squad/team.md not found"
+    },
+    {
+      "id": "registry-charters",
+      "status": "fail",
+      "message": "Cannot read a consistent casting registry/history pair: both files are required"
+    },
+    {
+      "id": "routing",
+      "status": "fail",
+      "message": ".squad/routing.md not found"
+    },
+    {
+      "id": "state-backend",
+      "status": "skip",
+      "message": "No state backend is configured; local state files are in use"
+    },
+    {
+      "id": "env-vars",
+      "status": "skip",
+      "message": "No required environment variables are declared by repository configuration"
+    }
+  ]
+}

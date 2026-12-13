@@ -1,0 +1,45 @@
+{
+  "schema": "squad-health/v1",
+  "metadata": {
+    "cliVersion": "2.0.0",
+    "sdkVersion": "2.0.0",
+    "stateBackend": "local",
+    "resolvedTeamDir": "/workspace/copilot/project",
+    "resolvedTeamRoot": "/workspace/copilot/project",
+    "resolvedSquadDir": "/workspace/copilot/project/.squad",
+    "bridgeVersion": "2.0.0",
+    "launchMode": "cli"
+  },
+  "status": "pass",
+  "checks": [
+    {
+      "id": "team",
+      "status": "info",
+      "message": "team.md is valid (3 members); 2 optional built-in agents are available but not configured",
+      "diagnostics": [
+        "Fact Checker is available but not configured — run `squad roster add fact-checker` to opt in",
+        "Rai is available but not configured — run `squad roster add rai` to opt in"
+      ]
+    },
+    {
+      "id": "registry-charters",
+      "status": "pass",
+      "message": "3 registry agents have valid charters"
+    },
+    {
+      "id": "routing",
+      "status": "pass",
+      "message": "routing.md has 3 rules referencing 3 known agents"
+    },
+    {
+      "id": "state-backend",
+      "status": "skip",
+      "message": "No state backend is configured; local state files are in use"
+    },
+    {
+      "id": "env-vars",
+      "status": "skip",
+      "message": "No required environment variables are declared by repository configuration"
+    }
+  ]
+}

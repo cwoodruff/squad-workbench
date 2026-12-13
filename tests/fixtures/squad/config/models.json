@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "clients": [
+    "copilot",
+    "claude"
+  ],
+  "defaultModel": "claude-sonnet-5.5",
+  "agentModelOverrides": {
+    "kane": "claude-opus-5.5"
+  }
+}
