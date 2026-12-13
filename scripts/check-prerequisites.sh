@@ -56,7 +56,7 @@ if has dotnet; then
     PINNED=$(grep -Eo '"version"[^"]*"[^"]+"' "$REPO_ROOT/global.json" 2>/dev/null | semver)
     if SDK=$(cd "$REPO_ROOT" && dotnet --version 2>/dev/null) && [ -n "$SDK" ]; then
         case "$SDK" in
-            10.0.*) ok ".NET SDK $SDK (global.json asks for ${PINNED:-10.0.x} or a later 10.0 feature band)" ;;
+            10.0.*) ok ".NET SDK $SDK (global.json pins ${PINNED:-10.0.x})" ;;
             *) fail ".NET SDK $SDK selected, but the repo needs 10.0 (global.json: ${PINNED:-unknown})" ".NET 10 SDK ${PINNED:-}" ;;
         esac
     else

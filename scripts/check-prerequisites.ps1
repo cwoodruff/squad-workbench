@@ -63,7 +63,7 @@ if (Test-Tool 'dotnet') {
     } finally { Pop-Location }
     if ($rc -eq 0 -and $sdk) {
         if ($sdk -like '10.0.*') {
-            Write-Ok ".NET SDK $sdk (global.json asks for $Pinned or a later 10.0 feature band)"
+            Write-Ok ".NET SDK $sdk (global.json pins $Pinned)"
         } else {
             Write-Missing ".NET SDK $sdk selected, but the repo needs 10.0 (global.json: $Pinned)" ".NET 10 SDK $Pinned"
         }

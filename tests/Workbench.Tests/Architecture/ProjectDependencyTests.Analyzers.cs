@@ -114,9 +114,14 @@ public sealed partial class ProjectDependencyTests
     /// exactly one pin from the package on nuget.org (the <c>analyzers/dotnet/cs</c> file of
     /// <c>microsoft.netcore.app.ref</c> for the targeting pack, or the
     /// <c>analyzers/dotnet/roslyn4.4/cs</c> file the SDK gives the compiler for a package), and
-    /// every other pin of that version to name the same commit. Targeting pack 10.0.13 ships with SDK
-    /// 10.0.402 (global.json, and dotnetup's install matches the nupkg); 10.0.16 ships with SDK
-    /// 10.0.405 (what CI's setup-dotnet installs, which matches the nupkg).
+    /// every other pin of that version to name the same commit. global.json pins SDK 10.0.405 exactly
+    /// (<c>rollForward: disable</c>, Product Owner 2026-12-13), which ships targeting pack 10.0.16; CI's
+    /// setup-dotnet installs exactly that SDK, whose pack matches the nupkg. Adopting a new SDK patch
+    /// is a deliberate PR that moves global.json and adds the new pack's reviewed pins together.
+    /// Targeting pack 10.0.13 (SDK 10.0.402, the earlier pin) keeps its reviewed nuget.org pins: no
+    /// build with the exact pin selects it, and
+    /// <see cref="AnalyzerCheckAcceptsEachReviewedBuildOfAVersionAndNoOther"/> uses one of them as
+    /// the hash pinned only for another version.
     /// </para>
     /// <para>
     /// Not every pack hash matches nuget.org. Microsoft's macOS .pkg installer for SDK 10.0.405
