@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Workbench.Tests" />
+    <!-- WB-022 test support: the child process the journal crash test kills mid-write. -->
+    <InternalsVisibleTo Include="Workbench.JournalWriter" />
   </ItemGroup>
 
 </Project>
