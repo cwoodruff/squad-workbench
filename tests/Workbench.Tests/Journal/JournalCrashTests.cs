@@ -20,41 +20,79 @@ namespace Workbench.Tests.Journal;
 /// last line (<see cref="JournalReaderTests.ALastLineCutAtAnyByteReadsBackWithoutErrorAndLosesOnlyThatLine"/>).
 /// </para>
 /// <para>
-/// The writer stops after <see cref="MaxEntries"/> entries and waits for the kill. Unbounded, a
-/// writer of 64 KB entries passes <see cref="JournalFormat.MaxJournalBytes"/> in well under a
-/// second (about 430 MB a second measured locally), so a test host slow to send the kill (a loaded
-/// machine, a full test run) left a journal the reader rightly refused as too large. The budget
-/// keeps every valid run under half that limit. A kill that arrives after the budget is spent
-/// lands on a writer that has stopped mid-session, which is still a crashed session.
+/// The writer stops after a budget of entries (<see cref="MaxEntries"/>) and waits for the kill.
+/// Unbounded, a writer of 64 KB entries passes <see cref="JournalFormat.MaxJournalBytes"/> in well
+/// under a second (about 430 MB a second measured locally), so a test host slow to send the kill (a
+/// loaded machine, a full test run) left a journal the reader rightly refused as too large. The
+/// budget keeps every run under that limit, with headroom.
+/// </para>
+/// <para>
+/// A kill that arrives after the budget is spent lands on an idle writer, which does not prove what
+/// this test claims. Such an attempt is detected (the journal holds the whole budget), still checked
+/// with every assertion, reported in the test output and run again with a fresh writer, up to
+/// <see cref="MaxAttempts"/> attempts. If no attempt kills the writer mid-write the test fails, so a
+/// slide back to idle kills cannot pass unnoticed.
 /// </para>
 /// </remarks>
-public sealed class JournalCrashTests : IDisposable
+public sealed class JournalCrashTests
 {
+    /// <summary>How many attempts the test makes before it fails because every kill found the writer idle.</summary>
+    private const int MaxAttempts = 5;
+
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
-    private readonly JournalTestRoot _root = new();
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    public void Dispose() => _root.Dispose();
 
     /// <summary>
     /// Large entries (64 KB of text each) and small ones written fast. Every entry the writer
     /// reported as appended is in the journal, intact and in order, and the journal reads back
-    /// without error: the kill costs at most the entry being written.
+    /// without error: the kill costs at most the entry being written. The kill must land while the
+    /// writer is still appending, not after it has spent its budget.
     /// </summary>
     [Theory]
     [InlineData(65_536, 5)]
     [InlineData(16, 200)]
     public async Task KillingTheWriterMidWriteLeavesAJournalThatReadsBackWithoutError(int textChars, int entriesBeforeKill)
     {
-        var id = SessionId.New();
         var maxEntries = MaxEntries(textChars);
         Assert.InRange(entriesBeforeKill, 1, maxEntries - 1);
+
+        var outcomes = new List<string>();
+        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            var (lastReported, entries) = await KillAWriterAndCheckItsJournal(textChars, entriesBeforeKill, maxEntries);
+            var midWrite = entries < maxEntries;
+            var outcome = string.Create(
+                CultureInfo.InvariantCulture,
+                $"attempt {attempt}/{MaxAttempts}: kill sent after entry {lastReported}, journal holds {entries} of a {maxEntries}-entry budget: {(midWrite ? "killed mid-write" : "writer was idle, budget spent")}");
+            outcomes.Add(outcome);
+            TestContext.Current.TestOutputHelper?.WriteLine(outcome);
+
+            if (midWrite)
+            {
+                return;
+            }
+        }
+
+        Assert.Fail(
+            "No kill landed while the writer was appending: every attempt found it idle with its budget spent, "
+            + "so nothing proved that a kill mid-write leaves a readable journal. The test host was too slow to send the kill. "
+            + string.Join("; ", outcomes));
+    }
+
+    /// <summary>
+    /// One attempt: starts a writer in a fresh root, kills it once it reports entry
+    /// <paramref name="entriesBeforeKill"/>, and checks the journal and process record it leaves.
+    /// Returns the last entry the writer reported and how many entries the journal holds.
+    /// </summary>
+    private static async Task<(long LastReported, int Entries)> KillAWriterAndCheckItsJournal(int textChars, int entriesBeforeKill, long maxEntries)
+    {
+        using var root = new JournalTestRoot();
+        var id = SessionId.New();
         long lastReported = -1;
         var enoughWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        using (var writer = StartWriter(id, textChars, maxEntries))
+        using (var writer = StartWriter(root, id, textChars, maxEntries))
         {
             try
             {
@@ -91,7 +129,7 @@ public sealed class JournalCrashTests : IDisposable
             }
         }
 
-        var journal = _root.Journal.Read(id);
+        var journal = root.Journal.Read(id);
 
         Assert.Equal(id, journal.Header.SessionId);
         Assert.Null(journal.End);
@@ -105,22 +143,25 @@ public sealed class JournalCrashTests : IDisposable
         }
 
         // The writer left its process record behind, as any crashed session does (FR-24).
-        var record = Assert.Single(_root.Processes.ReadAll().Records);
+        var record = Assert.Single(root.Processes.ReadAll().Records);
         Assert.Equal(id, record.SessionId);
+
+        return (Volatile.Read(ref lastReported), journal.Entries.Count);
     }
 
     /// <summary>
     /// How many entries of <paramref name="textChars"/> characters the writer may append: as many as
-    /// fit in half of <see cref="JournalFormat.MaxJournalBytes"/>, counting each record at its text
-    /// plus 1 KB, far more than its JSON framing, escapes and line feed take.
+    /// fit in seven eighths of <see cref="JournalFormat.MaxJournalBytes"/> (8 MiB of headroom),
+    /// counting each record at its text plus 1 KB, far more than its JSON framing, escapes and line
+    /// feed take.
     /// </summary>
-    private static long MaxEntries(int textChars) => JournalFormat.MaxJournalBytes / 2 / (textChars + 1024L);
+    private static long MaxEntries(int textChars) => JournalFormat.MaxJournalBytes / 8 * 7 / (textChars + 1024L);
 
     /// <summary>The text tests/Workbench.JournalWriter writes for entry <paramref name="sequence"/>.</summary>
     private static string EntryText(long sequence, int textChars) =>
         string.Create(CultureInfo.InvariantCulture, $"entry {sequence} \"é\\ ") + new string('x', textChars);
 
-    private Process StartWriter(SessionId id, int textChars, long maxEntries)
+    private static Process StartWriter(JournalTestRoot root, SessionId id, int textChars, long maxEntries)
     {
         var path = Path.Combine(
             AppContext.BaseDirectory,
@@ -133,7 +174,7 @@ public sealed class JournalCrashTests : IDisposable
             RedirectStandardOutput = true,
             CreateNoWindow = true,
         };
-        startInfo.ArgumentList.Add(_root.Root);
+        startInfo.ArgumentList.Add(root.Root);
         startInfo.ArgumentList.Add(id.Value.ToString("D"));
         startInfo.ArgumentList.Add(textChars.ToString(CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add(maxEntries.ToString(CultureInfo.InvariantCulture));
