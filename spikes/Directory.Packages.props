@@ -1,0 +1,23 @@
+<Project>
+
+  <!--
+    Spike-only package versions. Working agreement 9: none of the spike candidates below may
+    enter the root Directory.Packages.props without a spec-change pull request. Because this
+    file exists, MSBuild does not import the root one for projects under spikes/, and the root
+    one never sees these packages.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Avalonia" Version="[12.2.1]" />
+    <PackageVersion Include="Avalonia.Desktop" Version="[12.2.1]" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="[12.2.1]" />
+    <!-- Spike C candidates. Names and versions read from nuget.org on 2026-12-12. -->
+    <PackageVersion Include="Avalonia.Labs.Notifications" Version="[12.2.0]" />
+    <PackageVersion Include="DesktopNotifications" Version="[1.3.1]" />
+    <PackageVersion Include="DesktopNotifications.Apple" Version="[1.3.1]" />
+  </ItemGroup>
+
+</Project>
