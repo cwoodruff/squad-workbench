@@ -210,7 +210,7 @@ public sealed class ProjectFileTests : IDisposable
     {
         var repo = _tree.GitRepository(_tree.Dir("repo"));
         var path = Path.Combine(repo, ProjectFile.FileName);
-        CreateSpecialFile(path);
+        using var special = CreateSpecialFile(path);
 
         var detection = Task.Run(() => _tree.Detector().DetectAsync(new ProjectDetectionRequest(repo), Ct), Ct);
         var finished = await Task.WhenAny(detection, Task.Delay(HangBound, Ct)) == detection;
@@ -239,20 +239,35 @@ public sealed class ProjectFileTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => ProjectFile.ReadAsync("repo", [], Ct));
     }
 
-    /// <summary>A FIFO on Unix; a Unix domain socket file on Windows, which has no FIFOs.</summary>
-    private static void CreateSpecialFile(string path)
+    /// <summary>
+    /// A FIFO on Unix; a Unix domain socket file on Windows, which has no FIFOs. The socket is
+    /// returned because disposing it deletes its file, so it must outlive the detection.
+    /// </summary>
+    private static Socket? CreateSpecialFile(string path)
     {
         if (OperatingSystem.IsWindows())
         {
-            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            socket.Bind(new UnixDomainSocketEndPoint(path));
-            return;
+            var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            try
+            {
+                socket.Bind(new UnixDomainSocketEndPoint(path));
+                var listed = Directory.EnumerateFileSystemEntries(
+                    Path.GetDirectoryName(path)!, "*", new EnumerationOptions { AttributesToSkip = 0 });
+                Assert.Contains(path, listed);
+                return socket;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
 
         using var mkfifo = Process.Start(new ProcessStartInfo("mkfifo") { ArgumentList = { path } })
             ?? throw new InvalidOperationException("mkfifo did not start.");
         mkfifo.WaitForExit();
         Assert.Equal(0, mkfifo.ExitCode);
+        return null;
     }
 
     private static ProjectFile Parse(string json, List<SelectionWarning> warnings) =>
