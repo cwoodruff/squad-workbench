@@ -20,10 +20,12 @@ namespace Workbench.Tests.Architecture;
 /// <item><description>Core's compile set, read from the source documents of its portable PDB,
 /// is only files under <c>src/Workbench.Core</c>, and no compiled file outside
 /// <c>src/Workbench.Core/Runtime/Copilot</c> names an SDK namespace. In <c>obj/</c> only two
-/// kinds of file are allowed: the build's generated files, by name, and the output of the three
+/// kinds of file are allowed, both under this build's <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/</c>:
+/// the build's generated files, by name and directly in that folder, and the output of the three
 /// source generators in <see cref="AllowedSourceGenerators"/> (Regex, System.Text.Json and
-/// Microsoft.Extensions.Logging, WB-012c), by their exact generator path segments. Nothing in
-/// <c>bin/</c> is allowed. Each document's text, embedded or on disk, is checked against the
+/// Microsoft.Extensions.Logging, WB-012c), by their exact generator path segments. Each of those
+/// generators is bound to its real analyzer assembly (ProjectDependencyTests.Analyzers.cs), so a
+/// spoofed name is not enough. Nothing in <c>bin/</c> is allowed. Each document's text, embedded or on disk, is checked against the
 /// SHA-256 the compiler recorded, so the scan reads exactly what was compiled, generated output
 /// included.</description></item>
 /// </list>
@@ -41,9 +43,10 @@ public sealed partial class ProjectDependencyTests
     private static readonly Guid EmbeddedSourceKind = new("0e8a571b-6926-466e-b4ad-8ab04611f5fe");
 
     /// <summary>
-    /// Files the build generates into Core's <c>obj/</c> folder and compiles. Anything else in
-    /// <c>obj/</c> or <c>bin/</c> is a violation. A source generator added to Core later must be
-    /// named here explicitly.
+    /// Name suffixes of the files the build generates directly into Core's
+    /// <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/</c> folder and compiles; admitted only there
+    /// (<see cref="IsGeneratedBuildFile"/>). Anything else in <c>obj/</c> or <c>bin/</c> is a
+    /// violation, except the output of <see cref="AllowedSourceGenerators"/>.
     /// </summary>
     private static readonly string[] GeneratedBuildFileSuffixes =
         [".AssemblyInfo.cs", ".GlobalUsings.g.cs", ".AssemblyAttributes.cs"];
@@ -54,7 +57,8 @@ public sealed partial class ProjectDependencyTests
     /// generated document <c>&lt;output dir&gt;/&lt;generator assembly&gt;/&lt;generator type&gt;/&lt;hint
     /// name&gt;</c>, and Core's output dir is <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;</c>. None of the
     /// three is a new dependency under working agreement 9. Their output still gets the checksum
-    /// check and the SDK-namespace scan. Any other generator is a violation.
+    /// check and the SDK-namespace scan. Any other generator is a violation. The names alone prove
+    /// nothing: <see cref="KnownGeneratorAnalyzers"/> binds each to its source and public key token.
     /// </summary>
     private static readonly (string Assembly, string Type)[] AllowedSourceGenerators =
     [
@@ -151,7 +155,7 @@ public sealed partial class ProjectDependencyTests
     [Fact]
     public void CompileSetCheckFlagsOutsideFilesAndSdkTextOutsideTheAdapter()
     {
-        var obj = Path.Combine(CoreDirectory, "obj", "Release", "net10.0");
+        var obj = Path.Combine(CoreDirectory, "obj", BuildConfiguration, BuildTargetFramework);
         CompiledDocument[] documents =
         [
             new(RepositoryLayout.PathOf("tests", "Leak", "OutsideLeak.cs"), "namespace Workbench.Core.Runtime.Copilot;", null),
@@ -204,7 +208,8 @@ public sealed partial class ProjectDependencyTests
     [Fact]
     public void CompileSetCheckAdmitsOnlyTheAllowedSourceGenerators()
     {
-        var obj = Path.Combine(CoreDirectory, "obj", "Release", "net10.0");
+        var obj = Path.Combine(CoreDirectory, "obj", BuildConfiguration, BuildTargetFramework);
+        var otherConfiguration = BuildConfiguration == "Release" ? "Debug" : "Release";
         const string Regex = "System.Text.RegularExpressions.Generator";
         const string RegexType = "System.Text.RegularExpressions.Generator.RegexGenerator";
         const string Json = "System.Text.Json.SourceGeneration";
@@ -241,11 +246,63 @@ public sealed partial class ProjectDependencyTests
             (new(Path.Combine(CoreDirectory, "obj", Regex, RegexType, "Leak.g.cs"), Clean, null), NotGenerated),
             (new(Path.Combine(CoreDirectory, "bin", "Release", "net10.0", Regex, RegexType, "Leak.g.cs"), Clean, null), NotGenerated),
 
+            // Only this build's configuration and target framework (Bishop, PR #145).
+            (new(Path.Combine(CoreDirectory, "obj", otherConfiguration, BuildTargetFramework, Regex, RegexType, "Leak.g.cs"), Clean, null), NotGenerated),
+            (new(Path.Combine(CoreDirectory, "obj", BuildConfiguration, "net9.0", Json, JsonType, "Leak.g.cs"), Clean, null), NotGenerated),
+
             // Allowed generators keep every other rule.
             (new(Path.Combine(obj, Json, JsonType, "Sdk.g.cs"), "using GitHub.Copilot.SDK;", null), "names an SDK namespace outside the adapter"),
             (new(Path.Combine(obj, Logging, LoggingType, "Sdk.g.cs"), "typeof(Squad.Agents.AI.SquadAgent)", null), "names an SDK namespace outside the adapter"),
             (new(Path.Combine(obj, Regex, RegexType, "Changed.g.cs"), null, "text differs from what was compiled"), "text differs from what was compiled"),
             (new(Path.Combine(obj, Logging, LoggingType, "Unverified.g.cs"), null, "no SHA-256 checksum"), "no SHA-256 checksum"),
+        ];
+
+        var violations = CompileSetViolations(cases.Select(item => item.Document), CoreDirectory, AdapterFolder)
+            .Select(violation => violation.Split(": ", 2))
+            .ToDictionary(parts => parts[0], parts => parts[1], StringComparer.Ordinal);
+
+        var expected = cases
+            .Where(item => item.Violation is not null)
+            .ToDictionary(item => item.Document.Path, item => item.Violation!, StringComparer.Ordinal);
+
+        Assert.Equal(expected, violations);
+    }
+
+    /// <summary>
+    /// The build's own generated files are admitted by name only where the build writes them,
+    /// directly in <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/</c> of this build (Ripley and Bishop, PR #145).
+    /// An unknown generator whose hint name ends in a build-file suffix, a build-file name at any
+    /// other depth, and another configuration or target framework all fail.
+    /// </summary>
+    [Fact]
+    public void CompileSetCheckAdmitsBuildFilesOnlyWhereTheBuildWritesThem()
+    {
+        var obj = Path.Combine(CoreDirectory, "obj", BuildConfiguration, BuildTargetFramework);
+        var otherConfiguration = BuildConfiguration == "Release" ? "Debug" : "Release";
+        var unknownGenerator = Path.Combine(obj, "Some.Generator", "Some.Generator.Gen");
+        const string Clean = "namespace Workbench.Core;";
+        const string NotGenerated = "not a generated build file";
+
+        (CompiledDocument Document, string? Violation)[] cases =
+        [
+            // Allowed: the files the build writes, where it writes them.
+            (new(Path.Combine(obj, "Workbench.Core.AssemblyInfo.cs"), Clean, null), null),
+            (new(Path.Combine(obj, "Workbench.Core.GlobalUsings.g.cs"), Clean, null), null),
+            (new(Path.Combine(obj, ".NETCoreApp,Version=v10.0.AssemblyAttributes.cs"), Clean, null), null),
+
+            // Positive controls: an unknown generator whose hint name ends in each suffix.
+            (new(Path.Combine(unknownGenerator, "Foo.AssemblyInfo.cs"), Clean, null), NotGenerated),
+            (new(Path.Combine(unknownGenerator, "Foo.GlobalUsings.g.cs"), Clean, null), NotGenerated),
+            (new(Path.Combine(unknownGenerator, "Foo.AssemblyAttributes.cs"), Clean, null), NotGenerated),
+
+            // A build-file name at another depth.
+            (new(Path.Combine(obj, "Nested", "Foo.AssemblyInfo.cs"), Clean, null), NotGenerated),
+            (new(Path.Combine(CoreDirectory, "obj", "Foo.GlobalUsings.g.cs"), Clean, null), NotGenerated),
+            (new(Path.Combine(CoreDirectory, "obj", BuildConfiguration, "Foo.AssemblyAttributes.cs"), Clean, null), NotGenerated),
+
+            // Another configuration or target framework.
+            (new(Path.Combine(CoreDirectory, "obj", otherConfiguration, BuildTargetFramework, "Workbench.Core.AssemblyInfo.cs"), Clean, null), NotGenerated),
+            (new(Path.Combine(CoreDirectory, "obj", BuildConfiguration, "net9.0", "Workbench.Core.GlobalUsings.g.cs"), Clean, null), NotGenerated),
         ];
 
         var violations = CompileSetViolations(cases.Select(item => item.Document), CoreDirectory, AdapterFolder)
@@ -413,18 +470,19 @@ public sealed partial class ProjectDependencyTests
     /// The built assembly for <paramref name="assemblyName"/> in the configuration and target
     /// framework this test assembly was built for (<c>bin/&lt;Configuration&gt;/&lt;tfm&gt;</c>).
     /// </summary>
-    private static string BuiltAssemblyPath(string assemblyName)
-    {
-        var testsOutput = Path.GetDirectoryName(typeof(ProjectDependencyTests).Assembly.Location)!;
-        if (assemblyName == TestsAssemblyName)
-        {
-            return Path.Combine(testsOutput, assemblyName + ".dll");
-        }
+    private static string BuiltAssemblyPath(string assemblyName) =>
+        assemblyName == TestsAssemblyName
+            ? Path.Combine(TestsOutputDirectory, assemblyName + ".dll")
+            : RepositoryLayout.PathOf("src", assemblyName, "bin", BuildConfiguration, BuildTargetFramework, assemblyName + ".dll");
 
-        var targetFramework = Path.GetFileName(testsOutput);
-        var configuration = Path.GetFileName(Path.GetDirectoryName(testsOutput)!);
-        return RepositoryLayout.PathOf("src", assemblyName, "bin", configuration, targetFramework, assemblyName + ".dll");
-    }
+    /// <summary>This test assembly's output folder, <c>bin/&lt;Configuration&gt;/&lt;tfm&gt;</c>.</summary>
+    private static string TestsOutputDirectory => Path.GetDirectoryName(typeof(ProjectDependencyTests).Assembly.Location)!;
+
+    /// <summary>The configuration this test assembly was built for, read from its output path.</summary>
+    private static string BuildConfiguration => Path.GetFileName(Path.GetDirectoryName(TestsOutputDirectory)!);
+
+    /// <summary>The target framework this test assembly was built for, read from its output path.</summary>
+    private static string BuildTargetFramework => Path.GetFileName(TestsOutputDirectory);
 
     /// <summary>Fails when a source or project file of the project is newer than its built assembly.</summary>
     private static void AssertBuiltAfterSources(string assemblyPath, string projectDirectory)
@@ -589,11 +647,8 @@ public sealed partial class ProjectDependencyTests
             }
 
             var segments = Path.GetRelativePath(coreDirectory, document.Path).Split(Path.DirectorySeparatorChar);
-            var firstSegment = segments[0];
-            if (firstSegment is "bin" or "obj"
-                && (firstSegment == "bin"
-                    || !(GeneratedBuildFileSuffixes.Any(suffix => document.Path.EndsWith(suffix, StringComparison.Ordinal))
-                        || IsAllowedGeneratorDocument(segments))))
+            if (segments[0] == "bin"
+                || (segments[0] == "obj" && !(IsGeneratedBuildFile(segments) || IsAllowedGeneratorDocument(segments))))
             {
                 violations.Add($"{document.Path}: not a generated build file");
                 continue;
@@ -615,6 +670,26 @@ public sealed partial class ProjectDependencyTests
     }
 
     /// <summary>
+    /// Whether a document's path relative to Core is one of the build's generated files, by its
+    /// name suffix, directly in <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/</c>, where the build writes
+    /// them. At any other depth (a generator's output folder included) the suffix proves nothing.
+    /// </summary>
+    private static bool IsGeneratedBuildFile(string[] segments) =>
+        segments.Length == 4
+        && IsThisBuildsIntermediateFolder(segments)
+        && GeneratedBuildFileSuffixes.Any(suffix => segments[3].EndsWith(suffix, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether a path relative to Core starts <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;</c> with the
+    /// configuration and target framework of this build, which the tests read.
+    /// </summary>
+    private static bool IsThisBuildsIntermediateFolder(string[] segments) =>
+        segments.Length > 3
+        && segments[0] == "obj"
+        && string.Equals(segments[1], BuildConfiguration, StringComparison.Ordinal)
+        && string.Equals(segments[2], BuildTargetFramework, StringComparison.Ordinal);
+
+    /// <summary>
     /// Whether a document's path relative to Core is exactly
     /// <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/&lt;generator assembly&gt;/&lt;generator type&gt;/&lt;hint&gt;.cs</c>
     /// for one of <see cref="AllowedSourceGenerators"/>. Whole segments are compared ordinally, so a
@@ -623,7 +698,7 @@ public sealed partial class ProjectDependencyTests
     /// </summary>
     private static bool IsAllowedGeneratorDocument(string[] segments) =>
         segments.Length == 6
-        && segments[0] == "obj"
+        && IsThisBuildsIntermediateFolder(segments)
         && segments[5].EndsWith(".cs", StringComparison.Ordinal)
         && AllowedSourceGenerators.Any(generator =>
             string.Equals(segments[3], generator.Assembly, StringComparison.Ordinal)
