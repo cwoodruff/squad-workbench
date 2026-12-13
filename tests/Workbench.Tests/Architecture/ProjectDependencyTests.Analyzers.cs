@@ -6,6 +6,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Workbench.Core.Runtime;
 
 namespace Workbench.Tests.Architecture;
@@ -18,7 +19,7 @@ namespace Workbench.Tests.Architecture;
 /// configuration, asked for as a design-time build asks; see <see cref="QueryCoreAnalyzers"/>), and
 /// every analyzer assembly that contains a source generator, or that carries the name of one, must
 /// be in <see cref="KnownGeneratorAnalyzers"/>, sit in the targeting pack or in its pinned package,
-/// and have exactly the bytes pinned for that source and version in
+/// and have the bytes of one of the reviewed builds pinned for that source and version in
 /// <see cref="PinnedGeneratorAnalyzers"/> (SHA-256). The strong-name public key token is checked
 /// too, but only as an extra: a public-signed copy carries the genuine token without the private
 /// key, and .NET does not validate strong-name signatures, so the token proves nothing alone. A
@@ -67,33 +68,101 @@ public sealed partial class ProjectDependencyTests
         new("Microsoft.Extensions.Options.SourceGeneration", "Microsoft.Extensions.Options", "adb9793829ddae60"),
     ];
 
+    /// <summary>The package that carries the targeting pack's analyzers on nuget.org.</summary>
+    private const string TargetingPackPackageId = "microsoft.netcore.app.ref";
+
+    /// <summary>The distribution of the pins taken from a package on nuget.org; see <see cref="NuGetOrg"/>.</summary>
+    private const string NuGetOrgDistribution = "nuget.org";
+
+    /// <summary>Microsoft's macOS installer for SDK 10.0.405 (targeting pack 10.0.16), Apple silicon.</summary>
+    private const string MacOsPkgSdk10_0_405Arm64 = "Microsoft macOS .pkg dotnet-sdk-10.0.405-osx-arm64";
+
+    /// <summary>The dotnet/dotnet commit the 10.0.13 targeting pack was built from.</summary>
+    private const string Commit10_0_13 = "4099f83977f4d29604a9aeb971fb0a7bc1d5f699";
+
+    /// <summary>The dotnet/dotnet commit the 10.0.14 packages were built from.</summary>
+    private const string Commit10_0_14 = "0427b9abbead3fa64c6655eb4290c537397131fa";
+
+    /// <summary>The dotnet/dotnet commit the 10.0.16 targeting pack was built from, in every distribution pinned here.</summary>
+    private const string Commit10_0_16 = "70751fcf866e05a69b085a8d9e233b5da81aef80";
+
     /// <summary>
-    /// The exact bytes (SHA-256) of each known generator analyzer, per source version: the
+    /// How a reviewer verifies a hash before pinning it. Every hash failure prints it, so a new hash
+    /// is never pinned only because a build printed it.
+    /// </summary>
+    private const string PinReviewHint =
+        "do not pin a hash only because a build printed it. Verify the file first: its Authenticode signature is valid, "
+        + "covers the file's digest and chains to Microsoft Root Certificate Authority 2011; its strong-name signature "
+        + "verifies against the public key in its metadata; and it is the analyzers file of the package on nuget.org at "
+        + "this version, or, for an installer or distribution build, its AssemblyInformationalVersion names the same "
+        + "commit as that package's file. Then add a pin to PinnedGeneratorAnalyzers with the distribution, the commit "
+        + "and the size";
+
+    /// <summary>
+    /// The reviewed bytes (SHA-256) of each known generator analyzer, per source version: the
     /// <c>Microsoft.NETCore.App.Ref</c> targeting pack version, or the package version Core's lock
-    /// file pins. An analyzer with a known name whose source version has no pin here, or whose bytes
-    /// differ, is a violation, so a new SDK patch or package version fails closed until its analyzers
-    /// are reviewed and pinned (the failure prints the hash to review). The targeting pack hashes
-    /// match the <c>analyzers/dotnet/cs</c> files of the <c>microsoft.netcore.app.ref</c> package on
-    /// nuget.org at that version: 10.0.13 ships with SDK 10.0.402 (global.json), 10.0.16 with SDK
-    /// 10.0.405 (what CI installs today). The package hashes are of the
-    /// <c>analyzers/dotnet/roslyn4.4/cs</c> file the SDK gives the compiler.
+    /// file pins. A source version may have several pins, one per distribution whose build of the
+    /// file has been reviewed, because Microsoft's distributions do not all ship the same bytes.
+    /// An analyzer with a known name whose source version has no pin here, or whose bytes match none
+    /// of that version's pins, is a violation, so a new SDK patch, package version or distribution
+    /// fails closed until its analyzers are reviewed and pinned (the failure prints the hash and
+    /// <see cref="PinReviewHint"/>, how to verify it).
+    /// <para>
+    /// Each pin records its provenance: the distribution, the commit in the file's
+    /// <c>AssemblyInformationalVersion</c> and the file size.
+    /// <see cref="EveryPinnedAnalyzerHashIsForAKnownAnalyzer"/> requires, for every source version,
+    /// exactly one pin from the package on nuget.org (the <c>analyzers/dotnet/cs</c> file of
+    /// <c>microsoft.netcore.app.ref</c> for the targeting pack, or the
+    /// <c>analyzers/dotnet/roslyn4.4/cs</c> file the SDK gives the compiler for a package), and
+    /// every other pin of that version to name the same commit. Targeting pack 10.0.13 ships with SDK
+    /// 10.0.402 (global.json, and dotnetup's install matches the nupkg); 10.0.16 ships with SDK
+    /// 10.0.405 (what CI's setup-dotnet installs, which matches the nupkg).
+    /// </para>
+    /// <para>
+    /// Not every pack hash matches nuget.org. Microsoft's macOS .pkg installer for SDK 10.0.405
+    /// (<c>/usr/local/share/dotnet</c>, the install docs/dev/setup.md describes) ships the same
+    /// commit's targeting pack 10.0.16 as a different binary, for example
+    /// System.Text.Json.SourceGeneration at 202576 bytes against the nupkg's 203048. Its five
+    /// generators are pinned from an arm64 install after this review (WB-012c, PR #145): the
+    /// installer receipt (<c>com.microsoft.dotnet.pack.targeting.10.0.16.component.osx.arm64</c>)
+    /// lists each file with the same size and CRC; each file's Authenticode signature is valid,
+    /// covers its digest and chains from <c>CN=.NET</c> through Microsoft Code Signing PCA 2024 to
+    /// Microsoft Root Certificate Authority 2011 (SHA-1 8f43288ad272f3103b6fb1428485ea3014c0bcfe),
+    /// with a timestamp; its RSA strong-name signature verifies against the public key in its
+    /// metadata (a one-byte change fails both checks); and its <c>AssemblyInformationalVersion</c>
+    /// names commit 70751fcf, as the nupkg's file does. <c>codesign</c> does not apply: it reads
+    /// Mach-O signatures and reports these PE files as not signed.
+    /// </para>
+    /// <para>
+    /// Not reviewed, so not pinned, and no hash is guessed: the macOS .pkg for x64, the Windows
+    /// installer and winget, Linux distribution packages and source-built SDKs. Their builds of the
+    /// pack may differ from the nupkg too. On such a machine this guard fails closed with the
+    /// analyzer's hash and <see cref="PinReviewHint"/>; add a pin only after that review.
+    /// </para>
     /// </summary>
     private static readonly PinnedAnalyzer[] PinnedGeneratorAnalyzers =
     [
-        new("System.Text.RegularExpressions.Generator", "10.0.13", "a65fc1b5eff815d2ba7e5541bcf64b15dd2199767335338523f17f9f8115087a"),
-        new("System.Text.Json.SourceGeneration", "10.0.13", "ff23bc71c4143eddc782400a68789885a424ffb0bdcbcd7ccd8264cee730d3d1"),
-        new("Microsoft.Interop.ComInterfaceGenerator", "10.0.13", "5faa5fddcb1287bddac5271e4ceaf3545063956893c01f7a51d7fe831c0d1e25"),
-        new("Microsoft.Interop.JavaScript.JSImportGenerator", "10.0.13", "503ba2e22f97c77be9b0091cbbf7e068dcaff68e4916146d81adc398712fdd90"),
-        new("Microsoft.Interop.LibraryImportGenerator", "10.0.13", "b02424a730eaea2e1fd7556d193749e07d0085f25ded0e25bf10d27cfb354393"),
+        new("System.Text.RegularExpressions.Generator", "10.0.13", "a65fc1b5eff815d2ba7e5541bcf64b15dd2199767335338523f17f9f8115087a", 371496, NuGetOrg(TargetingPackPackageId, "10.0.13"), Commit10_0_13),
+        new("System.Text.Json.SourceGeneration", "10.0.13", "ff23bc71c4143eddc782400a68789885a424ffb0bdcbcd7ccd8264cee730d3d1", 203048, NuGetOrg(TargetingPackPackageId, "10.0.13"), Commit10_0_13),
+        new("Microsoft.Interop.ComInterfaceGenerator", "10.0.13", "5faa5fddcb1287bddac5271e4ceaf3545063956893c01f7a51d7fe831c0d1e25", 328528, NuGetOrg(TargetingPackPackageId, "10.0.13"), Commit10_0_13),
+        new("Microsoft.Interop.JavaScript.JSImportGenerator", "10.0.13", "503ba2e22f97c77be9b0091cbbf7e068dcaff68e4916146d81adc398712fdd90", 136488, NuGetOrg(TargetingPackPackageId, "10.0.13"), Commit10_0_13),
+        new("Microsoft.Interop.LibraryImportGenerator", "10.0.13", "b02424a730eaea2e1fd7556d193749e07d0085f25ded0e25bf10d27cfb354393", 261928, NuGetOrg(TargetingPackPackageId, "10.0.13"), Commit10_0_13),
 
-        new("System.Text.RegularExpressions.Generator", "10.0.16", "d3f36f2ca63a5d88c49a684ccf310efc69de8ccf0f4bc7dbaac732f4f343d951"),
-        new("System.Text.Json.SourceGeneration", "10.0.16", "b9d8062a5e420ab33fd944d7eb6a00596e158cd04f60b7aa7e493938bbb36f33"),
-        new("Microsoft.Interop.ComInterfaceGenerator", "10.0.16", "f78fa5af9f91dbdd0f68de82e6ee59bc7363b7fbc6f2ac4d253b4623852f5cb8"),
-        new("Microsoft.Interop.JavaScript.JSImportGenerator", "10.0.16", "ae35807b9fa1b38fd9d556b327a63000c458d7360343894510592aeb01d6ed34"),
-        new("Microsoft.Interop.LibraryImportGenerator", "10.0.16", "95b1600b0fed4e8a592d02fa77d8c83a954bbf8f47b60a34ff928c6896153556"),
+        new("System.Text.RegularExpressions.Generator", "10.0.16", "d3f36f2ca63a5d88c49a684ccf310efc69de8ccf0f4bc7dbaac732f4f343d951", 371496, NuGetOrg(TargetingPackPackageId, "10.0.16"), Commit10_0_16),
+        new("System.Text.Json.SourceGeneration", "10.0.16", "b9d8062a5e420ab33fd944d7eb6a00596e158cd04f60b7aa7e493938bbb36f33", 203048, NuGetOrg(TargetingPackPackageId, "10.0.16"), Commit10_0_16),
+        new("Microsoft.Interop.ComInterfaceGenerator", "10.0.16", "f78fa5af9f91dbdd0f68de82e6ee59bc7363b7fbc6f2ac4d253b4623852f5cb8", 328488, NuGetOrg(TargetingPackPackageId, "10.0.16"), Commit10_0_16),
+        new("Microsoft.Interop.JavaScript.JSImportGenerator", "10.0.16", "ae35807b9fa1b38fd9d556b327a63000c458d7360343894510592aeb01d6ed34", 136488, NuGetOrg(TargetingPackPackageId, "10.0.16"), Commit10_0_16),
+        new("Microsoft.Interop.LibraryImportGenerator", "10.0.16", "95b1600b0fed4e8a592d02fa77d8c83a954bbf8f47b60a34ff928c6896153556", 261928, NuGetOrg(TargetingPackPackageId, "10.0.16"), Commit10_0_16),
 
-        new("Microsoft.Extensions.Logging.Generators", "10.0.14", "3ba99d8b7990134d864380b25e34da338959d825880a2144748cfb94d71fb3fe"),
-        new("Microsoft.Extensions.Options.SourceGeneration", "10.0.14", "40089537a63c8ae1aee1623668ddf738bc68615f0239c8951560b94d64eafa92"),
+        // The same version from Microsoft's macOS .pkg installer (see the remarks above for the review).
+        new("System.Text.RegularExpressions.Generator", "10.0.16", "f99b5c315c485b06def95190caa03f2892f2d162c84f656e09e55005eceda628", 371536, MacOsPkgSdk10_0_405Arm64, Commit10_0_16),
+        new("System.Text.Json.SourceGeneration", "10.0.16", "341763e2810cd52db07673366be6a1f90ec81c7e3863b84951e6a65e82e6efd3", 202576, MacOsPkgSdk10_0_405Arm64, Commit10_0_16),
+        new("Microsoft.Interop.ComInterfaceGenerator", "10.0.16", "6a9e3fa5420ff70c2d301667a6a85a4f5f4a761f728a6f9e4cb010b97ec3ea9b", 328488, MacOsPkgSdk10_0_405Arm64, Commit10_0_16),
+        new("Microsoft.Interop.JavaScript.JSImportGenerator", "10.0.16", "cdb22116ea880ed3ceea9c447771a9170f6f9100efe2b9190b4d13ac9ad496f7", 136528, MacOsPkgSdk10_0_405Arm64, Commit10_0_16),
+        new("Microsoft.Interop.LibraryImportGenerator", "10.0.16", "66086d3bf035b57085bc57c0f53361eee69904470d3d78317d931fba8982c85e", 261928, MacOsPkgSdk10_0_405Arm64, Commit10_0_16),
+
+        new("Microsoft.Extensions.Logging.Generators", "10.0.14", "3ba99d8b7990134d864380b25e34da338959d825880a2144748cfb94d71fb3fe", 80168, NuGetOrg("microsoft.extensions.logging.abstractions", "10.0.14"), Commit10_0_14),
+        new("Microsoft.Extensions.Options.SourceGeneration", "10.0.14", "40089537a63c8ae1aee1623668ddf738bc68615f0239c8951560b94d64eafa92", 134440, NuGetOrg("microsoft.extensions.options", "10.0.14"), Commit10_0_14),
     ];
 
     private static readonly Lazy<CoreAnalyzerQuery> CoreBuildAnalyzers = new(QueryCoreAnalyzers);
@@ -107,19 +176,55 @@ public sealed partial class ProjectDependencyTests
         }
     }
 
-    /// <summary>Every pin names a known generator analyzer, once per source version, as a lower-case SHA-256.</summary>
+    /// <summary>
+    /// Every pin names a known generator analyzer and a known source version, with its provenance;
+    /// see <see cref="PinViolations"/>.
+    /// </summary>
     [Fact]
     public void EveryPinnedAnalyzerHashIsForAKnownAnalyzer()
     {
-        foreach (var pinned in PinnedGeneratorAnalyzers)
-        {
-            Assert.Contains(KnownGeneratorAnalyzers, known => known.Assembly == pinned.Assembly);
-            Assert.Matches("^[0-9a-f]{64}$", pinned.Sha256);
-        }
+        Assert.Empty(PinViolations(PinnedGeneratorAnalyzers));
 
+        // Several reviewed builds of one version are allowed: 10.0.16 has the nupkg's and the macOS .pkg's.
         Assert.Equal(
-            PinnedGeneratorAnalyzers.Length,
-            PinnedGeneratorAnalyzers.Select(pinned => (pinned.Assembly, pinned.SourceVersion)).Distinct().Count());
+            [NuGetOrg(TargetingPackPackageId, "10.0.16"), MacOsPkgSdk10_0_405Arm64],
+            PinnedGeneratorAnalyzers
+                .Where(pin => pin is { Assembly: "System.Text.Json.SourceGeneration", SourceVersion: "10.0.16" })
+                .Select(pin => pin.Distribution));
+    }
+
+    /// <summary>
+    /// Negative controls for <see cref="PinViolations"/>: a pin for an unknown analyzer, a pin for a
+    /// version with no nuget.org pin (an unknown version), a second nuget.org pin for one version, a
+    /// repeated hash, an installer pin of another commit, and malformed fields are each rejected.
+    /// </summary>
+    [Fact]
+    public void PinCheckRejectsUnknownAnalyzersVersionsAndUnprovenPins()
+    {
+        const string Json = "System.Text.Json.SourceGeneration";
+        var hash = new string('a', 64);
+        var other = new string('b', 64);
+        var reference = new PinnedAnalyzer(Json, "10.0.16", hash, 1, NuGetOrg(TargetingPackPackageId, "10.0.16"), Commit10_0_16);
+        var installer = reference with { Sha256 = other, Distribution = "Some installer" };
+
+        Assert.Empty(PinViolations([reference, installer]));
+
+        foreach (var (pins, expected) in new (PinnedAnalyzer[], string)[]
+        {
+            ([reference with { Assembly = "Some.Generator" }], "Some.Generator 10.0.16: not a known generator analyzer"),
+            ([installer with { SourceVersion = "10.0.99" }], $"{Json} 10.0.99: needs exactly one pin from {NuGetOrg(TargetingPackPackageId, "10.0.99")}, has 0"),
+            ([reference, installer with { Distribution = reference.Distribution }], $"{Json} 10.0.16: needs exactly one pin from {reference.Distribution}, has 2"),
+            ([reference, installer with { Sha256 = hash }], $"{Json} 10.0.16: SHA-256 {hash} is pinned more than once"),
+            ([reference, installer with { BuildCommit = Commit10_0_13 }], $"{Json} 10.0.16: {installer.Distribution} names commit {Commit10_0_13}, not the nuget.org file's {Commit10_0_16}"),
+            ([reference with { Sha256 = "A" + hash[1..] }], $"{Json} 10.0.16: SHA-256 'A{hash[1..]}' is not lower-case hex"),
+            ([reference with { BuildCommit = "70751fcf" }], $"{Json} 10.0.16: commit '70751fcf' is not a full commit"),
+            ([reference with { Size = 0 }], $"{Json} 10.0.16: size 0 is not a file size"),
+            ([reference with { SourceVersion = "10.0" }], $"{Json} 10.0: source version '10.0' is not major.minor.patch"),
+            ([installer with { Distribution = " " }, reference], $"{Json} 10.0.16: a pin has no distribution"),
+        })
+        {
+            Assert.Contains(expected, PinViolations(pins));
+        }
     }
 
     /// <summary>
@@ -212,7 +317,7 @@ public sealed partial class ProjectDependencyTests
             Assert.Equal(
                 [
                     $"{spoofedInTrustedFolder}: public key token '' is not cc7b13ffcd2ddd51",
-                    $"{spoofedInTrustedFolder}: SHA-256 {ReadAnalyzer(spoofedInTrustedFolder).Sha256} is not the one pinned for System.Text.Json.SourceGeneration from the targeting pack {sources.TargetingPackVersion}",
+                    $"{spoofedInTrustedFolder}: SHA-256 {ReadAnalyzer(spoofedInTrustedFolder).Sha256} is not one pinned for System.Text.Json.SourceGeneration from the targeting pack {sources.TargetingPackVersion}; {PinReviewHint}",
                 ],
                 inTrustedFolder);
         }
@@ -275,7 +380,7 @@ public sealed partial class ProjectDependencyTests
                 Assert.NotEqual(genuine.Sha256, spoof.Sha256);
 
                 Assert.Equal(
-                    [$"{spoofPath}: SHA-256 {spoof.Sha256} is not the one pinned for {genuine.Name} from {source}"],
+                    [$"{spoofPath}: SHA-256 {spoof.Sha256} is not one pinned for {genuine.Name} from {source}; {PinReviewHint}"],
                     AnalyzerViolations([spoof], trusted));
             }
 
@@ -299,8 +404,39 @@ public sealed partial class ProjectDependencyTests
         var genuineJson = Assert.Single(analyzers, analyzer => analyzer.Name == "System.Text.Json.SourceGeneration");
 
         Assert.Equal(
-            [$"{genuineJson.Path}: no SHA-256 is pinned for System.Text.Json.SourceGeneration from the targeting pack 99.0.0; review sha256:{genuineJson.Sha256} and pin it"],
+            [$"{genuineJson.Path}: no SHA-256 is pinned for System.Text.Json.SourceGeneration from the targeting pack 99.0.0, so sha256:{genuineJson.Sha256} is unreviewed; {PinReviewHint}"],
             AnalyzerViolations([genuineJson], sources with { TargetingPackVersion = "99.0.0" }));
+    }
+
+    /// <summary>
+    /// Bishop on PR #145 at 45d8d29: a source version with several reviewed builds accepts the bytes
+    /// of each (here targeting pack 10.0.16 from the nupkg and from the macOS .pkg, whichever this
+    /// machine has), and still rejects a hash pinned only for another version or not pinned at all.
+    /// </summary>
+    [Fact]
+    public void AnalyzerCheckAcceptsEachReviewedBuildOfAVersionAndNoOther()
+    {
+        var (analyzers, sources) = CoreAnalyzers();
+        const string Json = "System.Text.Json.SourceGeneration";
+        var genuineJson = Assert.Single(analyzers, analyzer => analyzer.Name == Json);
+        var at10_0_16 = sources with { TargetingPackVersion = "10.0.16" };
+        AnalyzerAssembly WithHash(string sha256) => genuineJson with { Sha256 = sha256 };
+
+        var builds = PinnedGeneratorAnalyzers.Where(pin => pin is { Assembly: Json, SourceVersion: "10.0.16" }).ToList();
+        Assert.Equal(2, builds.Count);
+        foreach (var build in builds)
+        {
+            Assert.Empty(AnalyzerViolations([WithHash(build.Sha256)], at10_0_16));
+        }
+
+        var pinnedFor10_0_13 = Assert.Single(PinnedGeneratorAnalyzers, pin => pin is { Assembly: Json, SourceVersion: "10.0.13" }).Sha256;
+        var unpinned = new string('0', 64);
+        foreach (var sha256 in new[] { pinnedFor10_0_13, unpinned })
+        {
+            Assert.Equal(
+                [$"{genuineJson.Path}: SHA-256 {sha256} is not one pinned for {Json} from the targeting pack 10.0.16; {PinReviewHint}"],
+                AnalyzerViolations([WithHash(sha256)], at10_0_16));
+        }
     }
 
     /// <summary>
@@ -340,11 +476,105 @@ public sealed partial class ProjectDependencyTests
     /// </param>
     private sealed record GeneratorAnalyzer(string Assembly, string? Package, string PublicKeyToken);
 
-    /// <summary>The SHA-256 a known generator analyzer must have when it comes from <paramref name="SourceVersion"/>.</summary>
+    /// <summary>
+    /// One reviewed SHA-256 a known generator analyzer may have when it comes from
+    /// <paramref name="SourceVersion"/>, with the provenance of the file it was taken from.
+    /// </summary>
     /// <param name="Assembly">The analyzer's simple name, as in <see cref="KnownGeneratorAnalyzers"/>.</param>
     /// <param name="SourceVersion">The targeting pack version, or the package version Core's lock file pins.</param>
     /// <param name="Sha256">The lower-case hex SHA-256 of the analyzer file.</param>
-    private sealed record PinnedAnalyzer(string Assembly, string SourceVersion, string Sha256);
+    /// <param name="Size">The file's size in bytes.</param>
+    /// <param name="Distribution">
+    /// Where the file was taken from: <see cref="NuGetOrg"/> for the package on nuget.org, or the
+    /// named installer or distribution, such as <see cref="MacOsPkgSdk10_0_405Arm64"/>.
+    /// </param>
+    /// <param name="BuildCommit">The commit in the file's <c>AssemblyInformationalVersion</c> (after the '+').</param>
+    private sealed record PinnedAnalyzer(string Assembly, string SourceVersion, string Sha256, long Size, string Distribution, string BuildCommit);
+
+    /// <summary>The distribution name of a package on nuget.org, as <see cref="PinnedAnalyzer.Distribution"/> records it.</summary>
+    private static string NuGetOrg(string packageId, string version) => $"{NuGetOrgDistribution} {packageId} {version}";
+
+    /// <summary>
+    /// What is wrong with a set of pins, each starting with the analyzer and source version. Every
+    /// pin must name a known generator analyzer, a major.minor.patch source version, a lower-case
+    /// SHA-256, a size, a distribution and a full commit, and no hash may be pinned twice. A source
+    /// version is known only when exactly one of its pins is the file of the package on nuget.org
+    /// (<c>microsoft.netcore.app.ref</c> for the targeting pack, else the known package), and every
+    /// other pin of that version, from an installer or another distribution, names that file's
+    /// commit: a second build of the same source, never a build of other code.
+    /// </summary>
+    private static List<string> PinViolations(IReadOnlyCollection<PinnedAnalyzer> pins)
+    {
+        var violations = new List<string>();
+        foreach (var pin in pins)
+        {
+            var where = $"{pin.Assembly} {pin.SourceVersion}";
+            if (!KnownGeneratorAnalyzers.Any(known => string.Equals(known.Assembly, pin.Assembly, StringComparison.Ordinal)))
+            {
+                violations.Add($"{where}: not a known generator analyzer");
+            }
+
+            if (!Regex.IsMatch(pin.SourceVersion, "^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+            {
+                violations.Add($"{where}: source version '{pin.SourceVersion}' is not major.minor.patch");
+            }
+
+            if (!Regex.IsMatch(pin.Sha256, "^[0-9a-f]{64}$"))
+            {
+                violations.Add($"{where}: SHA-256 '{pin.Sha256}' is not lower-case hex");
+            }
+
+            if (!Regex.IsMatch(pin.BuildCommit, "^[0-9a-f]{40}$"))
+            {
+                violations.Add($"{where}: commit '{pin.BuildCommit}' is not a full commit");
+            }
+
+            if (pin.Size <= 0)
+            {
+                violations.Add($"{where}: size {pin.Size} is not a file size");
+            }
+
+            if (string.IsNullOrWhiteSpace(pin.Distribution))
+            {
+                violations.Add($"{where}: a pin has no distribution");
+            }
+        }
+
+        foreach (var repeated in pins.GroupBy(pin => pin.Sha256, StringComparer.Ordinal).Where(group => group.Count() > 1))
+        {
+            var first = repeated.First();
+            violations.Add($"{first.Assembly} {first.SourceVersion}: SHA-256 {repeated.Key} is pinned more than once");
+        }
+
+        foreach (var version in pins.GroupBy(pin => (pin.Assembly, pin.SourceVersion)))
+        {
+            var known = KnownGeneratorAnalyzers.SingleOrDefault(entry => string.Equals(entry.Assembly, version.Key.Assembly, StringComparison.Ordinal));
+            if (known is null)
+            {
+                continue;
+            }
+
+            // The reference build: the analyzers file of the package on nuget.org at this version.
+            var where = $"{version.Key.Assembly} {version.Key.SourceVersion}";
+            var reference = NuGetOrg(known.Package?.ToLowerInvariant() ?? TargetingPackPackageId, version.Key.SourceVersion);
+            var fromNuGet = version.Where(pin => string.Equals(pin.Distribution, reference, StringComparison.Ordinal)).ToList();
+            if (fromNuGet.Count != 1)
+            {
+                violations.Add($"{where}: needs exactly one pin from {reference}, has {fromNuGet.Count}");
+                continue;
+            }
+
+            foreach (var pin in version.Where(pin => !ReferenceEquals(pin, fromNuGet[0])))
+            {
+                if (!string.Equals(pin.BuildCommit, fromNuGet[0].BuildCommit, StringComparison.Ordinal))
+                {
+                    violations.Add($"{where}: {pin.Distribution} names commit {pin.BuildCommit}, not the nuget.org file's {fromNuGet[0].BuildCommit}");
+                }
+            }
+        }
+
+        return violations;
+    }
 
     /// <summary>One analyzer assembly as the compiler is given it, read from its metadata.</summary>
     private sealed record AnalyzerAssembly(string Path, string Name, string Version, string PublicKeyToken, string Sha256, string[] Generators);
@@ -438,16 +668,18 @@ public sealed partial class ProjectDependencyTests
             var (sourceName, sourceVersion) = known.Package is null
                 ? ("the targeting pack", sources.TargetingPackVersion)
                 : (known.Package, sources.PackageVersions.GetValueOrDefault(known.Package, string.Empty));
-            var pinned = PinnedGeneratorAnalyzers.SingleOrDefault(pin =>
-                string.Equals(pin.Assembly, known.Assembly, StringComparison.Ordinal)
-                && string.Equals(pin.SourceVersion, sourceVersion, StringComparison.Ordinal));
-            if (pinned is null)
+            // Any reviewed build of this source version matches; see PinnedGeneratorAnalyzers.
+            var pins = PinnedGeneratorAnalyzers
+                .Where(pin => string.Equals(pin.Assembly, known.Assembly, StringComparison.Ordinal)
+                    && string.Equals(pin.SourceVersion, sourceVersion, StringComparison.Ordinal))
+                .ToList();
+            if (pins.Count == 0)
             {
-                violations.Add($"{analyzer.Path}: no SHA-256 is pinned for {known.Assembly} from {sourceName} {sourceVersion}; review sha256:{analyzer.Sha256} and pin it");
+                violations.Add($"{analyzer.Path}: no SHA-256 is pinned for {known.Assembly} from {sourceName} {sourceVersion}, so sha256:{analyzer.Sha256} is unreviewed; {PinReviewHint}");
             }
-            else if (!string.Equals(analyzer.Sha256, pinned.Sha256, StringComparison.Ordinal))
+            else if (!pins.Any(pin => string.Equals(analyzer.Sha256, pin.Sha256, StringComparison.Ordinal)))
             {
-                violations.Add($"{analyzer.Path}: SHA-256 {analyzer.Sha256} is not the one pinned for {known.Assembly} from {sourceName} {sourceVersion}");
+                violations.Add($"{analyzer.Path}: SHA-256 {analyzer.Sha256} is not one pinned for {known.Assembly} from {sourceName} {sourceVersion}; {PinReviewHint}");
             }
         }
 

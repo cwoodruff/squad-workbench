@@ -59,7 +59,7 @@ public sealed partial class ProjectDependencyTests
     /// three is a new dependency under working agreement 9. Their output still gets the checksum
     /// check and the SDK-namespace scan. Any other generator is a violation. The names alone prove
     /// nothing: <see cref="KnownGeneratorAnalyzers"/> binds each to its source, and
-    /// <see cref="PinnedGeneratorAnalyzers"/> to its exact bytes (SHA-256).
+    /// <see cref="PinnedGeneratorAnalyzers"/> to reviewed bytes (a SHA-256 per reviewed distribution).
     /// </summary>
     private static readonly (string Assembly, string Type)[] AllowedSourceGenerators =
     [
