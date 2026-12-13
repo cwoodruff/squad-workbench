@@ -19,12 +19,15 @@ namespace Workbench.Core.Runtime;
 /// never starts the runtime with a flag or setting that opens a permission gate (SEC-01, SEC-02).
 /// </description></item>
 /// <item><description>
-/// The only path to allow is a non-null <see cref="Approvals.ApprovalDecision.AllowOnce"/>
-/// returned by <see cref="Approvals.IApprovalBroker.RequestAsync"/> followed by a successful
+/// The only path to allow is a non-null <see cref="Approvals.ApprovalResolution"/> whose
+/// decision is <see cref="Approvals.ApprovalDecision.AllowOnce"/>, returned by
+/// <see cref="Approvals.IApprovalBroker.RequestAsync"/>, followed by a successful
 /// yield of the matching <see cref="PermissionResolved"/>. Every other exit from the permission
 /// handler is deny: any exception anywhere in it (mapping, id minting, building the request,
-/// yielding events), a null, faulted or cancelled result, and cancellation. The adapter tests
-/// <c>decision == ApprovalDecision.AllowOnce</c> for allow, never <c>decision != Deny</c>
+/// yielding events), a null, faulted or cancelled result, a null decision, a resolution that is
+/// not a valid pair, and cancellation. The adapter tests
+/// <c>resolution.Decision == ApprovalDecision.AllowOnce</c> for allow, never
+/// <c>Decision != Deny</c> and never the state alone
 /// (details on <see cref="Approvals.IApprovalBroker"/>).
 /// </description></item>
 /// <item><description>

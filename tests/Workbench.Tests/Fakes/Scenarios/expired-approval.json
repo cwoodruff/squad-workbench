@@ -1,0 +1,37 @@
+{
+  "name": "expired-approval",
+  "description": "One shell command whose request expires (the deny-after timeout) instead of being decided. It is resolved as Expired, the runtime is told deny and the tool call fails.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "toolStarted", "toolCallId": "t1", "toolName": "bash", "arguments": "touch marker.txt" },
+    {
+      "do": "permission",
+      "approval": "p1",
+      "kind": "shell",
+      "toolCallId": "t1",
+      "title": "Run a shell command",
+      "command": "touch marker.txt",
+      "paths": ["marker.txt"],
+      "delayMs": 100
+    },
+    { "do": "toolFinished", "toolCallId": "t1", "approval": "p1", "result": "" },
+    { "do": "text", "messageId": "m1", "text": "The command was not run." },
+    { "do": "complete" }
+  ],
+  "run": {
+    "decisions": [{ "approval": "p1", "decision": "expire" }]
+  },
+  "expect": {
+    "events": [
+      "SessionNotice:Started",
+      "ToolCallStarted",
+      "PermissionRequested",
+      "PermissionResolved:Expired",
+      "ToolCallFinished:Failed",
+      "AssistantText",
+      "SessionCompleted"
+    ],
+    "states": ["Running", "AwaitingApproval", "Running", "Completed"],
+    "returned": { "p1": "Deny" }
+  }
+}
