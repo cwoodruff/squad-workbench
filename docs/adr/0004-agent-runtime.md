@@ -70,16 +70,16 @@ Read from `build/GitHub.Copilot.SDK.targets` in the 1.0.29 package on 2026-12-13
 WB-011 does **not** decide between "build-time download" and "pre-fetched binary with a committed hash", and does not design the MSBuild check. That is supply-chain and CI work for the Platform Engineer and the Security reviewer, and it does not block the runtime choice. Whichever source is chosen, the mechanism must meet these requirements and prove them with tests:
 
 1. **Full manifest.** A committed manifest per RID lists the path and SHA-256 of every file under `runtimes/<rid>/native/`. The check fails on any extra, missing or changed file, so a build that copies nothing (for example under `CopilotSkipCliDownload`) fails.
-2. **Final contents.** The check verifies the final `runtimes/<rid>/native/` contents in the build output, including the output of every referencing project, and in the publish output; or the adapter verifies the manifest before it launches the runtime.
+2. **Final contents.** A second check, separate from the one in requirement 5, verifies the final `runtimes/<rid>/native/` contents in the build output, including the output of every referencing project, and in the publish output; or the adapter verifies the manifest before it launches the runtime.
 3. **Refused inputs.** The build fails if any property whose name starts with `Copilot` or `_Copilot` (MSBuild property names are case-insensitive, so this includes `COPILOT_CLI_DOWNLOAD_BASE_URL`) is set in the environment or as a global property, if `CopilotCliVersion` is anything other than `1.0.107`, or if `IntermediateOutputPath` or `BaseIntermediateOutputPath` comes from the environment. The only exception is the release path in requirement 4.
 4. **Release exception.** `CopilotCliBinaryPath` is accepted only when it is not a global property and equals the path the repository's release target computed. The release target fills the `obj/` cache from the pre-fetched archive after verifying that archive against its committed hash, and the full manifest check (requirement 1) still runs on that build.
-5. **Placement.** The check runs after `_DownloadCopilotCli` and is wired `BeforeTargets` on both `_CopyCopilotCliToOutput` and `_RegisterCopilotCliForCopy`.
+5. **Placement.** The first check, on the files the SDK is about to copy, runs after `_DownloadCopilotCli` and is wired `BeforeTargets` on both `_CopyCopilotCliToOutput` and `_RegisterCopilotCliForCopy`. The second check, on the final output, is requirement 2.
 6. **CI build tests.** Each refusal in requirements 3 and 4 and each tampering case (a changed file in the `obj/` cache, a changed file in a referencing project's `bin/`, `_CopilotCliBinaryPath` set in the environment) has a CI build test that shows the build fails.
 
 | Phase | Owner | What it must decide and prove |
 |---|---|---|
 | Development and CI builds (M1 to M5) | **WB-024** ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | Which source the build uses, and requirements 1 to 6 for developer and CI builds, whichever source is chosen |
-| Published outputs (M6) | **WB-090** ([#90](https://github.com/cwoodruff/squad-workbench/issues/90)) | Requirements 1 to 6 for the publish output of each RID it publishes |
+| Published outputs (M6) | **WB-090** ([#90](https://github.com/cwoodruff/squad-workbench/issues/90)) | Requirements 1 and 2 on the publish output of each RID it publishes, plus a CI test that a changed, extra or missing file in a published `runtimes/<rid>/native/` fails the publish job, naming the cause. Requirements 3 to 5 are inherited from WB-024's build targets, which also run on publish |
 
 Until WB-024 settles it, the build-time download with the SDK's own check is what runs, and no live session uses a runtime from a redirected base URL, a skipped download, an overridden version or a substituted binary. This stays an **open item** owned by WB-024 (development and CI builds) and WB-090 (published outputs).
 
