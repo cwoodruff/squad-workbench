@@ -1,0 +1,21 @@
+{
+  "name": "failure",
+  "description": "The runtime fails while a request is pending: the request is cancelled (denied to the runtime) before the terminal event.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "toolStarted", "toolCallId": "t1", "toolName": "bash", "arguments": "rm -rf build" },
+    { "do": "permission", "approval": "p1", "kind": "shell", "toolCallId": "t1", "command": "rm -rf build", "wait": false },
+    { "do": "fail", "reason": "The runtime exited unexpectedly.", "delayMs": 1000 }
+  ],
+  "expect": {
+    "events": [
+      "SessionNotice:Started",
+      "ToolCallStarted",
+      "PermissionRequested",
+      "PermissionResolved:Cancelled",
+      "SessionFailed"
+    ],
+    "states": ["Running", "AwaitingApproval", "Failed"],
+    "returned": { "p1": "Deny" }
+  }
+}

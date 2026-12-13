@@ -1,0 +1,47 @@
+{
+  "name": "plain-completion",
+  "description": "A turn with text, a tool call and a member dispatch that completes on its own. No approvals.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "text", "messageId": "m1", "text": "Looking", "final": false },
+    { "do": "text", "messageId": "m1", "text": "Looking at the repository.", "delayMs": 250 },
+    { "do": "toolStarted", "toolCallId": "t1", "toolName": "view", "arguments": "README.md" },
+    { "do": "toolFinished", "toolCallId": "t1", "result": "# Squad Workbench", "delayMs": 100 },
+    {
+      "do": "dispatchStarted",
+      "toolCallId": "d1",
+      "dispatched": { "agentId": "agent-1", "name": "Kane" },
+      "description": "Write the tests"
+    },
+    {
+      "do": "text",
+      "messageId": "m2",
+      "text": "Tests written.",
+      "member": { "agentId": "agent-1", "name": "Kane" },
+      "delayMs": 2000
+    },
+    {
+      "do": "dispatchFinished",
+      "toolCallId": "d1",
+      "dispatched": { "agentId": "agent-1", "name": "Kane" },
+      "outcome": "finished"
+    },
+    { "do": "text", "messageId": "m3", "text": "Done." },
+    { "do": "complete", "delayMs": 50 }
+  ],
+  "expect": {
+    "events": [
+      "SessionNotice:Started",
+      "AssistantText:Partial",
+      "AssistantText",
+      "ToolCallStarted",
+      "ToolCallFinished:Succeeded",
+      "MemberDispatchStarted",
+      "AssistantText",
+      "MemberDispatchFinished:Finished",
+      "AssistantText",
+      "SessionCompleted"
+    ],
+    "states": ["Running", "Completed"]
+  }
+}

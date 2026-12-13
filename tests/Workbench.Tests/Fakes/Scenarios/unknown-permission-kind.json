@@ -1,0 +1,14 @@
+{
+  "name": "unknown-permission-kind",
+  "description": "A request of a kind the adapter does not know is never offered to a human: it is denied at once and changes no state.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "permission", "approval": "p1", "kind": "teleport", "title": "Do something new" },
+    { "do": "complete" }
+  ],
+  "expect": {
+    "events": ["SessionNotice:Started", "PermissionRequested", "PermissionResolved:Denied", "SessionCompleted"],
+    "states": ["Running", "Completed"],
+    "returned": { "p1": "Deny" }
+  }
+}

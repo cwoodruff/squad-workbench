@@ -1,0 +1,37 @@
+{
+  "name": "one-approval",
+  "description": "One shell command that needs approval. The tool call succeeds only if the runtime is told allow.",
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "toolStarted", "toolCallId": "t1", "toolName": "bash", "arguments": "touch marker.txt" },
+    {
+      "do": "permission",
+      "approval": "p1",
+      "kind": "shell",
+      "toolCallId": "t1",
+      "title": "Run a shell command",
+      "command": "touch marker.txt",
+      "paths": ["marker.txt"],
+      "delayMs": 100
+    },
+    { "do": "toolFinished", "toolCallId": "t1", "approval": "p1", "result": "" },
+    { "do": "text", "messageId": "m1", "text": "Finished." },
+    { "do": "complete" }
+  ],
+  "run": {
+    "decisions": [{ "approval": "p1", "decision": "allow" }]
+  },
+  "expect": {
+    "events": [
+      "SessionNotice:Started",
+      "ToolCallStarted",
+      "PermissionRequested",
+      "PermissionResolved:Allowed",
+      "ToolCallFinished:Succeeded",
+      "AssistantText",
+      "SessionCompleted"
+    ],
+    "states": ["Running", "AwaitingApproval", "Running", "Completed"],
+    "returned": { "p1": "AllowOnce" }
+  }
+}

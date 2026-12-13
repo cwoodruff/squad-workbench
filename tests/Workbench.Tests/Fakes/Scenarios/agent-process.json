@@ -1,0 +1,16 @@
+{
+  "name": "agent-process",
+  "description": "The session runs the fake agent executable, which has started a child process. A stop must end both.",
+  "agentProcess": true,
+  "steps": [
+    { "do": "notice", "notice": "started" },
+    { "do": "hang" }
+  ],
+  "run": {
+    "stopAfterEvents": 1
+  },
+  "expect": {
+    "events": ["SessionNotice:Started"],
+    "states": ["Running", "Stopping", "Stopped"]
+  }
+}
