@@ -1,6 +1,6 @@
 using Avalonia.Controls;
 
-namespace Workbench.App;
+namespace Workbench.App.Views;
 
 internal sealed partial class MainWindow : Window
 {

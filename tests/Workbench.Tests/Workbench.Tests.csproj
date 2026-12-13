@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Avalonia.Headless" />
     <!-- The container, to test the settings registrations as an app resolves them (WB-020). -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
@@ -18,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Workbench.Core\Workbench.Core.csproj" />
+    <!-- Shell, view model and headless UI tests (WB-029). -->
+    <ProjectReference Include="..\..\src\Workbench.App\Workbench.App.csproj" />
     <!--
       Test support (WB-013): built before the tests and copied next to them, executable included,
       so the process tree tests can start it. Its code is not used from the test assembly.
