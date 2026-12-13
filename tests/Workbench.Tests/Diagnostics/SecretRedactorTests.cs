@@ -1,0 +1,113 @@
+using Workbench.Core.Diagnostics;
+
+namespace Workbench.Tests.Diagnostics;
+
+/// <summary>
+/// NFR-10, threat T-L2: free text, values and argument lists lose every secret the redactor
+/// recognises, by name and by shape, and keep everything else.
+/// </summary>
+public sealed class SecretRedactorTests
+{
+    private static readonly string Secret = "S3cr3t" + Guid.NewGuid().ToString("N");
+
+    public static TheoryData<string> TokenShapes =>
+    [
+        "ghp_" + new string('a', 36),
+        "gho_" + new string('B', 36),
+        "ghu_" + new string('1', 36),
+        "ghs_" + new string('c', 36),
+        "ghr_" + new string('d', 36),
+        "github_pat_" + new string('e', 22) + "_" + new string('f', 59),
+        "sk-" + new string('g', 48),
+        "xoxb-" + new string('1', 12) + "-" + new string('h', 24),
+        "AKIA" + new string('Z', 16),
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+    ];
+
+    [Theory]
+    [MemberData(nameof(TokenShapes))]
+    public void TokenShapedValuesAreMaskedWhateverTheirName(string token)
+    {
+        var redacted = SecretRedactor.RedactText($"model=gpt-5 value {token} done");
+
+        Assert.DoesNotContain(token, redacted, StringComparison.Ordinal);
+        Assert.Contains(SecretRedactor.Mask, redacted, StringComparison.Ordinal);
+        Assert.StartsWith("model=gpt-5 value ", redacted, StringComparison.Ordinal);
+        Assert.EndsWith(" done", redacted, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("GITHUB_TOKEN={0}", "GITHUB_TOKEN=***")]
+    [InlineData("export GH_TOKEN=\"{0}\"", "export GH_TOKEN=\"***\"")]
+    [InlineData("{{\"token\":\"{0}\",\"model\":\"gpt-5\"}}", "{\"token\":\"***\",\"model\":\"gpt-5\"}")]
+    [InlineData("password: {0}", "password: ***")]
+    [InlineData("password=\"{0} (unterminated)", "password=\"***\" (unterminated)")]
+    [InlineData("gh auth login --token {0} --hostname github.com", "gh auth login --token *** --hostname github.com")]
+    [InlineData("tool --api-key={0} --verbose", "tool --api-key=*** --verbose")]
+    [InlineData("tool -password '{0}'", "tool -password '***'")]
+    [InlineData("GET https://example.test/x?access_token={0}&page=2", "GET https://example.test/x?access_token=***&page=2")]
+    [InlineData("clone https://user:{0}@example.test/repo.git", "clone https://user:***@example.test/repo.git")]
+    [InlineData("Authorization: Bearer {0}", "Authorization: Bearer ***")]
+    [InlineData("authorization: Basic {0}", "authorization: Basic ***")]
+    [InlineData("Authorization: token {0}", "Authorization: token ***")]
+    [InlineData("curl -H 'Authorization: Bearer {0}' https://example.test", "curl -H 'Authorization: Bearer ***' https://example.test")]
+    [InlineData("sent bearer {0} upstream", "sent bearer *** upstream")]
+    public void SecretNamedValuesAreMaskedInText(string format, string expected)
+    {
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, Secret);
+
+        var redacted = SecretRedactor.RedactText(text);
+
+        Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        Assert.Equal(expected, redacted);
+    }
+
+    [Theory]
+    [InlineData("PATH=/usr/bin:/bin HOME=/Users/someone")]
+    [InlineData("Started session 42 at 12:30 with model=gpt-5 and agent: squad")]
+    [InlineData("copilot --model gpt-5 --agent squad")]
+    [InlineData("Running basic checks with a token budget of 500")]
+    [InlineData("See https://example.test/docs?page=2 for details")]
+    [InlineData("")]
+    public void OrdinaryTextIsUnchanged(string text)
+    {
+        Assert.Equal(text, SecretRedactor.RedactText(text));
+    }
+
+    [Fact]
+    public void RedactValueMasksBySecretNameAndRedactsOtherValuesByShape()
+    {
+        var shaped = "ghp_" + new string('x', 36);
+
+        Assert.Equal(SecretRedactor.Mask, SecretRedactor.RedactValue("GITHUB_TOKEN", Secret));
+        Assert.Equal(SecretRedactor.Mask, SecretRedactor.RedactValue("GITHUB_TOKEN", "short"));
+        Assert.Equal("/usr/bin", SecretRedactor.RedactValue("PATH", "/usr/bin"));
+        Assert.Equal(SecretRedactor.Mask, SecretRedactor.RedactValue("Value", shaped));
+    }
+
+    [Fact]
+    public void ArgumentListsMaskTheItemAfterASecretOption()
+    {
+        string?[] arguments = ["--token", Secret, "--model", "gpt-5", "--password=" + Secret, "-key", Secret, "prompt"];
+
+        var redacted = SecretRedactor.RedactArguments(arguments);
+
+        Assert.Equal(["--token", "***", "--model", "gpt-5", "--password=***", "-key", "***", "prompt"], redacted);
+    }
+
+    [Fact]
+    public void LongInputIsRedactedInLinearTime()
+    {
+        // Long runs that each pattern could rescan from every position if it were not anchored.
+        var text = new string('a', 200_000) + " " + new string('-', 50_000) + " https://" + new string('b', 100_000)
+            + " " + string.Concat(Enumerable.Repeat("a-", 100_000)) + " " + string.Concat(Enumerable.Repeat("a.", 100_000))
+            + " GITHUB_TOKEN=" + Secret;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var redacted = SecretRedactor.RedactText(text);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        Assert.DoesNotContain(Secret, redacted, StringComparison.Ordinal);
+        Assert.EndsWith("GITHUB_TOKEN=***", redacted, StringComparison.Ordinal);
+    }
+}
