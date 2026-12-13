@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Throwaway WB-024 spike (#24): which executable does GitHub.Copilot.SDK 1.0.29 start when
+    Connection is null, CliPath is unset and COPILOT_CLI_PATH is absent? Offline only: run.sh
+    places recorder scripts where a runtime could be found, so no real runtime, credential or
+    network is used. Not part of Workbench.sln. Never reference it from src/.
+    Result: docs/adr/0004-agent-runtime.md, "How the executable path is resolved".
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Exp</AssemblyName>
+    <RootNamespace>Wb024.RuntimeFolder</RootNamespace>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <!-- No real runtime is needed: run.sh places recorders instead. -->
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+    <NoWarn>$(NoWarn);GHCP001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="GitHub.Copilot.SDK" Version="[1.0.29]" />
+  </ItemGroup>
+
+</Project>

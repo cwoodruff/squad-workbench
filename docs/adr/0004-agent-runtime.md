@@ -46,7 +46,49 @@ All three conditions of the rule hold, so the rule selects Option 1. Spike D is 
 
 The SDK owns the executable path and the arguments. With `Connection` `null`, `CliPath` unset and neither override variable present, it starts the bundled runtime from the absolute path `<AppContext.BaseDirectory>/runtimes/<rid>/native/copilot-runtime`, with no shell (both captured from `ps` 7 times in Spike A and again in Spike B). It passes the arguments as one `ProcessStartInfo.Arguments` string escaped by its own escaper, not as `ArgumentList` (WB-024 spike, draft PR #149), so WB-024 proves the escaping with a test of hostile characters on every CI OS, including `windows-latest` with a native `.exe` recorder: quotes, spaces, newlines, values shaped like `--` flags and the Windows backslash and `cmd.exe` cases listed in its AC reach the runtime exactly. The arguments themselves are the SDK's fixed set, with no element from repository, model or user input, and WB-024 asserts that set exactly; together these are the compensating controls for SEC-04's bounded exception. The adapter cannot pass that path itself; it checks the inputs that select it (`CliPath`, `Connection`, the two variables) inside `ConfigureCopilotClient`, which is effectively final: after it returns, `Squad.Agents.AI` restores only `Connection` and `WorkingDirectory`, to values the hook has already seen.
 
-WB-024's spike adds here every location the SDK searches for the runtime executable, in order, including RID fallbacks and `prebuilds`, and the folder the runtime is started from once WB-024b moves it (requirement 2, "Tie to the executable that is started").
+#### WB-024 spike: can the SDK start the runtime from its own folder? (2026-12-13)
+
+**Result: no.** SDK 1.0.29 cannot start its bundled runtime from a folder other than `<AppContext.BaseDirectory>/runtimes/<rid>/native/` without `CliPath`, `COPILOT_CLI_PATH` or a non-null `Connection`. The [Guessing] hypothesis in requirement 2 ("Runtime folder") is false. Under working agreement 7 the launch-time check is not built, and the question goes to the Product Owner on [#24](https://github.com/cwoodruff/squad-workbench/issues/24).
+
+**Method.** The SDK 1.0.29 assembly (`lib/net10.0/GitHub.Copilot.SDK.dll`; the package's `repository` commit is `2bfb456b`, in a repository that is not public) and `Squad.Agents.AI` 2.0.0 were decompiled with ILSpy 11.3 and read. The code path was then confirmed offline on macOS arm64 by [`spikes/wb024-runtime-folder`](../../spikes/wb024-runtime-folder/): a probe that calls `CopilotClient.StartAsync` with default options while `run.sh` places recorder scripts (each appends its own path to a marker file and exits) where a runtime could be found. No real runtime, credential or network was used. Method names below are the SDK's private members in `CopilotClient`.
+
+**Search order, with `Connection` null, `CliPath` unset and neither override variable present.** `StartCliServerAsync` picks the executable in this order and stops at the first that applies:
+
+1. `ChildProcessRuntimeConnection.Path`, when a `Connection` with a path is set (source "Options"). Refused by the adapter: a non-null `Connection`.
+2. `COPILOT_CLI_PATH`, read from `ChildProcessRuntimeConnection.Environment ?? CopilotClientOptions.Environment` when either is non-null (an exact-key lookup in that dictionary), otherwise from the process environment (source "Environment"). Refused by the adapter. A path ending in `.js` (ignoring case) is started as `node <path>`, with `node` resolved from `PATH`.
+3. `GetBundledRuntimeLaunch`, which probes **exactly one folder**, `D = Path.Combine(AppContext.BaseDirectory, "runtimes", <rid>, "native")`:
+   - `<rid>` is `GetPortableRid()`: `win`, `linux-musl` (when `RuntimeInformation.RuntimeIdentifier` starts with `linux-musl-`), `linux` or `osx`, then `-x64` or `-arm64` from `RuntimeInformation.OSArchitecture`. Only on another OS or architecture does it fall back to the last segment of `RuntimeInformation.RuntimeIdentifier`. **There is no RID fallback** (no `osx`, `unix`, `any` or less specific folder) and **no `prebuilds` folder** on this path.
+   - a. `D/copilot-runtime` (`D/copilot-runtime.exe` on Windows), the wrapper, used when it exists together with `D/runtime.node` and both are non-empty (`ValidateRuntimePair`; it also adds execute permission to the wrapper on macOS and Linux if missing).
+   - b. Only when neither `D/copilot-runtime[.exe]` nor `D/runtime.node` exists **and** `D/.copilot-explicit-cli` exists: `D/copilot` (`D/copilot.exe` on Windows), the "bundled explicit CLI".
+   - Otherwise the start fails with `InvalidOperationException` ("Copilot runtime wrapper not found at '<D>/copilot-runtime'", or the `runtime.node` and non-empty messages) and no process is started.
+4. The in-process transport (`COPILOT_SDK_DEFAULT_CONNECTION=inprocess`, refused by the adapter) loads `D/libcopilot_runtime.dylib`, `D/libcopilot_runtime.so` or `D/copilot_runtime.dll` from the same `D`; with `COPILOT_CLI_PATH` it instead tries `<dir of that path>/<library name>`, `<dir>/runtime.node` and `<dir>/prebuilds/<win32|linux|linuxmusl|darwin>-<x64|arm64>/runtime.node`. This is the only place `prebuilds` appears.
+
+So with the adapter's refusals in force, the full set of files the SDK can start is `D/copilot-runtime[.exe]` (with `D/runtime.node`) or `D/copilot[.exe]` (with `D/.copilot-explicit-cli`), in that one folder.
+
+**How names are compared.** Every probe is `File.Exists` on a path built with `Path.Combine`, so names are compared the way the file system compares them: ignoring case on the default APFS volume on macOS and on NTFS on Windows, exactly on Linux file systems. `File.Exists` follows symbolic links. The started path is the path the SDK built, not the name on disk.
+
+**Process start.** `ProcessStartInfo` with `UseShellExecute = false`, `FileName` the absolute path above (it is absolute because `AppContext.BaseDirectory` is), and **`Arguments` as one string** joined from the list with the SDK's own escaper (`ProcessArgumentEscaper.Escape`), not `ArgumentList`. The arguments are `--headless --no-auto-update [--log-level <level>] --stdio [--auth-token-env COPILOT_SDK_AUTH_TOKEN] [--no-auto-login] [--session-idle-timeout <n>]`, after any `Connection.Args`. The SDK removes `NODE_DEBUG` from the child's environment, and when `CopilotClientOptions.Environment` is set it replaces the whole inherited environment with that dictionary.
+
+**Offline evidence** (`run.sh`, macOS arm64, 2026-12-13; "started" means the recorder wrote the marker):
+
+| Case | Started? |
+|---|---|
+| Recorder `runtimes/osx-arm64/native/copilot-runtime` + non-empty `runtime.node` | **Started** that path |
+| Recorder and `runtime.node` only in `<base>/copilot-runtime-dir/` (a runtime-only folder) | No: "wrapper not found at '<base>/runtimes/osx-arm64/native/copilot-runtime'" |
+| Only in `<base>/` | No, same message |
+| Only in `runtimes/osx/native`, `runtimes/unix/native`, `runtimes/any/native`, `runtimes/osx-arm64/`, `runtimes/osx-arm64/native/prebuilds/darwin-arm64`, `prebuilds/darwin-arm64`, `runtimes/osx-arm64/lib/net10.0` | No, same message |
+| `Copilot-Runtime` (different case) in `runtimes/osx-arm64/native/` | **Started** (APFS ignores case) |
+| `copilot-runtime.exe` on macOS | No |
+| `copilot` + `.copilot-explicit-cli`, no `copilot-runtime` or `runtime.node` | **Started** `runtimes/osx-arm64/native/copilot` |
+| Empty `runtime.node` | No: "must both be non-empty" |
+| `copilot-runtime` a symbolic link to a recorder outside the folder | **Started** (link followed) |
+| `AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", <alt>/)` before the start, recorder in `<alt>/runtimes/osx-arm64/native/` | **Started** `<alt>/runtimes/osx-arm64/native/copilot-runtime` |
+
+**Why the refused routes cannot be replaced by an adapter-owned path.** `Squad.Agents.AI` 2.0.0 (`SquadAgent.CreateCopilotClient`) sets `Connection = RuntimeConnection.ForStdio(CliPath, args)` whenever `CliPath` is set or the argument list is non-empty, and adds `--allow-all` whenever `CliPath` is set and no other permission-opening flag is already present. After `ConfigureCopilotClient` returns, it restores `Connection` if the hook replaced it (reference comparison). It has no overload that takes a caller-built `CopilotClient`. So, through `Squad.Agents.AI`, an adapter-chosen path always comes with a permission-opening flag.
+
+**The only other lever** is `AppContext.BaseDirectory`, which the SDK reads on every start and which `AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", …)` changes for the whole process (last row of the table). The folder would still have to be `<new base>/runtimes/<rid>/native/`, and the change would be process-wide mutable state seen by every other component that reads `AppContext.BaseDirectory` while a session starts. It is recorded as a finding, not proposed.
+
+**Consequence for requirement 2.** The verified folder can only be `<AppContext.BaseDirectory>/runtimes/<rid>/native/`, the folder that SkiaSharp and HarfBuzz natives share with the runtime in `Workbench.App`'s output on Linux and Windows. Choosing between the options (for example: keep that folder and make it runtime-only by changing where the other natives are placed; accept a strict check of that folder against an embedded list that also hashes the non-runtime natives; or something else) is a Product Owner decision, asked on [#24](https://github.com/cwoodruff/squad-workbench/issues/24). WB-024b does not move the runtime.
 
 ### Runtime binary source: open item
 
