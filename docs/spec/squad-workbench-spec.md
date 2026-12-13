@@ -958,6 +958,7 @@ The whole product depends on a permission request waiting for a human. Section 2
 - [ ] A written result exists at `docs/spikes/spike-a-sdk-approvals.md` with observations for each task
 - [ ] The result states pass or fail against the decision rule in section 2.13
 - [ ] Captured request payloads are saved as fixtures with secrets removed
+- [ ] Committed permission payload fixtures under `tests/fixtures/runtime/copilot-sdk/` include at least one execute (`shell`) request, one execute request that writes a file (including a path outside the project, shown in `possiblePaths`), and one URL-fetch (`url`) request, with secrets removed
 - [ ] No permission-opening flag was used in any run
 
 ### [WB-008] Spike B: read the session event stream and identify the working member
@@ -1039,7 +1040,7 @@ Fallback for the runtime decision. Do this only if Spike A fails the decision ru
 
 - [ ] A written result exists at `docs/spikes/spike-d-acp.md`
 - [ ] The result states pass or fail against the decision rule in section 2.13
-- [ ] A fresh permission payload is saved as a fixture
+- [ ] Committed permission payload fixtures under `tests/fixtures/runtime/acp/` include at least one execute, one file-write and one URL-fetch request, as the Agent Client Protocol represents them, with secrets removed
 - [ ] An estimate of the work to make this a production adapter is included
 
 ### [WB-011] Record the runtime decision
@@ -1717,25 +1718,27 @@ Connects the runtime permission mechanism to the broker so the agent really wait
 - Milestone: M2 Approvals
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:core`, `area:runtime`, `area:security`
 - Owner role: core
-- Depends on: WB-036, WB-014
+- Depends on: WB-036, WB-007, WB-011
 - Spec refs: FR-07, SEC-10, 5.2
 
 **Context**
 
 The human can only decide well if the card shows exactly what will run.
 
+Note: payloads on the Copilot SDK route may have a different shape from the Agent Client Protocol table in 5.2. Map from the captured fixtures of the selected route.
+
 **Tasks**
 
 - [ ] Map the runtime permission request to tool kind, title, literal command or target, paths and URLs
 - [ ] Preserve the command text exactly, including whitespace and control characters made visible
 - [ ] Mark fields the runtime did not supply as unknown, never as empty
-- [ ] Test against the permission fixtures captured in the spikes
+- [ ] Test against the permission payload fixtures of the runtime route WB-011 selects: `tests/fixtures/runtime/copilot-sdk/` (WB-007) or `tests/fixtures/runtime/acp/` (WB-010)
 
 **Acceptance criteria**
 
 - [ ] The command on the card is byte-for-byte what the runtime reported, with control characters shown visibly
 - [ ] A request with no command still produces a card that says what is being asked
-- [ ] Fixture tests cover execute, file write and URL fetch requests
+- [ ] Fixture tests use the fixtures of the runtime route WB-011 selects and cover execute, execute-with-write and URL fetch requests as that route represents them
 
 ### [WB-038] Detect awaiting input and send follow-up input
 
@@ -2081,7 +2084,7 @@ Squad 2.0 health is the app's source for check results and for resolved paths. s
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:squad`, `area:core`
 - Owner role: core
 - Depends on: WB-014, WB-023
-- Spec refs: 2.14, FR-15, FR-17, FR-18, SEC-11
+- Spec refs: 2.14, FR-15, FR-17, FR-18, SEC-07, SEC-11
 
 **Context**
 
@@ -2095,6 +2098,8 @@ The model summary, host list and backend label all come from `.squad/config.json
 - [ ] Expose a typed, read-only view
 - [ ] Never throw on a malformed file. Report it as unreadable
 - [ ] Validate agent names (the keys of `agentModelOverrides`) and model names (`defaultModel` and override values) against the pattern in SEC-11 before they are shown or used, and ignore invalid ones with a warning
+- [ ] Resolve `.squad/config.json` with realpath and refuse it if the file or the `.squad` directory is a symlink that leaves the accepted root (SEC-07)
+- [ ] Report a refused config as refused with a warning, and keep the rest of the Squad tab working
 
 **Acceptance criteria**
 
@@ -2102,6 +2107,8 @@ The model summary, host list and backend label all come from `.squad/config.json
 - [ ] A malformed config yields "unreadable" and the rest of the Squad tab still works
 - [ ] An unknown `maxCategory` is not shown
 - [ ] An agent name or model name that fails the SEC-11 pattern, in `defaultModel` or in an `agentModelOverrides` key or value, is neither shown nor used, and a warning is recorded, proven by test
+- [ ] A refused config is reported as refused with a warning, and the rest of the Squad tab still works
+- [ ] A `.squad/config.json` symlinked to a file outside the accepted root, and a `.squad` directory symlinked to a directory outside it, are each refused, and sentinel content from the outside file never appears, proven by test
 
 ### [WB-052] Parse the team roster from the capabilities block or team.md
 
@@ -2109,7 +2116,7 @@ The model summary, host list and backend label all come from `.squad/config.json
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:squad`, `area:core`
 - Owner role: core
 - Depends on: WB-014, WB-023
-- Spec refs: 2.14, FR-13, SEC-11
+- Spec refs: 2.14, FR-13, SEC-07, SEC-11
 
 **Context**
 
@@ -2125,6 +2132,8 @@ Squad derives the authoritative roster into a generated block. The app prefers i
 - [ ] Validate each member's identifier, the `agents/<member>/` directory name used in paths and arguments, against the pattern in SEC-11
 - [ ] Keep display names as written and show them as plain text (SEC-10)
 - [ ] Exclude a member whose identifier fails from document access with a warning, and still load the rest of the roster
+- [ ] Resolve `.github/agents/squad.agent.md` and `.squad/team.md` with realpath and refuse either if the file or a parent directory (`.squad`, `.github`, `.github/agents`) is a symlink that leaves the accepted root (SEC-07)
+- [ ] Fall back to `team.md` when the capabilities file is refused, and show the roster source. If both are refused, load no roster and record a warning
 
 **Acceptance criteria**
 
@@ -2133,6 +2142,8 @@ Squad derives the authoritative roster into a generated block. The app prefers i
 - [ ] The roster source is exposed for the UI
 - [ ] A member whose identifier fails the SEC-11 pattern, including a traversal identifier such as `../../.ssh`, is excluded from document access with a warning, and no other member is affected, proven by test
 - [ ] A roster with display names containing spaces or `@`, such as "Fact Checker" and "@copilot", loads in full, proven by test
+- [ ] A refused capabilities file falls back to `team.md` with the roster source shown. If both are refused, there is no roster and a warning
+- [ ] `.github/agents/squad.agent.md` or `.squad/team.md` symlinked to a file outside the accepted root, and `.squad`, `.github` or `.github/agents` symlinked to a directory outside it, are each refused, and sentinel content from the outside file never appears, proven by test
 
 ### [WB-053] Provide Squad documents by name with confinement
 
@@ -2829,12 +2840,14 @@ The Windows implementation of the notification service, using the approach Spike
 - [ ] Handle the registration the operating system requires
 - [ ] Open the Needs you screen when the notification is activated
 - [ ] Report unsupported cleanly when registration fails
+- [ ] Verify Avalonia.Labs.Notifications on Windows: toast app name and icon, registry and COM side effects, and the click callback. If it fails, fall back to a direct toast implementation
 
 **Acceptance criteria**
 
 - [ ] A pending approval raises one Windows notification
 - [ ] Activating it opens the app on the inbox
 - [ ] Failure to register degrades to tray only with a Doctor warning
+- [ ] A manual check on a Windows 10 1809 or later machine (not CI) is recorded in a "Windows notification results" section of docs/spikes/spike-c-shell.md: the observed app name and icon, the registry keys and COM registration written, whether clicking raised `NotificationCompleted`, and which implementation was chosen and why
 
 ### [WB-081] Windows: tray, window and single-instance behavior
 
@@ -2854,11 +2867,13 @@ Tray conventions differ on Windows: left click acts, right click opens the menu.
 - [ ] Verify hide to tray, quit flow and operating system shutdown handling
 - [ ] Verify single instance and bring-to-front
 - [ ] Fix scaling and theme issues found on Windows
+- [ ] Complete Spike C's Windows tray checks (H9 in docs/spikes/spike-c-shell.md) if not done earlier
 
 **Acceptance criteria**
 
 - [ ] All tray and quit behaviors pass a manual checklist on Windows
 - [ ] Signing out of Windows with a session running leaves no agent process
+- [ ] Each H9 Windows row in docs/spikes/spike-c-shell.md has a recorded result from a manual run on Windows
 
 ### [WB-082] Linux: detect a missing tray and fall back
 
@@ -3548,7 +3563,7 @@ The values above are illustrative. Capture real reports in WB-014 and treat thos
 
 ## 5.2 Permission request shape on the Agent Client Protocol
 
-Observed in squad-hub's `spike/q1-permission-payload.json` (MIT, copyright Brian Swiger). [Certain] for the fields listed, which are the ones that were read. Capture a fresh payload in WB-014 before relying on anything else.
+Observed in squad-hub's `spike/q1-permission-payload.json` (MIT, copyright Brian Swiger). [Certain] for the fields listed, which are the ones that were read. Capture fresh payloads in WB-007 (Copilot SDK route) and WB-010 (Agent Client Protocol route, if it runs) before relying on anything else.
 
 | Field | Meaning |
 |---|---|
