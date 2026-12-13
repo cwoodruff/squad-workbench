@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Test support only (WB-022): a process that writes a session journal through the product writer
+    until it is killed, so the crash test can kill a real writer in the middle of a write
+    (M1 design review R10). It references Workbench.Core and nothing else; no package.
+    tests/Workbench.Tests/Architecture enforces this.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Workbench.Core\Workbench.Core.csproj" />
+  </ItemGroup>
+
+</Project>

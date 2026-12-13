@@ -31,6 +31,15 @@ public sealed partial class ProjectDependencyTests
             Directory: "tests",
             ForbiddenProjects: ["Workbench.Core", "Workbench.App", "Workbench.Cli", "Workbench.Tests"],
             ForbiddenPackagePrefixes: ["Avalonia", "GitHub.Copilot", "Squad.Agents"]),
+
+        // WB-022 test support. ProjectDependencyTests.TestSupport.cs also holds it to an allow-list.
+        // It references Core, and Core takes GitHub.Copilot.SDK and Squad.Agents.AI under ADR-0004,
+        // so those packages reach it transitively by design and are not forbidden here. The source
+        // scan (TestSupportSourcesNameNoSdkNamespace) keeps SDK namespaces out of its own code.
+        ["Workbench.JournalWriter"] = new(
+            Directory: "tests",
+            ForbiddenProjects: ["Workbench.App", "Workbench.Cli", "Workbench.Tests"],
+            ForbiddenPackagePrefixes: ["Avalonia"]),
     };
 
     public static TheoryData<string> RuledProjects => [.. Rules.Keys];
@@ -73,6 +82,27 @@ public sealed partial class ProjectDependencyTests
         Assert.True(
             violations.Count == 0,
             $"{projectName} depends, directly or transitively, on: {string.Join(", ", violations)}");
+    }
+
+    /// <summary>
+    /// A project that references Core receives every package Core takes, transitively. Its rule
+    /// may therefore forbid only packages that Core's own rule forbids too, or its lock-file check
+    /// fails as soon as Core takes a package it is allowed to take (ADR-0004: the SDK packages).
+    /// </summary>
+    [Fact]
+    public void ProjectsThatReferenceCoreForbidNoPackageCoreMayTake()
+    {
+        var coreRule = Rules[CoreProjectName];
+        var violations = Rules
+            .Where(rule => rule.Key != CoreProjectName && ReferencesCore(ProjectFilePath(rule.Value.Directory, rule.Key)))
+            .SelectMany(rule => rule.Value.ForbiddenPackagePrefixes
+                .Where(prefix => !coreRule.ForbiddenPackagePrefixes.Contains(prefix, StringComparer.OrdinalIgnoreCase))
+                .Select(prefix => $"{rule.Key} forbids {prefix}"))
+            .ToList();
+
+        Assert.True(
+            violations.Count == 0,
+            $"Projects that reference {CoreProjectName} forbid packages {CoreProjectName} may take: {string.Join(", ", violations)}");
     }
 
     [Fact]
