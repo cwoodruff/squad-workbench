@@ -38,7 +38,7 @@ All three conditions of the rule hold, so the rule selects Option 1. Spike D is 
 | Host library | `Squad.Agents.AI` **[2.0.0]** |
 | SDK | `GitHub.Copilot.SDK` **[1.0.29]**, the version `Squad.Agents.AI` 2.0.0 was built against. Its `buildTransitive` props force the SDK build targets to 1.0.29, so pinning 1.0.34 (latest stable) would mix two build-target versions. Moving the SDK needs a `Squad.Agents.AI` release built against the new version, or a deliberate override plus a new spike run |
 | Runtime | The SDK's bundled `copilot-runtime` **1.0.107** (`CopilotCliVersion` in SDK 1.0.29's build props), started by the SDK as `<app>/runtimes/<rid>/native/copilot-runtime --headless --no-auto-update --stdio` |
-| Pinned where | Root [`Directory.Packages.props`](../../Directory.Packages.props), exact `[x.y.z]` versions. No project references them yet; WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) adds the `PackageReference` to `Workbench.Core` and commits the lock-file change. Because `CentralPackageTransitivePinningEnabled` is `false`, the SDK pin takes effect only when WB-024 references `GitHub.Copilot.SDK` directly next to `Squad.Agents.AI`; WB-024 does that so the lock file records 1.0.29 by a direct pin, not by NuGet's lowest-match rule |
+| Pinned where | Root [`Directory.Packages.props`](../../Directory.Packages.props), exact `[x.y.z]` versions. No project references them yet; whichever of WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) and WB-024b ([#132](https://github.com/cwoodruff/squad-workbench/issues/132)) merges first adds the `PackageReference` to `Workbench.Core` and commits the lock-file change, and the other rebases onto it (Product Owner ruling S1, 2026-12-13). Because `CentralPackageTransitivePinningEnabled` is `false`, the SDK pin takes effect only when that issue references `GitHub.Copilot.SDK` directly next to `Squad.Agents.AI`; it does that so the lock file records 1.0.29 by a direct pin, not by NuGet's lowest-match rule |
 | Full Copilot CLI | **Not used.** The adapter never sets `SquadAgentOptions.CliPath`. With a full CLI, `Squad.Agents.AI` 2.0.0 adds `--allow-all` to the connection arguments and its routing guard restores the flag if the host removes it, so SEC-02 cannot be met on that route. SDK 1.0.29 (protocol 3) also cannot drive the installed full CLI 1.0.124 (protocol 4) |
 | Runtime substitution | **Refused.** With `CopilotClientOptions.Connection` `null` and `CliPath` unset, SDK 1.0.29 still starts another executable if `COPILOT_CLI_PATH` is set, and picks another transport if `COPILOT_SDK_DEFAULT_CONNECTION` is set. The adapter controls both: it refuses to start when either name is present in the process environment or in `CopilotClientOptions.Environment`, checking names only and never reading or logging a value, as the spike harness does |
 
@@ -78,14 +78,14 @@ WB-011 does **not** decide between "build-time download" and "pre-fetched binary
 
 | Phase | Owner | What it must decide and prove |
 |---|---|---|
-| Development and CI builds (M1 to M5) | **WB-024** ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) | Which source the build uses, and requirements 1 to 6 for developer and CI builds, whichever source is chosen |
-| Published outputs (M6) | **WB-090** ([#90](https://github.com/cwoodruff/squad-workbench/issues/90)) | Requirements 1 and 2 on the publish output of each RID it publishes, plus a CI test that a changed, extra or missing file in a published `runtimes/<rid>/native/` fails the publish job, naming the cause. Requirements 3 to 5 are inherited from WB-024's build targets, which also run on publish |
+| Development and CI builds (M1 to M5) | **WB-024b** ([#132](https://github.com/cwoodruff/squad-workbench/issues/132)), split from WB-024 by Product Owner ruling S1 (2026-12-13) | Which source the build uses, and requirements 1 to 6 for developer and CI builds, whichever source is chosen |
+| Published outputs (M6) | **WB-090** ([#90](https://github.com/cwoodruff/squad-workbench/issues/90)) | Requirements 1 and 2 on the publish output of each RID it publishes, plus a CI test that a changed, extra or missing file in a published `runtimes/<rid>/native/` fails the publish job, naming the cause. Requirements 3 to 5 are inherited from WB-024b's build targets, which also run on publish |
 
-Until WB-024 settles it, the build-time download with the SDK's own check is what runs, and no live session uses a runtime from a redirected base URL, a skipped download, an overridden version or a substituted binary. This stays an **open item** owned by WB-024 (development and CI builds) and WB-090 (published outputs).
+Until WB-024b settles it, the build-time download with the SDK's own check is what runs, and no live session uses a runtime from a redirected base URL, a skipped download, an overridden version or a substituted binary. This stays an **open item** owned by WB-024b ([#132](https://github.com/cwoodruff/squad-workbench/issues/132)) (development and CI builds) and WB-090 (published outputs).
 
 ## What the chosen runtime can and cannot do (`RuntimeCapabilities`)
 
-These are the values the Copilot adapter reports through `RuntimeCapabilities` ([2.10](../spec/squad-workbench-spec.md#210-contracts)), so the UI can hide or disable what the runtime cannot do and say why. Names are proposals for WB-023 ([#23](https://github.com/cwoodruff/squad-workbench/issues/23)), which owns the type; the values are what WB-011 decides. "Unverified" means the adapter reports it as unsupported until the named issue proves it.
+These are the values the Copilot adapter reports through `RuntimeCapabilities` ([2.10](../spec/squad-workbench-spec.md#210-contracts)), so the UI can hide or disable what the runtime cannot do and say why. Names are proposals for WB-012 ([#12](https://github.com/cwoodruff/squad-workbench/issues/12)), which owns the type, and WB-024 ([#24](https://github.com/cwoodruff/squad-workbench/issues/24)) reports them; the values are what WB-011 decides. "Unverified" means the adapter reports it as unsupported until the named issue proves it.
 
 | Capability | Value for the Copilot SDK adapter | Basis |
 |---|---|---|
@@ -121,7 +121,7 @@ These are the values the Copilot adapter reports through `RuntimeCapabilities` (
 
 | Item | Owner |
 |---|---|
-| Runtime binary source and committed hash (above) | WB-024, WB-090 |
+| Runtime binary source and committed hash (above) | WB-024b (#132), WB-090 |
 | MCP tool calls, edit/write, read and URL tools inside members, the other permission kinds SDK 1.0.29 defines, background and nested members, handler exception and cancellation while held. Also whether SDK 1.0.29 delivers a permission kind it does not recognise to the handler at all, or fails to deserialise it | WB-036 |
 | A real `write`-kind permission payload (none captured yet) | WB-046 or WB-036, in a run they already need |
 | Holds longer than 5 minutes; a 5-minute hold of a member's request | WB-046 |

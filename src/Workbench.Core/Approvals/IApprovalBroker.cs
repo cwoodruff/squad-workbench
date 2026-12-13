@@ -1,8 +1,9 @@
 namespace Workbench.Core.Approvals;
 
 /// <summary>
-/// Holds permission requests for a human and returns the human's decision (spec 2.10). One
-/// broker serves every session; WB-035 implements it.
+/// Holds permission requests for a human and returns how each one ended, as an
+/// <see cref="ApprovalResolution"/> (spec 2.10). One broker serves every session; WB-035
+/// implements it.
 /// </summary>
 /// <remarks>
 /// What the broker guarantees:
@@ -15,13 +16,19 @@ namespace Workbench.Core.Approvals;
 /// <item><description>
 /// A request whose kind <see cref="PermissionKinds.IsAlwaysDenied"/> is recorded as
 /// <see cref="ApprovalState.Denied"/> and its <see cref="RequestAsync"/> completes with
-/// <see cref="ApprovalDecision.Deny"/> at once. It never appears in <see cref="Pending"/>, so
+/// <see cref="ApprovalResolution.Denied"/> (<see cref="ApprovalDecision.Deny"/>,
+/// <see cref="ApprovalState.Denied"/>) at once. It never appears in <see cref="Pending"/>, so
 /// it cannot be allowed.
 /// </description></item>
 /// <item><description>
 /// Any other request is in <see cref="Pending"/> before <see cref="RequestAsync"/> returns its
 /// task, so the adapter can announce it (<see cref="Runtime.PermissionRequested"/>) after the
 /// call and a consumer of that event finds it pending.
+/// </description></item>
+/// <item><description>
+/// The resolution it returns is one of the valid pairs on <see cref="ApprovalResolution"/>, and its
+/// <see cref="ApprovalResolution.State"/> is the state it recorded for the request, so an expired
+/// request (<see cref="ApprovalState.Expired"/>) can be told from a denied one.
 /// </description></item>
 /// <item><description>
 /// Several requests can be pending at once, including several under one session id. Each is
@@ -48,19 +55,31 @@ namespace Workbench.Core.Approvals;
 /// runtime (see <see cref="Runtime.IRuntimeSession"/>).
 /// </description></item>
 /// <item><description>
+/// <see cref="Runtime.PermissionResolved.Outcome"/> is taken from the resolution's
+/// <see cref="ApprovalResolution.State"/>, except that the end of the session always reports
+/// <see cref="ApprovalState.Cancelled"/>, and a null result, a null decision or a resolution whose
+/// <see cref="ApprovalResolution.IsValid"/> is false is a broker fault reported as
+/// <see cref="ApprovalState.Denied"/>.
+/// </description></item>
+/// <item><description>
 /// <b>The only path to allow.</b> The adapter returns allow to the runtime only when
-/// <see cref="RequestAsync"/> returned a non-null <see cref="ApprovalDecision.AllowOnce"/> and
+/// <see cref="RequestAsync"/> returned a non-null resolution whose
+/// <see cref="ApprovalResolution.Decision"/> is <see cref="ApprovalDecision.AllowOnce"/> and
 /// the <see cref="Runtime.PermissionResolved"/> for it was then yielded successfully. Every other
 /// exit from the permission handler is deny: any exception anywhere in the handler (mapping the
 /// request, minting the id, building the <see cref="ApprovalRequest"/>, calling
 /// <see cref="RequestAsync"/>, yielding either event), a null result, a faulted or cancelled
-/// task, and cancellation of the session token (SEC-01, SEC-03; ADR-0004
+/// task, a null decision, a resolution that is not one of the valid pairs, and cancellation of
+/// the session token (SEC-01, SEC-03; ADR-0004
 /// <c>HandlerCancellation</c>).
 /// </description></item>
 /// <item><description>
-/// The adapter tests for allow with <c>decision == ApprovalDecision.AllowOnce</c> (or
-/// <see cref="ApprovalDecision.IsAllowOnce"/> on a non-null decision), never with
-/// <c>decision != ApprovalDecision.Deny</c>, so a null or unexpected value is a denial. It
+/// The adapter tests for allow with <c>resolution.Decision == ApprovalDecision.AllowOnce</c> on a
+/// non-null resolution (or <see cref="ApprovalDecision.IsAllowOnce"/> on a non-null decision),
+/// never with <c>Decision != ApprovalDecision.Deny</c> and never from
+/// <see cref="ApprovalResolution.State"/> alone, so a null or unexpected value is a denial. A
+/// <see cref="ApprovalState.Allowed"/> state with any decision but
+/// <see cref="ApprovalDecision.AllowOnce"/> is a denial. It
 /// returns to the runtime allow once or deny only, never a broader approval the runtime offers.
 /// </description></item>
 /// </list>
@@ -75,11 +94,19 @@ public interface IApprovalBroker
     /// <param name="ct">
     /// Cancelled when the session stops or fails. The request then leaves
     /// <see cref="Pending"/> as <see cref="ApprovalState.Cancelled"/> and the task completes with
-    /// <see cref="ApprovalDecision.Deny"/>; it does not throw.
+    /// <see cref="ApprovalResolution.Cancelled"/> (<see cref="ApprovalDecision.Deny"/>,
+    /// <see cref="ApprovalState.Cancelled"/>); it does not throw.
     /// </param>
-    /// <returns><see cref="ApprovalDecision.AllowOnce"/> only when a human allowed it.</returns>
+    /// <returns>
+    /// How the request ended, one of the valid pairs on <see cref="ApprovalResolution"/>:
+    /// <see cref="ApprovalResolution.Allowed"/> only when a human chose
+    /// <see cref="ApprovalDecision.AllowOnce"/> while it was pending;
+    /// <see cref="ApprovalResolution.Denied"/> for a human deny or an always-denied kind (at once);
+    /// <see cref="ApprovalResolution.Expired"/> when the deny-after timeout passed;
+    /// <see cref="ApprovalResolution.Cancelled"/> when the token was cancelled.
+    /// </returns>
     /// <exception cref="ArgumentException">The id is invalid or already used.</exception>
-    public Task<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct);
+    public Task<ApprovalResolution> RequestAsync(ApprovalRequest request, CancellationToken ct);
 
     /// <summary>The requests waiting for a human, oldest first. A snapshot.</summary>
     public IReadOnlyList<ApprovalRequest> Pending { get; }

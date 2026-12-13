@@ -82,7 +82,14 @@ internal static class ScenarioDriver
                     decisions.Dequeue();
                     deciding = true;
                     awaitingResolution = id;
-                    broker.Decide(id, next.Decision == HumanDecision.Allow ? ApprovalDecision.AllowOnce : ApprovalDecision.Deny);
+                    if (next.Decision == HumanDecision.Expire)
+                    {
+                        broker.Expire(id);
+                    }
+                    else
+                    {
+                        broker.Decide(id, next.Decision == HumanDecision.Allow ? ApprovalDecision.AllowOnce : ApprovalDecision.Deny);
+                    }
                 }
             }
 
