@@ -76,6 +76,8 @@ public sealed class SettingsOptionsTests : IDisposable
     /// (a future configuration binding, say) cannot change them.
     /// </summary>
     [Fact]
+    [Trait("Security", "SEC-08")]
+    [Trait("Security", "SEC-14")]
     public async Task OtherOptionsConfigurationCannotChangeTheSettings()
     {
         await using var provider = BuildProvider(services =>

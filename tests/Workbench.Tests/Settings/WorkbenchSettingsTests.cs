@@ -72,6 +72,7 @@ public sealed class WorkbenchSettingsTests
 
     [Theory]
     [MemberData(nameof(InvalidSettings))]
+    [Trait("Security", "SEC-03")]
     public void ValidateNamesTheBadSetting(string caseName)
     {
         var (setting, settings) = InvalidCases[caseName];

@@ -1,3 +1,6 @@
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Workbench.Core.Settings;
@@ -258,21 +261,52 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.True(Directory.Exists(_root.SettingsFile));
     }
 
+    /// <summary>
+    /// On Unix the file is 0600 and its folder 0700. On Windows the store sets no ACL of its own,
+    /// so the file keeps the inherited ACL of the user's profile; the test asserts that it
+    /// allows access only to the current user, SYSTEM and the Administrators group.
+    /// </summary>
     [Fact]
-    public async Task SavedFilesAreReadableOnlyByTheUserOnUnix()
+    public async Task SavedFilesAreReadableOnlyByTheUser()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes do not apply on Windows.");
         using var store = _root.CreateStore();
 
         await store.SaveAsync(WorkbenchSettings.Defaults, Ct);
 
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Empty(WindowsOthersWithAccess(new FileInfo(_root.SettingsFile).GetAccessControl()));
+            Assert.Empty(WindowsOthersWithAccess(new DirectoryInfo(_root.Directories.Settings).GetAccessControl()));
+        }
+        else
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_root.SettingsFile));
             Assert.Equal(
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
                 File.GetUnixFileMode(_root.Directories.Settings));
         }
+    }
+
+    /// <summary>Every identity other than the user, SYSTEM and Administrators that an allow rule grants anything.</summary>
+    [SupportedOSPlatform("windows")]
+    private static List<string> WindowsOthersWithAccess(FileSystemSecurity security)
+    {
+        using var user = WindowsIdentity.GetCurrent();
+        SecurityIdentifier[] allowed =
+        [
+            user.User!,
+            new(WellKnownSidType.LocalSystemSid, null),
+            new(WellKnownSidType.BuiltinAdministratorsSid, null),
+        ];
+
+        return
+        [
+            .. security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>()
+                .Where(rule => rule.AccessControlType == AccessControlType.Allow)
+                .Where(rule => !allowed.Contains(rule.IdentityReference))
+                .Select(rule => $"{rule.IdentityReference.Value}: {rule.FileSystemRights}"),
+        ];
     }
 
     [Fact]

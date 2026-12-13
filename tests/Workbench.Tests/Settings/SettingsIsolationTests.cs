@@ -54,6 +54,8 @@ public sealed class SettingsIsolationTests
 
     [Theory]
     [MemberData(nameof(SettingsTypes))]
+    [Trait("Security", "SEC-08")]
+    [Trait("Security", "SEC-14")]
     public void NoSettingsCodeUsesTheCurrentDirectory(string typeName)
     {
         var type = SettingsTypesWithNested().Single(candidate => candidate.FullName == typeName);
@@ -69,6 +71,8 @@ public sealed class SettingsIsolationTests
 
     /// <summary>Positive control: the scan finds a current-directory read when there is one.</summary>
     [Fact]
+    [Trait("Security", "SEC-08")]
+    [Trait("Security", "SEC-14")]
     public void TheScanFindsACurrentDirectoryRead()
     {
         var called = CalledMembers(typeof(ReadsTheCurrentDirectory)).Select(call => call.Member).ToList();
@@ -83,6 +87,8 @@ public sealed class SettingsIsolationTests
     /// parameter. A new one that could carry a project path fails here and needs review.
     /// </summary>
     [Fact]
+    [Trait("Security", "SEC-08")]
+    [Trait("Security", "SEC-14")]
     public void OnlyTheTestRootTakesAPath()
     {
         var stringParameters = SettingsTypesWithNested()
@@ -112,6 +118,8 @@ public sealed class SettingsIsolationTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-08")]
+    [Trait("Security", "SEC-14")]
     public void TheProductionRegistrationNeverUsesTheTestRoot()
     {
         var registration = typeof(SettingsServiceCollectionExtensions);

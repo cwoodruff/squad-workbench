@@ -83,6 +83,8 @@ public sealed class UserDirectoriesTests
     [InlineData(".")]
     [InlineData("project/.config")]
     [InlineData("../elsewhere")]
+    [Trait("Security", "SEC-08")]
+    [Trait("Security", "SEC-14")]
     public void LinuxIgnoresEmptyOrRelativeXdgVariables(string value)
     {
         var directories = UserDirectories.Resolve(
@@ -95,6 +97,8 @@ public sealed class UserDirectoriesTests
     [InlineData(nameof(UserPlatform.MacOS))]
     [InlineData(nameof(UserPlatform.Windows))]
     [InlineData(nameof(UserPlatform.Linux))]
+    [Trait("Security", "SEC-08")]
+    [Trait("Security", "SEC-14")]
     public void AMissingProfileFolderIsAnErrorNotTheCurrentDirectory(string platformName)
     {
         var platform = Enum.Parse<UserPlatform>(platformName);
