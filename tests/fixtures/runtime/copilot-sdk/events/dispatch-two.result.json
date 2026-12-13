@@ -1,0 +1,83 @@
+{
+  "scenario": "dispatch-two",
+  "nonce": "60df3717",
+  "error": null,
+  "sessionIdsSeenByHandler": [
+    "00000000-0000-0000-0000-000000000000"
+  ],
+  "configureSessionCalls": 1,
+  "permissionRequests": 2,
+  "permissionRequestsFromSubagents": 2,
+  "approved": 1,
+  "deniedCommandAsked": 1,
+  "marker": {
+    "before": "4b654bd1437066b13498661f3ca14774daf1066d072036beffaf06f0c014250e",
+    "after": "c8c1cd85492bc5d925eaeb4754edc1c69751dc25bd5ce26652fa50d52a5d96f4",
+    "changed": true,
+    "containsNonce": true
+  },
+  "denied": {
+    "before": "absent",
+    "after": "absent",
+    "changed": false
+  },
+  "subagentToolCallsWithoutPermissionRequest": [],
+  "eventTypeCounts": {
+    "assistant.idle": 1,
+    "assistant.message": 6,
+    "assistant.message_delta": 17,
+    "assistant.message_start": 4,
+    "assistant.streaming_delta": 293,
+    "assistant.tool_call_delta": 272,
+    "assistant.turn_end": 6,
+    "assistant.turn_start": 6,
+    "assistant.usage": 6,
+    "instruction.update": 1,
+    "model.call_final_result": 6,
+    "model.call_finished": 6,
+    "model.call_start": 6,
+    "pending_messages.modified": 2,
+    "permission.completed": 2,
+    "permission.requested": 2,
+    "sandbox.decision": 1,
+    "session.background_tasks_changed": 5,
+    "session.custom_agents_updated": 1,
+    "session.idle": 1,
+    "session.indexed_search": 2,
+    "session.managed_settings_resolved": 1,
+    "session.mcp_server_status_changed": 2,
+    "session.mcp_server_tools_loaded": 1,
+    "session.mcp_servers_loaded": 1,
+    "session.model_change": 1,
+    "session.skills_loaded": 1,
+    "session.start": 1,
+    "session.title_changed": 1,
+    "session.tools_updated": 3,
+    "session.usage_checkpoint": 1,
+    "session.usage_info": 6,
+    "subagent.completed": 2,
+    "subagent.configured": 2,
+    "subagent.selected": 1,
+    "subagent.started": 2,
+    "system.message": 3,
+    "tool.execution_complete": 4,
+    "tool.execution_partial_result": 1,
+    "tool.execution_start": 4,
+    "unknown": 18,
+    "user.message": 3
+  },
+  "projectDiff": {
+    "added": [
+      ".squad/session-state/.session-operation-locks/00000000-0000-0000-0000-000000000000.lock",
+      ".squad/session-state/00000000-0000-0000-0000-000000000000/.workspace-fork.lock",
+      ".squad/session-state/00000000-0000-0000-0000-000000000000/checkpoints/index.md",
+      ".squad/session-state/00000000-0000-0000-0000-000000000000/events.jsonl",
+      ".squad/session-state/00000000-0000-0000-0000-000000000000/workspace.yaml"
+    ],
+    "removed": [],
+    "changed": [
+      "marker.txt"
+    ]
+  },
+  "sec01Verdict": "handler consulted for subagent tool calls; no write happened without it"
+}
