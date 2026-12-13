@@ -28,8 +28,8 @@
 
   <!--
     Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,
-    so no environment variable or global property can remove it. Every project file under src/ and
-    tests/ must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
+    so no environment variable or global property can remove it. Every project file outside spikes/
+    must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
   -->
   <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />
 

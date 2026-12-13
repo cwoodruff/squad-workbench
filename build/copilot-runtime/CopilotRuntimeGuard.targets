@@ -3,12 +3,12 @@
   <!--
     Copilot runtime integrity guard (WB-024b, #132; ADR-0004 requirement 3).
 
-    Every project under src/ and tests/ imports this file from its own project file, with no
+    Every project file outside spikes/ imports this file from its own project file, with no
     condition, so no environment variable and no global property can remove it. (Directory.Build.props
     and Directory.Build.targets can both be switched off that way: ImportDirectoryBuildProps and
     ImportDirectoryBuildTargets are read from the environment like any other property, and a global
     property beats the values Directory.Build.props pins.) scripts/test-copilot-runtime-integrity.sh
-    fails if a project file under src/ or tests/ does not import it.
+    fails if a project file outside spikes/ does not import it.
 
     The guard trusts no property. It checks items: Directory.Build.props and CopilotRuntime.targets
     each add one, and MSBuild has no way to set an item from the environment or the command line, so

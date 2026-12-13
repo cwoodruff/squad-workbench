@@ -36,6 +36,8 @@
     <_WorkbenchCopilotArchiveCache>$(_WorkbenchCopilotRepositoryRoot).cache/copilot-runtime/</_WorkbenchCopilotArchiveCache>
     <!-- Fixed, never taken from a property a caller can set: the official release of the pinned version. -->
     <_WorkbenchCopilotReleaseUrl>https://github.com/github/copilot-cli/releases/download/v$(_WorkbenchCopilotExpectedVersion)</_WorkbenchCopilotReleaseUrl>
+    <!-- The whole download, headers and body, must finish within this time (WBRT022). -->
+    <_WorkbenchCopilotDownloadTimeoutSeconds>600</_WorkbenchCopilotDownloadTimeoutSeconds>
     <_WorkbenchCopilotTasks>$(MSBuildThisFileDirectory)CopilotRuntimeTasks.cs</_WorkbenchCopilotTasks>
   </PropertyGroup>
 
@@ -142,7 +144,8 @@
     <WorkbenchFetchCopilotArchive Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'"
                                   Url="$(_WorkbenchCopilotReleaseUrl)/$(_WorkbenchCopilotArchiveName)"
                                   ArchivePath="$(_WorkbenchCopilotArchivePath)"
-                                  ExpectedSha256="$(_WorkbenchCopilotArchiveExpectedHash)" />
+                                  ExpectedSha256="$(_WorkbenchCopilotArchiveExpectedHash)"
+                                  TimeoutSeconds="$(_WorkbenchCopilotDownloadTimeoutSeconds)" />
     <RemoveDir Directories="$(_WorkbenchCopilotCacheDir)" Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'" />
     <MakeDir Directories="$(_WorkbenchCopilotCacheDir)" Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'" />
     <Exec Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'"

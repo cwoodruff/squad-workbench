@@ -42,7 +42,7 @@
     These two values beat an environment variable of the same name, but only if this file is
     imported, and ImportDirectoryBuildProps or DirectoryBuildPropsPath in the environment, or any of
     these names as a global property, removes this file or that import. That route is closed by
-    build/copilot-runtime/CopilotRuntimeGuard.targets, which every project file under src/ and tests/
+    build/copilot-runtime/CopilotRuntimeGuard.targets, which every project file outside spikes/
     imports itself: it fails the build (WBRT017, WBRT009) unless the item below and the one
     CopilotRuntime.targets adds are both present. Items cannot be set from the environment or the
     command line, so a caller cannot fake them.

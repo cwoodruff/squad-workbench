@@ -106,6 +106,10 @@ public sealed class WorkbenchFetchCopilotArchive : Task
     [Required]
     public string ExpectedSha256 { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The deadline for the whole download: the request, the headers and every read of the body.
+    /// HttpClient.Timeout alone would not cover the body once the headers have arrived.
+    /// </summary>
     public int TimeoutSeconds { get; set; } = 600;
 
     public override bool Execute()
@@ -137,15 +141,20 @@ public sealed class WorkbenchFetchCopilotArchive : Task
         }
 
         var temporary = ArchivePath + "." + Guid.NewGuid().ToString("N") + ".download";
+        var timeout = TimeSpan.FromSeconds(TimeoutSeconds > 0 ? TimeoutSeconds : 600);
+        using var deadline = new CancellationTokenSource(timeout);
         try
         {
             Log.LogMessage(MessageImportance.High, "Fetching {0}", Url);
-            using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(TimeoutSeconds) })
-            using (var response = client.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+            using (var client = new HttpClient { Timeout = timeout })
+            using (var response = client.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, deadline.Token).GetAwaiter().GetResult())
             {
                 response.EnsureSuccessStatusCode();
+                using var body = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
                 using var output = File.Create(temporary);
-                response.Content.CopyToAsync(output).GetAwaiter().GetResult();
+                // The same deadline covers every read of the body, so a server that stalls after the
+                // headers cannot hang the build while it holds the archive lock.
+                body.CopyToAsync(output, 81920, deadline.Token).GetAwaiter().GetResult();
             }
 
             var actual = Sha256Of(temporary);
@@ -160,7 +169,13 @@ public sealed class WorkbenchFetchCopilotArchive : Task
             File.Move(temporary, ArchivePath);
             return true;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or System.Threading.Tasks.TaskCanceledException or UnauthorizedAccessException)
+        catch (Exception exception) when (deadline.IsCancellationRequested && exception is OperationCanceledException or HttpRequestException or IOException)
+        {
+            Log.LogError(null, "WBRT022", null, null, 0, 0, 0, 0,
+                "Copilot runtime check: could not fetch {0}: timed out after {1} s before the whole archive arrived (WB-024b).", Url, (int)timeout.TotalSeconds);
+            return false;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException or UnauthorizedAccessException)
         {
             Log.LogError(null, "WBRT022", null, null, 0, 0, 0, 0,
                 "Copilot runtime check: could not fetch {0}: {1} (WB-024b).", Url, exception.Message);
@@ -225,6 +240,9 @@ public sealed class WorkbenchVerifyCopilotRuntime : Task
     private const string Sha256 = "sha256";
     private const string SortedLines = "sha256-sorted-lines";
 
+    /// <summary>True on Windows, where '\' separates path parts; elsewhere it can be part of a file name.</summary>
+    private static readonly bool BackslashIsSeparator = Path.DirectorySeparatorChar == '\\';
+
     [Required]
     public string Manifest { get; set; } = string.Empty;
 
@@ -271,13 +289,21 @@ public sealed class WorkbenchVerifyCopilotRuntime : Task
 
         if (cacheMode)
         {
-            // The SDK copies these in item order; a later source for the same path wins.
+            // The SDK copies these in item order; a later source for the same path wins. Two different
+            // source files for one target path are refused: whichever is checked, the other one could
+            // be the one that reaches the output.
             foreach (var item in Files)
             {
                 var target = Normalize(item.GetMetadata("TargetPath"));
-                if (File.Exists(item.GetMetadata("FullPath")))
+                var source = item.GetMetadata("FullPath");
+                if (File.Exists(source))
                 {
-                    actual[target] = item.GetMetadata("FullPath");
+                    if (actual.TryGetValue(target, out var earlier) && !string.Equals(earlier, source, StringComparison.Ordinal))
+                    {
+                        problems.Add($"duplicate: {target} (more than one source file)");
+                    }
+
+                    actual[target] = source;
                 }
                 else
                 {
@@ -304,7 +330,15 @@ public sealed class WorkbenchVerifyCopilotRuntime : Task
             var root = Path.GetFullPath(OutputDirectory).TrimEnd('/', '\\') + Path.DirectorySeparatorChar;
             foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
             {
-                actual[Normalize(Path.GetFullPath(file).Substring(root.Length))] = file;
+                // Two files must never share a key: one would hide the other from every check below.
+                var key = Normalize(Path.GetFullPath(file).Substring(root.Length));
+                if (actual.ContainsKey(key))
+                {
+                    problems.Add($"duplicate: {key} (more than one file has this name)");
+                    continue;
+                }
+
+                actual[key] = file;
             }
 
             var prefix = Normalize(NativeSubDirectory).TrimEnd('/') + "/";
@@ -369,9 +403,14 @@ public sealed class WorkbenchVerifyCopilotRuntime : Task
         return true;
     }
 
+    /// <summary>
+    /// A relative path with '/' separators. On Windows '\' is a separator too and becomes '/'. On
+    /// macOS and Linux a backslash is an ordinary file-name character and is kept, so a file named
+    /// <c>copilot-sdk\index.js</c> never takes the key of <c>copilot-sdk/index.js</c>.
+    /// </summary>
     internal static string Normalize(string path)
     {
-        var normalized = path.Replace('\\', '/');
+        var normalized = BackslashIsSeparator ? path.Replace('\\', '/') : path;
         while (normalized.StartsWith("./", StringComparison.Ordinal))
         {
             normalized = normalized.Substring(2);
@@ -385,7 +424,7 @@ public sealed class WorkbenchVerifyCopilotRuntime : Task
         var lines = text.Split('\n')
             .Select(line => line.TrimEnd('\r').Trim())
             .Where(line => line.Length > 0)
-            .Select(line => line.Replace('\\', '/'))
+            .Select(line => BackslashIsSeparator ? line.Replace('\\', '/') : line)
             // The SDK appends to the same item lists in two targets, so a project that runs both
             // writes every name twice. The file is compared as a set of names.
             .Distinct(StringComparer.Ordinal)
@@ -450,10 +489,20 @@ public sealed class WorkbenchWriteCopilotRuntimeManifest : Task
     public override bool Execute()
     {
         var entries = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in Files)
         {
-            entries[WorkbenchVerifyCopilotRuntime.Normalize(item.GetMetadata("TargetPath"))] =
-                "sha256 " + WorkbenchFetchCopilotArchive.Sha256Of(item.GetMetadata("FullPath"));
+            var target = WorkbenchVerifyCopilotRuntime.Normalize(item.GetMetadata("TargetPath"));
+            var source = item.GetMetadata("FullPath");
+            if (sources.TryGetValue(target, out var earlier) && !string.Equals(earlier, source, StringComparison.Ordinal))
+            {
+                Log.LogError(null, "WBRT015", null, null, 0, 0, 0, 0,
+                    "Copilot runtime check: two source files have the target path {0}; no manifest was written (WB-024b).", target);
+                return false;
+            }
+
+            sources[target] = source;
+            entries[target] = "sha256 " + WorkbenchFetchCopilotArchive.Sha256Of(source);
         }
 
         if (AssetListEntries.Length > 0)

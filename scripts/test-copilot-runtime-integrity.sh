@@ -250,6 +250,139 @@ set_core_property() { # adds a property to the work copy's Core project file
 }
 reset_core_project() { cp "$WORK/Workbench.Core.csproj.orig" "$CORE_PROJECT"; }
 
+# ---- Archive source helpers (WBRT020, WBRT022) ----
+# The download URL and its timeout are fixed in CopilotRuntime.targets and refused as environment
+# variables or global properties, so these cases point the work copy's targets at a server on
+# 127.0.0.1 instead. Only the work copy changes, and every case restores it.
+ARCHIVE_DIR="$W/.cache/copilot-runtime"
+ARCHIVE="$ARCHIVE_DIR/github-copilot-$VERSION-$PLATFORM.tgz"
+RUNTIME_TARGETS="$W/build/copilot-runtime/CopilotRuntime.targets"
+cp "$RUNTIME_TARGETS" "$WORK/CopilotRuntime.targets.orig"
+PYTHON=$(command -v python3 || command -v python || true)
+DOWNLOAD_TIMEOUT=5     # seconds, set in the work copy for the stalled-download case
+STALL_SECONDS=90       # how long the stalling server holds the connection after the headers
+cat > "$WORK/serve-archive.py" <<'PY'
+# serve-archive.py <serve|stall> <file> <port-file> <stall-seconds>: answers every GET on 127.0.0.1
+# with <file>. "stall" sends the headers and the first KiB, then holds the connection open.
+import http.server, os, socketserver, sys, time
+mode, path, port_file, stall = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if mode == "stall":
+            self.wfile.write(data[:1024])
+            self.wfile.flush()
+            time.sleep(stall)
+            return
+        self.wfile.write(data)
+    def log_message(self, *args):
+        pass
+# socketserver, not http.server.HTTPServer, which looks up the host name and can wait on DNS.
+class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    daemon_threads = True
+server = Server(("127.0.0.1", 0), Handler)
+with open(port_file + ".tmp", "w") as f:
+    f.write(str(server.server_address[1]))
+os.replace(port_file + ".tmp", port_file)
+server.serve_forever()
+PY
+SERVER_PID=""
+SERVER_PORT=""
+start_server() { # start_server <serve|stall> <file>: sets SERVER_PORT
+  rm -f "$WORK/server.port"
+  "$PYTHON" "$(native_path "$WORK/serve-archive.py")" "$1" "$(native_path "$2")" "$(native_path "$WORK/server.port")" "$STALL_SECONDS" &
+  SERVER_PID=$!
+  local i
+  for i in $(seq 1 100); do [ -s "$WORK/server.port" ] && break; sleep 0.1; done
+  SERVER_PORT=$(cat "$WORK/server.port" 2>/dev/null)
+  [ -n "$SERVER_PORT" ]
+}
+stop_server() {
+  if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; fi
+  SERVER_PID=""
+}
+trap stop_server EXIT
+point_download_at() { # point_download_at <port>: the work copy downloads from the local server, with a short timeout
+  cp "$WORK/CopilotRuntime.targets.orig" "$RUNTIME_TARGETS"
+  perl -pi -e "s#<_WorkbenchCopilotReleaseUrl>[^<]*<#<_WorkbenchCopilotReleaseUrl>http://127.0.0.1:$1/v$VERSION<#; s#<_WorkbenchCopilotDownloadTimeoutSeconds>[^<]*<#<_WorkbenchCopilotDownloadTimeoutSeconds>$DOWNLOAD_TIMEOUT<#" "$RUNTIME_TARGETS"
+  grep -q "<_WorkbenchCopilotReleaseUrl>http://127.0.0.1:$1/" "$RUNTIME_TARGETS" \
+    && grep -q "<_WorkbenchCopilotDownloadTimeoutSeconds>$DOWNLOAD_TIMEOUT<" "$RUNTIME_TARGETS"
+}
+restore_targets() { cp "$WORK/CopilotRuntime.targets.orig" "$RUNTIME_TARGETS"; }
+# No partial download and no lock file left behind (the lock file is deleted when it is released).
+no_download_leftovers() { ! ls -a "$ARCHIVE_DIR" | grep -qE '\.download$|^\.lock$'; }
+
+archive_tests() {
+  [ -f "$ARCHIVE" ] || { fail "$SOURCE: no archive in $ARCHIVE after the clean build"; return; }
+  cp "$ARCHIVE" "$WORK/archive.good"
+  cp "$ARCHIVE" "$WORK/archive.tampered"; flip_byte "$WORK/archive.tampered"
+
+  # An archive already in the cache that does not match its committed hash.
+  cp "$WORK/archive.tampered" "$ARCHIVE"
+  hide_caches
+  expect_fail "changed archive in .cache/copilot-runtime/" 'WBRT020' 'the cached archive' -- build archive-cached-changed --
+  check "changed cached archive: nothing extracted into a project cache" no_new_caches
+  check "changed cached archive: left in place, not replaced or deleted" [ "$(sha "$ARCHIVE")" = "$(sha "$WORK/archive.tampered")" ]
+  restore_caches
+  cp "$WORK/archive.good" "$ARCHIVE"
+  hide_caches
+  expect_pass "cached archive restored: both project caches extracted from it (control)" build archive-cached-control --
+  check "cached archive restored: Core's cache is complete" [ -f "$CORE_CACHE/.copilot-runtime-complete" ]
+  restore_caches
+
+  if [ -z "$PYTHON" ]; then fail "$SOURCE: no python3 or python to serve a local download"; return; fi
+
+  # A downloaded archive that does not match its committed hash.
+  rm -f "$ARCHIVE"
+  if start_server serve "$WORK/archive.tampered" && point_download_at "$SERVER_PORT"; then
+    hide_caches
+    expect_fail "changed archive downloaded from the release URL" 'WBRT020' 'downloaded from http://127\.0\.0\.1' 'discarded' -- build archive-download-changed --
+    check "changed downloaded archive: nothing extracted into a project cache" no_new_caches
+    check "changed downloaded archive: not kept in .cache/copilot-runtime/" [ ! -e "$ARCHIVE" ]
+    check "changed downloaded archive: no partial download or lock file left" no_download_leftovers
+    restore_caches
+  else
+    fail "$SOURCE: could not start the local server or point the work copy at it"
+  fi
+  stop_server
+  if start_server serve "$WORK/archive.good" && point_download_at "$SERVER_PORT"; then
+    hide_caches
+    expect_pass "the matching archive from the same server (control)" build archive-download-control --
+    check "matching downloaded archive: kept in .cache/copilot-runtime/" [ "$(sha "$ARCHIVE")" = "$(sha "$WORK/archive.good")" ]
+    check "matching downloaded archive: Core's cache is complete" [ -f "$CORE_CACHE/.copilot-runtime-complete" ]
+    restore_caches
+  else
+    fail "$SOURCE: could not start the local server or point the work copy at it"
+  fi
+  stop_server
+
+  # A download that sends its headers and then stalls must time out, not hang the build while it
+  # holds the archive lock.
+  rm -f "$ARCHIVE"
+  if start_server stall "$WORK/archive.good" && point_download_at "$SERVER_PORT"; then
+    hide_caches
+    local started=$SECONDS elapsed
+    expect_fail "download that stalls after the headers" 'WBRT022' 'timed out' -- build archive-download-stalled --
+    elapsed=$((SECONDS - started))
+    check "stalled download: the build gave up in ${elapsed}s (timeout ${DOWNLOAD_TIMEOUT}s; the server stalls ${STALL_SECONDS}s)" [ "$elapsed" -lt 60 ]
+    check "stalled download: nothing extracted into a project cache" no_new_caches
+    check "stalled download: no archive, partial download or lock file left" eval '[ ! -e "$ARCHIVE" ] && no_download_leftovers'
+    restore_caches
+  else
+    fail "$SOURCE: could not start the local server or point the work copy at it"
+  fi
+  stop_server
+
+  restore_targets
+  cp "$WORK/archive.good" "$ARCHIVE"
+  expect_pass "control after the archive cases" build control-after-archive --
+}
+
 for SOURCE in $SOURCES; do
   say ""
   say "== Binary source: $SOURCE"
@@ -401,6 +534,34 @@ for SOURCE in $SOURCES; do
   expect_fail "extra file in Workbench.Cli bin/" 'WBRT011' 'Workbench\.Cli' 'extra: extra-injected.dylib' -- build bin-extra --
   rm -f "$CLI_NATIVE/extra-injected.dylib"
   expect_pass "extra bin file removed (control)" build bin-extra-control --
+
+  # On macOS and Linux a backslash is an ordinary file-name character, so a file named
+  # copilot-sdk\index.js beside the real copilot-sdk/index.js is a different, extra file. Given the
+  # real file's content, it would pass unseen if the check folded the backslash into a separator.
+  if [ "$RID" != win-x64 ]; then
+    BACKSLASH_NAME='copilot-sdk\index.js'
+    cp "$CLI_NATIVE/$PROBE" "$CLI_NATIVE/$BACKSLASH_NAME"
+    expect_fail "extra file named copilot-sdk\\index.js in Workbench.Cli bin/ (backslash in the name)" 'WBRT011' 'Workbench\.Cli' 'extra: copilot-sdk\\index\.js' -- build bin-backslash --
+    rm -f "$CLI_NATIVE/$BACKSLASH_NAME"
+    expect_pass "backslash-named bin file removed (control)" build bin-backslash-control --
+
+    # In the obj/ cache the same name is out of reach: MSBuild's wildcard (used by the SDK's copy and by
+    # the check before copy alike) folds it into copilot-sdk/index.js and yields only the real file, so
+    # the SDK cannot copy it. What matters is that it never reaches an output, where the check above sees it.
+    printf 'injected\n' > "$CORE_CACHE/$BACKSLASH_NAME"
+    expect_pass "backslash-named file in Core's obj/ cache: the build copies only the real file" build cache-backslash --
+    check "backslash-named cache file: not copied to Core's or Workbench.Cli's output" none_exist "$CORE_NATIVE/$BACKSLASH_NAME" "$CLI_NATIVE/$BACKSLASH_NAME"
+    check "backslash-named cache file: Core's $PROBE still matches the manifest" [ "$(sha "$CORE_NATIVE/$PROBE")" = "$(manifest_hash "$PROBE")" ]
+    rm -f "$CORE_CACHE/$BACKSLASH_NAME"
+  fi
+
+  # ---- The committed archive hash (WBRT020), pre-fetched source only ----
+  # The pre-fetched source checks the archive against build/copilot-runtime/archives.sha256 twice:
+  # an archive already in .cache/copilot-runtime/, and one it has just downloaded. A mismatch must
+  # stop the build before anything is extracted into a project cache.
+  if [ "$SOURCE" = Prefetched ]; then
+    archive_tests
+  fi
 
   # ---- The build requires the guard import (WBRT019) ----
   # A project outside src/ and tests/ that references Core and forgets the import fails its first
