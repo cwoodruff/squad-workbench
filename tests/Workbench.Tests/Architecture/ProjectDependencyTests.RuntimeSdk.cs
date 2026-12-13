@@ -22,11 +22,18 @@ namespace Workbench.Tests.Architecture;
 /// other project's lock file has a direct SDK entry (this catches conditional, imported and
 /// global package references whatever file declares them).</description></item>
 /// <item><description>MSBuild items: no MSBuild file in the repository adds a global
-/// <c>Using</c> of an SDK namespace or compiles a file from outside <c>src/</c>.</description></item>
+/// <c>Using</c> of an SDK namespace or of a name it cannot resolve without evaluating MSBuild,
+/// compiles a file from outside <c>src/</c>, or imports a file the scan does not read. The scan
+/// includes dot-directories, skipping only <c>.git</c> and other checkouts (agent
+/// worktrees).</description></item>
 /// <item><description>Source: no .cs file outside the adapter folder names an SDK namespace,
 /// and the adapter folder holds exactly the adapter namespace.</description></item>
 /// <item><description>Compiled Core: no type outside the adapter namespace names an SDK type in
 /// a signature, attribute, generic constraint, local, catch clause or method body IL.</description></item>
+/// <item><description>Compiled output (ProjectDependencyTests.CompiledOutput.cs): Cli, App and
+/// the test assembly reference no SDK assembly, and Core's compile set, read from its portable
+/// PDB, holds only files under <c>src/Workbench.Core</c>, of which only the adapter folder names
+/// an SDK namespace.</description></item>
 /// </list>
 /// </remarks>
 public sealed partial class ProjectDependencyTests
@@ -91,17 +98,6 @@ public sealed partial class ProjectDependencyTests
             "Only Workbench.Core may depend directly on the runtime SDK packages: " + string.Join(", ", violations));
     }
 
-    [Fact]
-    public void TestAssemblyReferencesNoSdkAssembly()
-    {
-        var violations = typeof(ProjectDependencyTests).Assembly.GetReferencedAssemblies()
-            .Select(reference => reference.Name ?? string.Empty)
-            .Where(IsSdkName)
-            .ToList();
-
-        Assert.Empty(violations);
-    }
-
     // ---- MSBuild items --------------------------------------------------------------------
 
     [Fact]
@@ -112,14 +108,16 @@ public sealed partial class ProjectDependencyTests
         Assert.Contains(CoreProjectFile, files);
         Assert.Contains(RepositoryLayout.PathOf("Directory.Build.props"), files);
 
+        var scanned = files.ToHashSet(StringComparer.Ordinal);
         var violations = files
-            .SelectMany(path => MsBuildItemViolationsIn(XDocument.Load(path), Path.GetDirectoryName(path)!)
+            .SelectMany(path => MsBuildItemViolationsIn(XDocument.Load(path), path, scanned)
                 .Select(found => $"{Path.GetRelativePath(RepositoryLayout.Root, path)}: {found}"))
             .ToList();
 
         Assert.True(
             violations.Count == 0,
-            "MSBuild files add SDK usings or compile files from outside src/: " + string.Join(", ", violations));
+            "MSBuild files add SDK or unresolvable usings, compile files from outside src/ or import unscanned files: "
+            + string.Join(", ", violations));
     }
 
     // ---- Source ---------------------------------------------------------------------------
@@ -259,9 +257,82 @@ public sealed partial class ProjectDependencyTests
     [InlineData("""<Project><ItemGroup><Compile Include="Own.cs;..\..\tests\Workbench.Tests\Leak.cs" /></ItemGroup></Project>""")]
     [InlineData("""<Project><ItemGroup><Compile Include="$(SharedSources)\*.cs" /></ItemGroup></Project>""")]
     [InlineData("""<Project><ItemGroup><Compile Include="/etc/Leak.cs" /></ItemGroup></Project>""")]
+    [InlineData("""<Project><PropertyGroup><RuntimeNs>GitHub.Copilot</RuntimeNs></PropertyGroup><ItemGroup><Using Include="$(RuntimeNs)" /></ItemGroup></Project>""")]
+    [InlineData("""<Project><ItemGroup><Using Include="@(SdkNamespaces)" /></ItemGroup></Project>""")]
+    [InlineData("""<Project><ItemGroup><Using Include="%(Ns.Identity)" /></ItemGroup></Project>""")]
+    [InlineData("""<Project><Import Project="..\..\.build\cli.props" /></Project>""")]
+    [InlineData("""<Project><Import Project="$(SharedBuild)\leak.targets" /></Project>""")]
+    [InlineData("""<Project><Import Project="Build\*.targets" /></Project>""")]
     public void MsBuildScanFlagsSdkUsingsAndOutsideSources(string project)
     {
-        Assert.NotEmpty(MsBuildItemViolationsIn(XDocument.Parse(project), RepositoryLayout.PathOf("src", "Workbench.Core")));
+        Assert.NotEmpty(MsBuildItemViolationsIn(XDocument.Parse(project), CoreProjectFile, new HashSet<string> { CoreProjectFile }));
+    }
+
+    /// <summary>
+    /// A relative <c>Compile Include</c> in an imported file resolves against the importing
+    /// project, not the file, so the scan cannot place it: Kane's m5 put
+    /// <c>../../tests/Leak/OutsideLeak.cs</c> in <c>src/Workbench.Core/Build/extra.targets</c>,
+    /// which reads as inside <c>src/</c> from the file but compiles from <c>tests/</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("""<Project><ItemGroup><Compile Include="../../tests/Leak/OutsideLeak.cs" /></ItemGroup></Project>""")]
+    [InlineData("""<Project><ItemGroup><Compile Include="Extra.cs" /></ItemGroup></Project>""")]
+    public void MsBuildScanFlagsRelativeCompileItemsInImportedFiles(string targets)
+    {
+        var path = RepositoryLayout.PathOf("src", "Workbench.Core", "Build", "extra.targets");
+
+        Assert.NotEmpty(MsBuildItemViolationsIn(XDocument.Parse(targets), path, new HashSet<string> { path }));
+    }
+
+    [Fact]
+    public void MsBuildScanAcceptsImportsOfScannedFiles()
+    {
+        var shared = RepositoryLayout.PathOf("src", "Shared.targets");
+        const string project = """<Project><Import Project="..\Shared.targets" /><Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" /><Import Project="$(MSBuildThisFileDirectory)../Shared.targets" /></Project>""";
+
+        Assert.Empty(MsBuildItemViolationsIn(XDocument.Parse(project), CoreProjectFile, new HashSet<string> { CoreProjectFile, shared }));
+    }
+
+    /// <summary>
+    /// The repository walk reads dot-directories (Kane's m7 imported an SDK <c>Using</c> from
+    /// <c>.build/cli.props</c>) and skips only <c>.git</c>, build output and other checkouts.
+    /// </summary>
+    [Fact]
+    public void MsBuildWalkReadsDotDirectoriesAndSkipsOtherCheckouts()
+    {
+        var root = Directory.CreateTempSubdirectory("wb-msbuild-walk-").FullName;
+        try
+        {
+            string[] expected =
+            [
+                Write(root, "Directory.Build.props"),
+                Write(root, ".build", "cli.props"),
+                Write(root, ".github", "shared.targets"),
+                Write(root, ".claude", "agents.props"),
+                Write(root, "src", "App", "App.csproj"),
+            ];
+
+            Write(root, ".git", "hooks", "x.props");
+            Write(root, ".claude", "worktrees", "agent-1", "Directory.Build.props");
+            Write(root, "vendor", "other-checkout", "Other.csproj");
+            File.WriteAllText(Path.Combine(root, "vendor", "other-checkout", ".git"), "gitdir: elsewhere");
+            Write(root, "src", "App", "obj", "App.csproj.nuget.g.props");
+            Write(root, "src", "App", "bin", "Release", "x.targets");
+
+            Assert.Equal(expected.Order(StringComparer.Ordinal), RepositoryMsBuildFiles(root).Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+
+        static string Write(string root, params string[] segments)
+        {
+            var path = Path.Combine([root, .. segments]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "<Project />");
+            return path;
+        }
     }
 
     [Theory]
@@ -269,7 +340,7 @@ public sealed partial class ProjectDependencyTests
     [InlineData("""<Project><ItemGroup><Compile Include="$(MSBuildThisFileDirectory)Runtime\**\*.cs" /><Compile Remove="..\..\spikes\x.cs" /></ItemGroup></Project>""")]
     public void MsBuildScanAcceptsOrdinaryItems(string project)
     {
-        Assert.Empty(MsBuildItemViolationsIn(XDocument.Parse(project), RepositoryLayout.PathOf("src", "Workbench.Core")));
+        Assert.Empty(MsBuildItemViolationsIn(XDocument.Parse(project), CoreProjectFile, new HashSet<string> { CoreProjectFile }));
     }
 
     [Theory]
@@ -389,12 +460,16 @@ public sealed partial class ProjectDependencyTests
             .Where(path => !IsBuildOutput(path));
 
     /// <summary>
-    /// Every MSBuild file in the repository (project files, .props, .targets, Directory.*),
-    /// skipping build output and dot-directories such as .git and agent worktrees.
+    /// Every MSBuild file under <paramref name="root"/> (the repository by default): project
+    /// files, .props, .targets, Directory.*. Dot-directories are read; skipped are <c>.git</c>,
+    /// <c>.claude/worktrees</c>, any other directory that is its own checkout (it holds a
+    /// <c>.git</c> file or folder, as a worktree or submodule does), and build output.
     /// </summary>
-    private static IEnumerable<string> RepositoryMsBuildFiles()
+    private static IEnumerable<string> RepositoryMsBuildFiles(string? root = null)
     {
-        var pending = new Stack<string>([RepositoryLayout.Root]);
+        root ??= RepositoryLayout.Root;
+        var worktrees = Path.Combine(root, ".claude", "worktrees");
+        var pending = new Stack<string>([root]);
         while (pending.Count > 0)
         {
             var directory = pending.Pop();
@@ -410,7 +485,9 @@ public sealed partial class ProjectDependencyTests
             foreach (var child in Directory.EnumerateDirectories(directory))
             {
                 var name = Path.GetFileName(child);
-                if (!name.StartsWith('.') && name is not ("bin" or "obj" or "node_modules" or "TestResults"))
+                var otherCheckout = string.Equals(child, worktrees, StringComparison.Ordinal)
+                    || File.Exists(Path.Combine(child, ".git")) || Directory.Exists(Path.Combine(child, ".git"));
+                if (!otherCheckout && name is not (".git" or "bin" or "obj" or "node_modules" or "TestResults"))
                 {
                     pending.Push(child);
                 }
@@ -429,17 +506,54 @@ public sealed partial class ProjectDependencyTests
             .Where(IsSdkName);
 
     /// <summary>
-    /// SDK <c>Using</c> items, and <c>Compile Include</c> items that resolve outside <c>src/</c>
-    /// or cannot be resolved without evaluating MSBuild.
+    /// In the MSBuild file at <paramref name="filePath"/>: <c>Using</c> items that name an SDK
+    /// namespace or cannot be resolved without evaluating MSBuild (fail closed on <c>$(</c>,
+    /// <c>@(</c>, <c>%(</c>); <c>Compile Include</c> items that resolve outside <c>src/</c>,
+    /// cannot be resolved, or are relative in a file that is not a project (an imported file's
+    /// relative items resolve against the importing project, which the scan cannot know); and
+    /// <c>Import</c> elements whose file is not in <paramref name="scanned"/>.
     /// </summary>
-    private static List<string> MsBuildItemViolationsIn(XDocument document, string fileDirectory)
+    private static List<string> MsBuildItemViolationsIn(XDocument document, string filePath, HashSet<string> scanned)
     {
-        var violations = Items(document, "Using")
+        var fileDirectory = Path.GetDirectoryName(filePath)!;
+        var isProject = Path.GetExtension(filePath).EndsWith("proj", StringComparison.OrdinalIgnoreCase);
+
+        var violations = new List<string>();
+        foreach (var include in Items(document, "Using")
             .Select(element => (string?)element.Attribute("Include") ?? string.Empty)
-            .SelectMany(include => include.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Where(IsSdkName)
-            .Select(include => $"Using {include}")
-            .ToList();
+            .SelectMany(include => include.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            if (IsSdkName(include))
+            {
+                violations.Add($"Using {include}");
+            }
+            else if (NeedsEvaluation(include))
+            {
+                violations.Add($"Using {include} (cannot be resolved)");
+            }
+        }
+
+        foreach (var import in Items(document, "Import"))
+        {
+            var project = (string?)import.Attribute("Project") ?? string.Empty;
+            if (import.Attribute("Sdk") is not null)
+            {
+                continue;
+            }
+
+            var expanded = ExpandThisFile(project, fileDirectory);
+            if (NeedsEvaluation(expanded) || expanded.IndexOfAny(['*', '?']) >= 0)
+            {
+                violations.Add($"Import {project} (cannot be resolved)");
+                continue;
+            }
+
+            var resolved = Path.GetFullPath(Path.Combine(fileDirectory, expanded));
+            if (!scanned.Contains(resolved))
+            {
+                violations.Add($"Import {project} (a file the scan does not read)");
+            }
+        }
 
         var src = RepositoryLayout.PathOf("src");
         foreach (var include in Items(document, "Compile")
@@ -447,16 +561,23 @@ public sealed partial class ProjectDependencyTests
             .OfType<string>()
             .SelectMany(include => include.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
         {
-            var directory = fileDirectory.TrimEnd('/', '\\') + "/";
-            var expanded = include
-                .Replace("$(MSBuildThisFileDirectory)", directory, StringComparison.OrdinalIgnoreCase)
-                .Replace("$(MSBuildProjectDirectory)", directory, StringComparison.OrdinalIgnoreCase)
-                .Replace('\\', '/');
+            var anchored = include.StartsWith("$(MSBuildThisFileDirectory)", StringComparison.OrdinalIgnoreCase);
+            var expanded = ExpandThisFile(include, fileDirectory);
+            if (isProject)
+            {
+                expanded = expanded.Replace(
+                    "$(MSBuildProjectDirectory)", fileDirectory.TrimEnd('/', '\\') + "/", StringComparison.OrdinalIgnoreCase);
+            }
 
-            if (expanded.Contains("$(", StringComparison.Ordinal) || expanded.Contains("@(", StringComparison.Ordinal)
-                || expanded.Contains("%(", StringComparison.Ordinal))
+            if (NeedsEvaluation(expanded))
             {
                 violations.Add($"Compile {include} (cannot be resolved)");
+                continue;
+            }
+
+            if (!isProject && !anchored && !Path.IsPathRooted(expanded))
+            {
+                violations.Add($"Compile {include} (relative in an imported file)");
                 continue;
             }
 
@@ -472,6 +593,14 @@ public sealed partial class ProjectDependencyTests
 
         return violations;
     }
+
+    private static bool NeedsEvaluation(string value) =>
+        value.Contains("$(", StringComparison.Ordinal) || value.Contains("@(", StringComparison.Ordinal)
+        || value.Contains("%(", StringComparison.Ordinal);
+
+    private static string ExpandThisFile(string value, string fileDirectory) =>
+        value.Replace("$(MSBuildThisFileDirectory)", fileDirectory.TrimEnd('/', '\\') + "/", StringComparison.OrdinalIgnoreCase)
+            .Replace('\\', '/');
 
     /// <summary>Lock file entries of type Direct whose package is an SDK, in any target.</summary>
     private static List<string> DirectSdkEntriesIn(string lockFileJson)
