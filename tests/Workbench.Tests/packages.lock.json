@@ -154,6 +154,12 @@
       "workbench.fakeagent": {
         "type": "Project"
       },
+      "workbench.journalwriter": {
+        "type": "Project",
+        "dependencies": {
+          "Workbench.Core": "[0.1.0-dev, )"
+        }
+      },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
         "requested": "[10.0.14, 10.0.14]",

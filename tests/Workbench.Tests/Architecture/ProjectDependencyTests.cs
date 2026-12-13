@@ -31,6 +31,12 @@ public sealed partial class ProjectDependencyTests
             Directory: "tests",
             ForbiddenProjects: ["Workbench.Core", "Workbench.App", "Workbench.Cli", "Workbench.Tests"],
             ForbiddenPackagePrefixes: ["Avalonia", "GitHub.Copilot", "Squad.Agents"]),
+
+        // WB-022 test support. ProjectDependencyTests.TestSupport.cs also holds it to an allow-list.
+        ["Workbench.JournalWriter"] = new(
+            Directory: "tests",
+            ForbiddenProjects: ["Workbench.App", "Workbench.Cli", "Workbench.Tests"],
+            ForbiddenPackagePrefixes: ["Avalonia", "GitHub.Copilot", "Squad.Agents"]),
     };
 
     public static TheoryData<string> RuledProjects => [.. Rules.Keys];

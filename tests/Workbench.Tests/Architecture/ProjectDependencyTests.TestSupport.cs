@@ -16,9 +16,31 @@ public sealed partial class ProjectDependencyTests
 {
     private const string FakeAgentProjectName = "Workbench.FakeAgent";
 
+    private const string JournalWriterProjectName = "Workbench.JournalWriter";
+
     private static string FakeAgentDirectory => RepositoryLayout.PathOf("tests", FakeAgentProjectName);
 
+    private static string JournalWriterDirectory => RepositoryLayout.PathOf("tests", JournalWriterProjectName);
+
     private static string FakeSupportDirectory => RepositoryLayout.PathOf("tests", "Workbench.Tests", "Fakes");
+
+    /// <summary>
+    /// The WB-022 journal writer runs the product's journal code in a child process, so it may
+    /// reference Workbench.Core and nothing else: no other project and no package.
+    /// </summary>
+    [Fact]
+    public void JournalWriterProjectReferencesOnlyCore()
+    {
+        var project = XDocument.Load(Path.Combine(JournalWriterDirectory, JournalWriterProjectName + ".csproj"));
+
+        string[] referenceItems = ["ProjectReference", "PackageReference", "GlobalPackageReference", "Reference", "FrameworkReference"];
+        var references = project.Descendants()
+            .Where(element => referenceItems.Contains(element.Name.LocalName, StringComparer.Ordinal))
+            .Select(element => $"{element.Name.LocalName} {((string?)element.Attribute("Include"))?.Replace('\\', '/')}")
+            .ToList();
+
+        Assert.Equal(["ProjectReference ../../src/Workbench.Core/Workbench.Core.csproj"], references);
+    }
 
     [Fact]
     public void FakeAgentProjectReferencesNoProjectAndNoPackage()
@@ -72,12 +94,14 @@ public sealed partial class ProjectDependencyTests
     {
         var sources = Directory.EnumerateFiles(FakeSupportDirectory, "*.cs", SearchOption.AllDirectories)
             .Concat(Directory.EnumerateFiles(FakeAgentDirectory, "*.cs", SearchOption.AllDirectories))
+            .Concat(Directory.EnumerateFiles(JournalWriterDirectory, "*.cs", SearchOption.AllDirectories))
             .Where(path => !IsBuildOutput(path))
             .ToList();
 
         // The scan reads the fake runtime and the fake agent, so it cannot pass by reading nothing.
         Assert.Contains(Path.Combine(FakeSupportDirectory, nameof(FakeSessionRuntime) + ".cs"), sources);
         Assert.Contains(Path.Combine(FakeAgentDirectory, "Program.cs"), sources);
+        Assert.Contains(Path.Combine(JournalWriterDirectory, "Program.cs"), sources);
 
         var violations = sources
             .Where(path => SdkNamespaceReference().IsMatch(File.ReadAllText(path)))
