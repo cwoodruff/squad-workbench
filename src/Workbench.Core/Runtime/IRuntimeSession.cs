@@ -1,0 +1,86 @@
+namespace Workbench.Core.Runtime;
+
+/// <summary>
+/// One running agent session, started by <see cref="ISessionRuntime.StartAsync"/> (spec 2.10).
+/// </summary>
+/// <remarks>
+/// What every adapter must guarantee:
+/// <list type="bullet">
+/// <item><description>
+/// <b>Ordering.</b> <see cref="Events"/> yields events in the order the runtime emitted them,
+/// with <see cref="RuntimeEvent.Sequence"/> starting at 1 and increasing by 1, with no gaps.
+/// A <see cref="ToolCallFinished"/> never comes before the <see cref="ToolCallStarted"/> with
+/// the same tool call id, and a <see cref="MemberDispatchFinished"/> never before its
+/// <see cref="MemberDispatchStarted"/>. A <see cref="PermissionRequested"/> is yielded before
+/// the request is put to the broker, and its <see cref="PermissionResolved"/> after the broker
+/// has decided and before the decision is returned to the runtime.
+/// </description></item>
+/// <item><description>
+/// <b>Termination.</b> At most one terminal event (<see cref="SessionCompleted"/> or
+/// <see cref="SessionFailed"/>) is yielded, it is always the last event, and the sequence then
+/// ends. After <see cref="StopAsync"/> or <see cref="IAsyncDisposable.DisposeAsync"/> the
+/// sequence ends without a terminal event; the Sessions module records the session as stopped.
+/// </description></item>
+/// <item><description>
+/// <b>Unknown input.</b> A runtime event the adapter does not map is yielded as
+/// <see cref="UnmappedRuntimeEvent"/>, never as any other type. It never ends the session and
+/// is never treated as an approval or a decision (ADR-0004, <c>EventStream</c>).
+/// </description></item>
+/// <item><description>
+/// <b>Threading.</b> Events are produced on background threads. Members may be called from any
+/// thread.
+/// </description></item>
+/// <item><description>
+/// <b>Untrusted text.</b> Every string in an event comes from the runtime or the model and is
+/// untrusted (SEC-10, SEC-11).
+/// </description></item>
+/// </list>
+/// </remarks>
+public interface IRuntimeSession : IAsyncDisposable
+{
+    /// <summary>
+    /// The runtime's identifier for this session. Every <see cref="Approvals.ApprovalRequest"/>
+    /// the session raises carries it. Several approvals can be pending at once under it.
+    /// </summary>
+    public string SessionId { get; }
+
+    /// <summary>
+    /// The session's events. It may be enumerated once; a second enumeration throws
+    /// <see cref="InvalidOperationException"/>. Events produced before enumeration starts are
+    /// buffered, not dropped.
+    /// </summary>
+    /// <remarks>
+    /// Cancelling the enumeration (for example through <c>WithCancellation</c>) stops the
+    /// enumeration only. It does not stop the session or decide any pending approval.
+    /// </remarks>
+    public IAsyncEnumerable<RuntimeEvent> Events { get; }
+
+    /// <summary>
+    /// Sends user input to the session.
+    /// </summary>
+    /// <param name="input">The text the user typed. Sent as is.</param>
+    /// <param name="ct">Cancels the send only, not the session or the turn it starts.</param>
+    /// <exception cref="NotSupportedException">
+    /// The session is in a turn and <see cref="RuntimeCapabilities.Steering"/> is false.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The session has ended.</exception>
+    public Task SendAsync(string input, CancellationToken ct);
+
+    /// <summary>
+    /// Stops the session: cancels every pending approval it raised (each is denied to the
+    /// runtime, spec 2.9), ends the runtime and every process in <see cref="ProcessIds"/>, then
+    /// ends <see cref="Events"/>. Idempotent.
+    /// </summary>
+    /// <param name="ct">
+    /// Bounds the graceful stop. When it is cancelled, the adapter ends the processes forcibly
+    /// and still returns only once they have ended. It never leaves a process running.
+    /// </param>
+    public Task StopAsync(CancellationToken ct);
+
+    /// <summary>
+    /// The operating system process ids of the runtime and its descendants, for the journal
+    /// and orphan reaping. Empty when <see cref="RuntimeCapabilities.ProcessIds"/> is false: an
+    /// empty collection then means "unknown", not "no processes" (ADR-0004).
+    /// </summary>
+    public IReadOnlyCollection<int> ProcessIds { get; }
+}

@@ -1,0 +1,35 @@
+using Workbench.Core.Approvals;
+
+namespace Workbench.Core.Runtime;
+
+/// <summary>
+/// What <see cref="ISessionRuntime.StartAsync"/> needs to start a session.
+/// </summary>
+/// <remarks>
+/// The approval broker is part of the request, not an optional setting: a session cannot be
+/// started without somewhere to put its permission requests, so no adapter can fall back to a
+/// runtime's default handler (Squad's default approves everything, ADR-0004).
+/// </remarks>
+public sealed record SessionStartRequest
+{
+    /// <summary>The absolute path of the directory the session works in.</summary>
+    public required string WorkingDirectory { get; init; }
+
+    /// <summary>
+    /// The broker every permission request of this session is put to. The adapter never
+    /// decides a request itself.
+    /// </summary>
+    public required IApprovalBroker ApprovalBroker { get; init; }
+
+    /// <summary>
+    /// The agent to request, for example the Squad coordinator, or null for the runtime's
+    /// default.
+    /// </summary>
+    public string? Agent { get; init; }
+
+    /// <summary>
+    /// The model to request, or null for the runtime's default. Must be null when
+    /// <see cref="RuntimeCapabilities.ModelSelection"/> is false.
+    /// </summary>
+    public string? Model { get; init; }
+}

@@ -10,7 +10,7 @@ namespace Workbench.Tests.Architecture;
 /// Each rule is checked in the project file and in the lock file, so a forbidden reference is
 /// caught whether it is direct or transitive. Core is also checked in its compiled assembly.
 /// </summary>
-public sealed class ProjectDependencyTests
+public sealed partial class ProjectDependencyTests
 {
     private const string CoreProjectName = "Workbench.Core";
 
