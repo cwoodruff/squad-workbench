@@ -108,7 +108,9 @@ public sealed record PermissionRequested : RuntimeEvent
 
 /// <summary>
 /// A permission request left the pending state. Yielded after the broker's task completed and
-/// before the decision is returned to the runtime. Every <see cref="PermissionRequested"/> has
+/// before the decision is returned to the runtime. Its <see cref="Outcome"/> is the
+/// <see cref="ApprovalResolution.State"/> the broker returned, or Cancelled when the session
+/// ended, or Denied when the broker's result was not a valid resolution. Every <see cref="PermissionRequested"/> has
 /// exactly one, and it always comes before the terminal event and before the sequence ends after
 /// a stop. The end of a session resolves a pending request only as
 /// <see cref="ApprovalState.Cancelled"/>; <see cref="ApprovalState.Expired"/> comes only from the
