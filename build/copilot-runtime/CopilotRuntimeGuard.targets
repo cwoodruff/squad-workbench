@@ -16,6 +16,15 @@
     before both of its copy targets, so a build that skipped either import reports each missing one
     and stops before anything is downloaded, extracted or copied. Only names of imports are reported, never property values.
   -->
+  <!--
+    Read by CopilotRuntime.targets (WBRT019): a project that is Workbench.Core or references it must
+    import this file, or its build fails there. That catches a new project anywhere in the repository
+    (tools/, benchmarks/, ...) that forgets the import, on its first normal build.
+  -->
+  <ItemGroup>
+    <_WorkbenchCopilotRuntimeGuardImported Include="$(MSBuildThisFileFullPath)" />
+  </ItemGroup>
+
   <Target Name="_WorkbenchCopilotRuntimeGuard"
           BeforeTargets="BeforeBuild;_DownloadCopilotCli;_CopyCopilotCliToOutput;_RegisterCopilotCliForCopy">
     <Error Code="WBRT017" ContinueOnError="ErrorAndContinue" Condition="'@(_WorkbenchDirectoryBuildPropsImported)' == ''"

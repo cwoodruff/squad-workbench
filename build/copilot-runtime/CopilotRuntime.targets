@@ -78,6 +78,22 @@
            Text="Copilot runtime check: _CopilotCliBinaryPath is set before the SDK assigns it, so the SDK would copy that file as its runtime (ADR-0004 requirement 3, WB-024b)." />
   </Target>
 
+  <!--
+    The guard import is required (WBRT019) in Workbench.Core and in every project that references it
+    directly, whichever folder the project is in: CopilotRuntimeGuard.targets adds the item checked
+    here. A project that reaches Core only through another project is checked after Build, in
+    _WorkbenchCopilotVerifyOutput, from its resolved references.
+  -->
+  <Target Name="_WorkbenchCopilotRequireGuard"
+          BeforeTargets="BeforeBuild;_DownloadCopilotCli;_CopyCopilotCliToOutput;_RegisterCopilotCliForCopy">
+    <PropertyGroup>
+      <_WorkbenchCopilotIsCoreOrDirectReference Condition="'$(MSBuildProjectName)' == 'Workbench.Core'">true</_WorkbenchCopilotIsCoreOrDirectReference>
+      <_WorkbenchCopilotIsCoreOrDirectReference Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Workbench.Core'))' != ''">true</_WorkbenchCopilotIsCoreOrDirectReference>
+    </PropertyGroup>
+    <Error Code="WBRT019" Condition="'$(_WorkbenchCopilotIsCoreOrDirectReference)' == 'true' And '@(_WorkbenchCopilotRuntimeGuardImported)' == ''"
+           Text="Copilot runtime check: $(MSBuildProjectName) is Workbench.Core or references it, but its project file does not import build/copilot-runtime/CopilotRuntimeGuard.targets. Add the import with no condition (ADR-0004, WB-024b)." />
+  </Target>
+
   <!-- The cache paths, computed the way SDK 1.0.29's targets compute them (lines 96-101). -->
   <Target Name="_WorkbenchCopilotCachePaths" Condition="'$(_CopilotPlatform)' != ''">
     <PropertyGroup>
@@ -195,8 +211,19 @@
       <_WorkbenchCopilotOutputRid Condition="'$(_WorkbenchCopilotOutputRid)' == ''">$(RuntimeIdentifier)</_WorkbenchCopilotOutputRid>
       <_WorkbenchCopilotOutputRid Condition="'$(_WorkbenchCopilotOutputRid)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</_WorkbenchCopilotOutputRid>
       <_WorkbenchCopilotOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)', 'runtimes', '$(_WorkbenchCopilotOutputRid)', 'native'))</_WorkbenchCopilotOutputDir>
-      <_WorkbenchCopilotExpectRuntime Condition="'$(_CopilotPlatform)' != '' Or Exists('$(_WorkbenchCopilotOutputDir)')">true</_WorkbenchCopilotExpectRuntime>
+      <!--
+        Workbench.Core, or a project whose resolved references (direct or transitive) include it,
+        must always have the runtime in its output (requirement 1), even when the SDK's build
+        targets were never imported (ExcludeRestorePackageImports, ImportProjectExtensionTargets or
+        an empty NuGetPackageRoot leave _CopilotPlatform empty): a missing folder fails (WBRT014).
+      -->
+      <_WorkbenchCopilotReferencesCore Condition="'$(MSBuildProjectName)' == 'Workbench.Core'">true</_WorkbenchCopilotReferencesCore>
+      <_WorkbenchCopilotReferencesCore Condition="'@(ReferencePath->WithMetadataValue('Filename', 'Workbench.Core'))' != ''">true</_WorkbenchCopilotReferencesCore>
+      <_WorkbenchCopilotReferencesCore Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Workbench.Core'))' != ''">true</_WorkbenchCopilotReferencesCore>
+      <_WorkbenchCopilotExpectRuntime Condition="'$(_WorkbenchCopilotReferencesCore)' == 'true' Or '$(_CopilotPlatform)' != '' Or Exists('$(_WorkbenchCopilotOutputDir)')">true</_WorkbenchCopilotExpectRuntime>
     </PropertyGroup>
+    <Error Code="WBRT019" Condition="'$(_WorkbenchCopilotReferencesCore)' == 'true' And '@(_WorkbenchCopilotRuntimeGuardImported)' == ''"
+           Text="Copilot runtime check: $(MSBuildProjectName) references Workbench.Core, but its project file does not import build/copilot-runtime/CopilotRuntimeGuard.targets. Add the import with no condition (ADR-0004, WB-024b)." />
     <WorkbenchVerifyCopilotRuntime Condition="'$(_WorkbenchCopilotExpectRuntime)' == 'true'"
                                    Mode="output"
                                    Manifest="$(_WorkbenchCopilotManifestDirectory)$(_WorkbenchCopilotOutputRid).txt"

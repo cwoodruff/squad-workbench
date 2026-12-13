@@ -106,25 +106,47 @@ else
   fail "workflow scan positive control: $(workflow_violations "$planted")"
 fi
 
-# Every project file under src/ and tests/ imports the guard itself, so no environment variable or
-# global property can remove it (WBRT017, WBRT009). A project that does not import it is a project
-# whose build can skip the checks through ImportDirectoryBuildProps/ImportDirectoryBuildTargets.
-GUARD_IMPORT='<Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />'
-missing_guard() {
-  local file
+# Every project file in the repository imports the guard itself, so no environment variable or
+# global property can remove it (WBRT017, WBRT009); the build also refuses a project that is or
+# references Workbench.Core without it (WBRT019, tested below). The scan covers every *.*proj file
+# except under spikes/: spikes are throwaway programs outside Workbench.sln (spec 2.19) with their own
+# Directory.Build.props, and ADR-0004 lists them as a route the build checks do not cover. XML
+# comments are removed first, so a commented-out import does not count, and the import must have no
+# Condition attribute.
+GUARD_IMPORT_RE='<Import[[:space:]]+Project="\$\(MSBuildThisFileDirectory\)(\.\./)+build/copilot-runtime/CopilotRuntimeGuard\.targets"[[:space:]]*/>'
+project_files() { # project_files <root>: every *.*proj file, except spikes/, bin/, obj/, .git/ and the work directory
+  find "$1" \( -path "$1/spikes" -o -path "$1/.git" -o -path "$WORK" -o -name bin -o -name obj -o -name node_modules \) -prune \
+    -o -type f -name '*.*proj' -print | sort
+}
+missing_guard() { # missing_guard <root> <file...>: prints each file (relative to root) without an active guard import
+  local root=$1 file; shift
   for file in "$@"; do
-    grep -qF -- "$GUARD_IMPORT" "$file" || printf '%s\n' "${file#"$REPO"/}"
+    perl -0pe 's/<!--.*?-->//gs' "$file" | grep -qE -- "$GUARD_IMPORT_RE" || printf '%s\n' "${file#"$root"/}"
   done
 }
-projects=$(find "$REPO/src" "$REPO/tests" -name '*.csproj' -not -path '*/bin/*' -not -path '*/obj/*')
-found=$(missing_guard $projects)
-if [ -n "$projects" ] && [ -z "$found" ]; then pass "every project file under src/ and tests/ imports CopilotRuntimeGuard.targets"; else fail "project files without the guard import: $found"; fi
-planted="$WORK/planted-project"; mkdir -p "$planted"
-printf '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' > "$planted/NoGuard.csproj"
-if [ "$(missing_guard "$planted/NoGuard.csproj" | wc -l | tr -d ' ')" = "1" ]; then
-  pass "guard import scan finds a planted project file without the import (positive control)"
+projects=$(project_files "$REPO")
+found=$(missing_guard "$REPO" $projects)
+if [ -n "$projects" ] && [ -z "$found" ]; then
+  pass "every project file outside spikes/ imports CopilotRuntimeGuard.targets ($(printf '%s\n' "$projects" | wc -l | tr -d ' ') files)"
 else
-  fail "guard import scan positive control"
+  fail "project files without the guard import: $found"
+fi
+planted="$WORK/planted-project"
+mkdir -p "$planted/src/A" "$planted/src/F" "$planted/tools/B" "$planted/tools/C" "$planted/spikes/S" "$planted/src/A/bin" "$planted/benchmarks/D"
+GUARD_LINE='<Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />'
+printf '<Project Sdk="Microsoft.NET.Sdk">\n  <!-- %s -->\n  %s\n</Project>\n' "$GUARD_LINE" "$GUARD_LINE" > "$planted/src/A/A.csproj"
+printf '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' > "$planted/tools/B/B.csproj"
+printf '<Project Sdk="Microsoft.NET.Sdk">\n  <!--\n  %s\n  -->\n</Project>\n' "$GUARD_LINE" > "$planted/tools/C/C.fsproj"
+printf '<Project Sdk="Microsoft.NET.Sdk">\n  <!-- %s -->\n</Project>\n' "$GUARD_LINE" > "$planted/benchmarks/D/D.vbproj"
+printf '<Project Sdk="Microsoft.NET.Sdk">\n  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" Condition="false" />\n</Project>\n' > "$planted/src/F/F.csproj"
+printf '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' > "$planted/spikes/S/S.csproj"
+printf '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' > "$planted/src/A/bin/Copy.csproj"
+expected_missing=$(printf '%s\n' benchmarks/D/D.vbproj src/F/F.csproj tools/B/B.csproj tools/C/C.fsproj)
+found=$(missing_guard "$planted" $(project_files "$planted") | sort)
+if [ "$found" = "$expected_missing" ]; then
+  pass "guard import scan finds planted projects outside src/ and tests/, a commented-out import (one line and multi-line) and a conditional import; accepts an active import next to a commented one; skips spikes/ and bin/ (positive control)"
+else
+  fail "guard import scan positive control: found [$(printf '%s' "$found" | tr '\n' ' ')], expected [$(printf '%s' "$expected_missing" | tr '\n' ' ')]"
 fi
 
 # ---- Work copy ----------------------------------------------------------------------------------
@@ -140,6 +162,26 @@ cp "$CORE_PROJECT" "$WORK/Workbench.Core.csproj.orig"
 (cd "$W" && dotnet restore src/Workbench.Cli/Workbench.Cli.csproj -p:ContinuousIntegrationBuild=true -nologo) > "$LOGS/restore.log" 2>&1 \
   || { cat "$LOGS/restore.log"; say "restore failed"; exit 2; }
 
+# Two projects outside src/ and tests/ for the WBRT019 tests: Workbench.Probe references Core
+# directly, Workbench.Probe2 reaches it only through Workbench.Probe.
+PROBE_PROJECT=tools/Workbench.Probe/Workbench.Probe.csproj
+PROBE2_PROJECT=tools/Workbench.Probe2/Workbench.Probe2.csproj
+PROBE_NATIVE="$W/tools/Workbench.Probe/bin/Release/net10.0/runtimes/$RID/native"
+PROBE2_NATIVE="$W/tools/Workbench.Probe2/bin/Release/net10.0/runtimes/$RID/native"
+write_probe() { # write_probe <project path> <project reference> <guard|no-guard>
+  mkdir -p "$(dirname "$W/$1")"
+  {
+    printf '<Project Sdk="Microsoft.NET.Sdk">\n'
+    printf '  <ItemGroup>\n    <ProjectReference Include="%s" />\n  </ItemGroup>\n' "$2"
+    [ "$3" = guard ] && printf '  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />\n'
+    printf '</Project>\n'
+  } > "$W/$1"
+}
+write_probe "$PROBE_PROJECT" ../../src/Workbench.Core/Workbench.Core.csproj no-guard
+write_probe "$PROBE2_PROJECT" ../Workbench.Probe/Workbench.Probe.csproj no-guard
+(cd "$W" && dotnet restore "$PROBE2_PROJECT" -nologo) > "$LOGS/restore-probes.log" 2>&1 \
+  || { cat "$LOGS/restore-probes.log"; say "restore of the probe projects failed"; exit 2; }
+
 SOURCE=Prefetched
 LAST_LOG=""
 
@@ -150,7 +192,7 @@ build() {
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
   [ $# -gt 0 ] && shift
   LAST_LOG="$LOGS/$SOURCE-$name.log"
-  (cd "$W" && env ${envs[@]+"${envs[@]}"} dotnet build src/Workbench.Cli/Workbench.Cli.csproj -c Release --no-restore -nologo -v:m -nodeReuse:false \
+  (cd "$W" && env ${envs[@]+"${envs[@]}"} dotnet build "${BUILD_PROJECT:-src/Workbench.Cli/Workbench.Cli.csproj}" -c Release --no-restore -nologo -v:m -nodeReuse:false \
      -p:WorkbenchCopilotRuntimeSource="$SOURCE" "$@") > "$LAST_LOG" 2>&1
 }
 
@@ -288,6 +330,36 @@ for SOURCE in $SOURCES; do
 
   expect_pass "control after the refusal cases" build control-after-refusals --
 
+  # ---- Requirement 1: a build that copies no runtime fails ----
+  # Each of these inputs keeps the SDK's build targets from being imported, so the SDK copies nothing
+  # and _CopilotPlatform is empty. They are build-environment routes, out of scope for the build
+  # checks (ADR-0004; the adapter's launch-time check in WB-024 covers them), but the output check
+  # must still run in every project that is or references Workbench.Core: with no runtime in the
+  # output it fails (WBRT014), and with an earlier output it still checks that output (WBRT011).
+  mkdir -p "$WORK/empty-nuget-root"
+  NO_SDK_ROUTES=(
+    "env:ExcludeRestorePackageImports=true"
+    "global:-p:ExcludeRestorePackageImports=true"
+    "env:ImportProjectExtensionTargets=false"
+    "global:-p:ImportProjectExtensionTargets=false"
+    "env:NuGetPackageRoot=$(native_path "$WORK/empty-nuget-root")/"
+  )
+  for route in "${NO_SDK_ROUTES[@]}"; do
+    kind=${route%%:*}; value=${route#*:}; name=${value%%=*}; name=${name#-p:}
+    if [ "$kind" = env ]; then args=("$value" --); else args=(-- "$value"); fi
+    rm -rf "$CORE_NATIVE" "$CLI_NATIVE"
+    expect_fail "$kind $name: a build that copies no runtime fails" 'WBRT014' 'Workbench\.Core' -- build "no-sdk-$kind-$name" "${args[@]}"
+    check "$kind $name: no runtime in either output" none_exist "$CORE_NATIVE" "$CLI_NATIVE"
+    expect_pass "$kind $name: the same build without it copies and verifies the runtime (control)" build "no-sdk-$kind-$name-control" --
+    check "$kind $name control: Workbench.Cli output has $ENTRY matching the manifest" [ "$(sha "$CLI_NATIVE/$ENTRY")" = "$(manifest_hash "$ENTRY")" ]
+    # With an earlier, verified output in place, the route's build still checks it (WBRT011 comes only
+    # from the output check). IncrementalClean removes the runtime files the earlier build wrote, since
+    # this build did not write them, so the check reports them missing.
+    expect_fail "$kind $name: the output check still runs on an earlier output" 'WBRT011' 'Copilot runtime check \(output\) failed for Workbench\.Core' 'missing: ' -- \
+      build "no-sdk-$kind-$name-earlier-output" "${args[@]}"
+  done
+  expect_pass "control after the no-runtime routes" build control-after-no-sdk --
+
   # Release build (requirement 4): every build here is -c Release, and the Prefetched source is the
   # release path. CopilotCliBinaryPath as a global property, even set to the very path that path
   # computes, is refused. Its control is the clean Release build above.
@@ -329,6 +401,23 @@ for SOURCE in $SOURCES; do
   expect_fail "extra file in Workbench.Cli bin/" 'WBRT011' 'Workbench\.Cli' 'extra: extra-injected.dylib' -- build bin-extra --
   rm -f "$CLI_NATIVE/extra-injected.dylib"
   expect_pass "extra bin file removed (control)" build bin-extra-control --
+
+  # ---- The build requires the guard import (WBRT019) ----
+  # A project outside src/ and tests/ that references Core and forgets the import fails its first
+  # normal build, before Core is built or anything is copied into its output.
+  write_probe "$PROBE_PROJECT" ../../src/Workbench.Core/Workbench.Core.csproj no-guard
+  write_probe "$PROBE2_PROJECT" ../Workbench.Probe/Workbench.Probe.csproj no-guard
+  rm -rf "$W/tools/Workbench.Probe/bin" "$W/tools/Workbench.Probe2/bin"
+  BUILD_PROJECT=$PROBE_PROJECT expect_fail "tools/ project referencing Core without the guard import" 'WBRT019' 'Workbench\.Probe' -- build probe-no-guard --
+  check "tools/ project without the guard: nothing copied into its output" [ ! -e "$PROBE_NATIVE" ]
+  write_probe "$PROBE_PROJECT" ../../src/Workbench.Core/Workbench.Core.csproj guard
+  BUILD_PROJECT=$PROBE_PROJECT expect_pass "the same tools/ project with the guard import (control)" build probe-guard --
+  check "tools/ project with the guard: its output has $ENTRY matching the manifest" [ "$(sha "$PROBE_NATIVE/$ENTRY")" = "$(manifest_hash "$ENTRY")" ]
+  # Reaching Core only through another project: caught by the check after Build.
+  BUILD_PROJECT=$PROBE2_PROJECT expect_fail "tools/ project referencing Core only through another project, without the guard import" 'WBRT019' 'Workbench\.Probe2' -- build probe2-no-guard --
+  write_probe "$PROBE2_PROJECT" ../Workbench.Probe/Workbench.Probe.csproj guard
+  BUILD_PROJECT=$PROBE2_PROJECT expect_pass "the same transitive project with the guard import (control)" build probe2-guard --
+  check "transitive project with the guard: its output has $ENTRY matching the manifest" [ "$(sha "$PROBE2_NATIVE/$ENTRY")" = "$(manifest_hash "$ENTRY")" ]
 
 done
 
