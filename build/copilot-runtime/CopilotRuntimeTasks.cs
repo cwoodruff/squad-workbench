@@ -260,15 +260,6 @@ public sealed class WorkbenchVerifyCopilotRuntime : Task
     /// <summary>Output mode: the runtimes/&lt;rid&gt;/native directory.</summary>
     public string OutputDirectory { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Output mode: the project's ReferenceCopyLocalPaths. Native assets of other packages that
-    /// NuGet places in the same directory are allowed only if they match their package file.
-    /// </summary>
-    public ITaskItem[] OtherNativeAssets { get; set; } = Array.Empty<ITaskItem>();
-
-    /// <summary>Output mode: the directory prefix, runtimes/&lt;rid&gt;/native/.</summary>
-    public string NativeSubDirectory { get; set; } = string.Empty;
-
     public override bool Execute()
     {
         if (!File.Exists(Manifest))
@@ -339,35 +330,6 @@ public sealed class WorkbenchVerifyCopilotRuntime : Task
                 }
 
                 actual[key] = file;
-            }
-
-            var prefix = Normalize(NativeSubDirectory).TrimEnd('/') + "/";
-            foreach (var asset in OtherNativeAssets)
-            {
-                var destination = Normalize(asset.GetMetadata("DestinationSubDirectory"));
-                if (!destination.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var relative = destination.Substring(prefix.Length) + Path.GetFileName(asset.ItemSpec);
-                if (expected.ContainsKey(relative))
-                {
-                    problems.Add($"conflict: {relative} (another package places a file the runtime manifest lists)");
-                    continue;
-                }
-
-                if (!actual.TryGetValue(relative, out var placed))
-                {
-                    continue;
-                }
-
-                if (!string.Equals(WorkbenchFetchCopilotArchive.Sha256Of(placed), WorkbenchFetchCopilotArchive.Sha256Of(asset.GetMetadata("FullPath")), StringComparison.Ordinal))
-                {
-                    problems.Add($"changed: {relative} (differs from its package file)");
-                }
-
-                actual.Remove(relative);
             }
         }
 

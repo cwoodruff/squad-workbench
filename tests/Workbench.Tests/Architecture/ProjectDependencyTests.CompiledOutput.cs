@@ -323,7 +323,7 @@ public sealed partial class ProjectDependencyTests
     /// (<see cref="SourceGeneratorFixtureJsonContext"/>) and the logging generator
     /// (<see cref="SourceGeneratorFixtureLog"/>, from Logging.Abstractions, which reaches this
     /// project through Core). Their documents are in the PDB under
-    /// <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/&lt;assembly&gt;/&lt;type&gt;/</c>, embedded, with text
+    /// <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;/&lt;rid&gt;/&lt;assembly&gt;/&lt;type&gt;/</c>, embedded, with text
     /// that matches the recorded SHA-256. Moved under Core's folder, the guard admits them.
     /// </summary>
     [Fact]
@@ -344,18 +344,32 @@ public sealed partial class ProjectDependencyTests
             var generated = documents
                 .Where(document => IsUnder(document.Path, testsDirectory))
                 .Where(document => Path.GetRelativePath(testsDirectory, document.Path).Split(Path.DirectorySeparatorChar) is
-                    ["obj", _, _, var segment3, var segment4, _] && segment3 == assembly && segment4 == type)
+                    ["obj", _, _, var rid, var segment4, var segment5, _] && rid == BuildLayout.RuntimeIdentifier && segment4 == assembly && segment5 == type)
                 .ToList();
 
             Assert.True(generated.Count > 0, $"No {assembly} document in {TestsAssemblyName}.pdb: the generator path shape changed.");
             Assert.All(generated, document => Assert.Null(document.Problem));
 
             var relocated = generated
-                .Select(document => document with { Path = Path.Combine(CoreDirectory, Path.GetRelativePath(testsDirectory, document.Path)) })
+                .Select(document => document with { Path = OnCore(testsDirectory, document.Path) })
                 .ToList();
 
             Assert.Empty(CompileSetViolations(relocated, CoreDirectory, AdapterFolder));
         }
+    }
+
+    /// <summary>
+    /// A document of the test project's build, as the same document would be in Core's: Core is not
+    /// RID-specific, so the one <c>&lt;rid&gt;</c> segment after <c>obj/&lt;Configuration&gt;/&lt;tfm&gt;</c>
+    /// is dropped, after checking that it is this build's.
+    /// </summary>
+    private static string OnCore(string testsDirectory, string path)
+    {
+        var segments = Path.GetRelativePath(testsDirectory, path).Split(Path.DirectorySeparatorChar);
+        Assert.True(
+            segments is ["obj", _, _, _, _, ..] && segments[3] == BuildLayout.RuntimeIdentifier,
+            $"{path}: not under obj/<configuration>/<tfm>/{BuildLayout.RuntimeIdentifier}.");
+        return Path.Combine(CoreDirectory, Path.Combine([.. segments[..3], .. segments[4..]]));
     }
 
     /// <summary>
@@ -414,7 +428,7 @@ public sealed partial class ProjectDependencyTests
             Assert.Equal("text differs from what was compiled", changed.Problem);
 
             var testsDirectory = RepositoryLayout.PathOf("tests", TestsAssemblyName);
-            var relocated = changed with { Path = Path.Combine(CoreDirectory, Path.GetRelativePath(testsDirectory, path)) };
+            var relocated = changed with { Path = OnCore(testsDirectory, path) };
             Assert.Equal(
                 [$"{relocated.Path}: text differs from what was compiled"],
                 CompileSetViolations([relocated], CoreDirectory, AdapterFolder));
@@ -469,21 +483,21 @@ public sealed partial class ProjectDependencyTests
 
     /// <summary>
     /// The built assembly for <paramref name="assemblyName"/> in the configuration and target
-    /// framework this test assembly was built for (<c>bin/&lt;Configuration&gt;/&lt;tfm&gt;</c>).
+    /// framework this test assembly was built for (<c>bin/&lt;Configuration&gt;/&lt;tfm&gt;</c>, plus <c>/&lt;rid&gt;</c> for App and Cli).
     /// </summary>
     private static string BuiltAssemblyPath(string assemblyName) =>
         assemblyName == TestsAssemblyName
             ? Path.Combine(TestsOutputDirectory, assemblyName + ".dll")
-            : RepositoryLayout.PathOf("src", assemblyName, "bin", BuildConfiguration, BuildTargetFramework, assemblyName + ".dll");
+            : Path.Combine(BuildLayout.ProductOutputDirectory(assemblyName), assemblyName + ".dll");
 
-    /// <summary>This test assembly's output folder, <c>bin/&lt;Configuration&gt;/&lt;tfm&gt;</c>.</summary>
+    /// <summary>This test assembly's output folder, <c>bin/&lt;Configuration&gt;/&lt;tfm&gt;/&lt;rid&gt;</c>.</summary>
     private static string TestsOutputDirectory => Path.GetDirectoryName(typeof(ProjectDependencyTests).Assembly.Location)!;
 
-    /// <summary>The configuration this test assembly was built for, read from its output path.</summary>
-    private static string BuildConfiguration => Path.GetFileName(Path.GetDirectoryName(TestsOutputDirectory)!);
+    /// <summary>The configuration this test assembly was built for, from its build metadata.</summary>
+    private static string BuildConfiguration => BuildLayout.Configuration;
 
-    /// <summary>The target framework this test assembly was built for, read from its output path.</summary>
-    private static string BuildTargetFramework => Path.GetFileName(TestsOutputDirectory);
+    /// <summary>The target framework this test assembly was built for, from its build metadata.</summary>
+    private static string BuildTargetFramework => BuildLayout.TargetFramework;
 
     /// <summary>Fails when a source or project file of the project is newer than its built assembly.</summary>
     private static void AssertBuiltAfterSources(string assemblyPath, string projectDirectory)

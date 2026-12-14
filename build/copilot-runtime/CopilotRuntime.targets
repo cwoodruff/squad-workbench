@@ -96,6 +96,18 @@
            Text="Copilot runtime check: $(MSBuildProjectName) is Workbench.Core or references it, but its project file does not import build/copilot-runtime/CopilotRuntimeGuard.targets. Add the import with no condition (ADR-0004, WB-024b)." />
   </Target>
 
+  <!--
+    RID-specific build (WBRT031): a project that references Workbench.Core directly must import
+    build/copilot-runtime/RidSpecific.props, which sets the four supported RuntimeIdentifiers and a
+    RuntimeIdentifier, so the runtime-only folder holds. The item is checked, not the properties, as
+    for the guard import. A project that reaches Core through another project is checked in
+    _WorkbenchCopilotVerifyOutput.
+  -->
+  <Target Name="_WorkbenchCopilotRequireRid" BeforeTargets="BeforeBuild;_DownloadCopilotCli">
+    <Error Code="WBRT031" Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Workbench.Core'))' != '' And ('@(_WorkbenchCopilotRidSpecificImported)' == '' Or '$(RuntimeIdentifier)' == '')"
+           Text="Copilot runtime check: $(MSBuildProjectName) references Workbench.Core, but its project file does not import build/copilot-runtime/RidSpecific.props, or has no RuntimeIdentifier. Without one, other packages' native files share runtimes/&lt;rid&gt;/native/ with the runtime (ADR-0004 requirement 2, WB-024b)." />
+  </Target>
+
   <!-- The cache paths, computed the way SDK 1.0.29's targets compute them (lines 96-101). -->
   <Target Name="_WorkbenchCopilotCachePaths" Condition="'$(_CopilotPlatform)' != ''">
     <PropertyGroup>
@@ -227,13 +239,14 @@
     </PropertyGroup>
     <Error Code="WBRT019" Condition="'$(_WorkbenchCopilotReferencesCore)' == 'true' And '@(_WorkbenchCopilotRuntimeGuardImported)' == ''"
            Text="Copilot runtime check: $(MSBuildProjectName) references Workbench.Core, but its project file does not import build/copilot-runtime/CopilotRuntimeGuard.targets. Add the import with no condition (ADR-0004, WB-024b)." />
+    <!-- The same RID check as _WorkbenchCopilotRequireRid, for projects that reach Core through another project. -->
+    <Error Code="WBRT031" Condition="'$(_WorkbenchCopilotReferencesCore)' == 'true' And '$(MSBuildProjectName)' != 'Workbench.Core' And ('@(_WorkbenchCopilotRidSpecificImported)' == '' Or '$(RuntimeIdentifier)' == '')"
+           Text="Copilot runtime check: $(MSBuildProjectName) references Workbench.Core, but its project file does not import build/copilot-runtime/RidSpecific.props, or has no RuntimeIdentifier. Without one, other packages' native files share runtimes/&lt;rid&gt;/native/ with the runtime (ADR-0004 requirement 2, WB-024b)." />
     <WorkbenchVerifyCopilotRuntime Condition="'$(_WorkbenchCopilotExpectRuntime)' == 'true'"
                                    Mode="output"
                                    Manifest="$(_WorkbenchCopilotManifestDirectory)$(_WorkbenchCopilotOutputRid).txt"
                                    Location="$(MSBuildProjectName) $(_WorkbenchCopilotOutputDir)"
-                                   OutputDirectory="$(_WorkbenchCopilotOutputDir)"
-                                   NativeSubDirectory="runtimes/$(_WorkbenchCopilotOutputRid)/native/"
-                                   OtherNativeAssets="@(ReferenceCopyLocalPaths)" />
+                                   OutputDirectory="$(_WorkbenchCopilotOutputDir)" />
   </Target>
 
   <!--

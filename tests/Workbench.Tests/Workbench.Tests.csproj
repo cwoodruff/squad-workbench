@@ -13,6 +13,25 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
 
+  <!--
+    The build this assembly is for, read by BuildLayout (WB-024b). The output folder is
+    bin/<Configuration>/<tfm>/<rid>, so the tests cannot derive these from their own path.
+  -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Workbench.BuildConfiguration</_Parameter1>
+      <_Parameter2>$(Configuration)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Workbench.BuildTargetFramework</_Parameter1>
+      <_Parameter2>$(TargetFramework)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Workbench.BuildRuntimeIdentifier</_Parameter1>
+      <_Parameter2>$(RuntimeIdentifier)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
@@ -37,6 +56,9 @@
   <ItemGroup>
     <None Update="Fakes\Scenarios\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- RID-specific build, so runtimes/<rid>/native/ holds only the Copilot runtime (WB-024b, ADR-0004). -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/RidSpecific.props" />
 
   <!--
     Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,

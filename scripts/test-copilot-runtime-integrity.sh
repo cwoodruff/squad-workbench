@@ -58,9 +58,9 @@ esac
 
 MANIFEST="$REPO/build/copilot-runtime/manifests/$RID.txt"
 CORE_CACHE="$W/src/Workbench.Core/obj/Release/net10.0/copilot-cli/$VERSION/$PLATFORM"
-CLI_CACHE="$W/src/Workbench.Cli/obj/Release/net10.0/copilot-cli/$VERSION/$PLATFORM"
+CLI_CACHE="$W/src/Workbench.Cli/obj/Release/net10.0/$RID/copilot-cli/$VERSION/$PLATFORM"   # Cli is RID-specific; Core is not
 CORE_NATIVE="$W/src/Workbench.Core/bin/Release/net10.0/runtimes/$RID/native"
-CLI_NATIVE="$W/src/Workbench.Cli/bin/Release/net10.0/runtimes/$RID/native"
+CLI_NATIVE="$W/src/Workbench.Cli/bin/Release/net10.0/$RID/runtimes/$RID/native"
 CORE_PROJECT="$W/src/Workbench.Core/Workbench.Core.csproj"
 PROBE=copilot-sdk/index.js          # a root asset on every platform
 ENTRY=${WRAPPER%-runtime*}${WRAPPER##*-runtime}   # copilot or copilot.exe, the SDK's entry point alias
@@ -166,21 +166,25 @@ cp "$CORE_PROJECT" "$WORK/Workbench.Core.csproj.orig"
 # directly, Workbench.Probe2 reaches it only through Workbench.Probe.
 PROBE_PROJECT=tools/Workbench.Probe/Workbench.Probe.csproj
 PROBE2_PROJECT=tools/Workbench.Probe2/Workbench.Probe2.csproj
-PROBE_NATIVE="$W/tools/Workbench.Probe/bin/Release/net10.0/runtimes/$RID/native"
-PROBE2_NATIVE="$W/tools/Workbench.Probe2/bin/Release/net10.0/runtimes/$RID/native"
-write_probe() { # write_probe <project path> <project reference> <guard|no-guard>
+PROBE_NATIVE="$W/tools/Workbench.Probe/bin/Release/net10.0/$RID/runtimes/$RID/native"
+PROBE2_NATIVE="$W/tools/Workbench.Probe2/bin/Release/net10.0/$RID/runtimes/$RID/native"
+write_probe() { # write_probe <project path> <project reference> <guard|no-guard> [rid|no-rid, default rid]
   mkdir -p "$(dirname "$W/$1")"
   {
     printf '<Project Sdk="Microsoft.NET.Sdk">\n'
     printf '  <ItemGroup>\n    <ProjectReference Include="%s" />\n  </ItemGroup>\n' "$2"
+    [ "${4:-rid}" = rid ] && printf '  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/RidSpecific.props" />\n'
     [ "$3" = guard ] && printf '  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />\n'
     printf '</Project>\n'
   } > "$W/$1"
 }
 write_probe "$PROBE_PROJECT" ../../src/Workbench.Core/Workbench.Core.csproj no-guard
 write_probe "$PROBE2_PROJECT" ../Workbench.Probe/Workbench.Probe.csproj no-guard
-(cd "$W" && dotnet restore "$PROBE2_PROJECT" -nologo) > "$LOGS/restore-probes.log" 2>&1 \
-  || { cat "$LOGS/restore-probes.log"; say "restore of the probe projects failed"; exit 2; }
+restore_probes() {
+  (cd "$W" && dotnet restore "$PROBE2_PROJECT" -nologo) > "$LOGS/restore-probes.log" 2>&1 \
+    || { cat "$LOGS/restore-probes.log"; say "restore of the probe projects failed"; exit 2; }
+}
+restore_probes
 
 SOURCE=Prefetched
 LAST_LOG=""
@@ -579,6 +583,24 @@ for SOURCE in $SOURCES; do
   write_probe "$PROBE2_PROJECT" ../Workbench.Probe/Workbench.Probe.csproj guard
   BUILD_PROJECT=$PROBE2_PROJECT expect_pass "the same transitive project with the guard import (control)" build probe2-guard --
   check "transitive project with the guard: its output has $ENTRY matching the manifest" [ "$(sha "$PROBE2_NATIVE/$ENTRY")" = "$(manifest_hash "$ENTRY")" ]
+
+  # ---- The build requires the RID-specific import (WBRT031) ----
+  # A project that references Core without RidSpecific.props would share runtimes/<rid>/native/ with
+  # other packages' natives on Linux and Windows. Both the direct and the transitive project fail.
+  write_probe "$PROBE_PROJECT" ../../src/Workbench.Core/Workbench.Core.csproj guard no-rid
+  write_probe "$PROBE2_PROJECT" ../Workbench.Probe/Workbench.Probe.csproj guard no-rid
+  restore_probes
+  rm -rf "$W/tools/Workbench.Probe/bin" "$W/tools/Workbench.Probe2/bin"
+  BUILD_PROJECT=$PROBE_PROJECT expect_fail "tools/ project referencing Core without the RID-specific import" 'WBRT031' 'Workbench\.Probe' -- build probe-no-rid --
+  check "tools/ project without the RID import: nothing copied into its output" [ ! -d "$W/tools/Workbench.Probe/bin" ]
+  write_probe "$PROBE_PROJECT" ../../src/Workbench.Core/Workbench.Core.csproj guard rid
+  restore_probes
+  BUILD_PROJECT=$PROBE_PROJECT expect_pass "the same tools/ project with the RID-specific import (control)" build probe-rid --
+  BUILD_PROJECT=$PROBE2_PROJECT expect_fail "tools/ project referencing Core only through another project, without the RID-specific import" 'WBRT031' 'Workbench\.Probe2' -- build probe2-no-rid --
+  write_probe "$PROBE2_PROJECT" ../Workbench.Probe/Workbench.Probe.csproj guard rid
+  restore_probes
+  BUILD_PROJECT=$PROBE2_PROJECT expect_pass "the same transitive project with the RID-specific import (control)" build probe2-rid --
+  check "RID-specific project: the runtime folder holds only the manifest (no Skia, no other package)" [ "$(find "$PROBE2_NATIVE" -type f | wc -l | tr -d ' ')" = "$(grep -c '^sha' "$MANIFEST" | tr -d ' ')" ]
 
 done
 

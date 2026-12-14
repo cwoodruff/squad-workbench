@@ -378,16 +378,12 @@ public sealed class NoListenerTests
     }
 
     /// <summary>
-    /// The product assembly in the configuration and target framework this test assembly was
-    /// built for (<c>src/&lt;name&gt;/bin/&lt;Configuration&gt;/&lt;tfm&gt;</c>).
+    /// The product assembly in the configuration, target framework and runtime identifier this test
+    /// assembly was built for (<c>src/&lt;name&gt;/bin/&lt;Configuration&gt;/&lt;tfm&gt;</c>, plus
+    /// <c>/&lt;rid&gt;</c> for App and Cli: Core is not RID-specific).
     /// </summary>
-    private static string ProductAssemblyPath(string assemblyName)
-    {
-        var testsOutput = Path.GetDirectoryName(typeof(NoListenerTests).Assembly.Location)!;
-        var targetFramework = Path.GetFileName(testsOutput);
-        var configuration = Path.GetFileName(Path.GetDirectoryName(testsOutput)!);
-        return RepositoryLayout.PathOf("src", assemblyName, "bin", configuration, targetFramework, assemblyName + ".dll");
-    }
+    private static string ProductAssemblyPath(string assemblyName) =>
+        Path.Combine(BuildLayout.ProductOutputDirectory(assemblyName), assemblyName + ".dll");
 
     /// <summary>
     /// The scan's positive control. It is compiled into this test assembly so its references are
