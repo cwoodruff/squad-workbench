@@ -74,12 +74,11 @@ public sealed class CopilotSessionRuntime : ISessionRuntime
 
         // ADR-0004 requirement 2: verify the folder the SDK starts from, before every start.
         var executable = _check.Verify();
-        var before = RuntimeProcessDiscovery.Snapshot(executable);
 
         var session = new CopilotRuntimeSession(request, _loggers.CreateLogger<CopilotRuntimeSession>(), _time);
         try
         {
-            await session.OpenAsync(_loggers, _environmentNames, executable, before, ProcessDiscoveryWait, ct).ConfigureAwait(false);
+            await session.OpenAsync(_loggers, _environmentNames, executable, ProcessDiscoveryWait, ct).ConfigureAwait(false);
             return session;
         }
         catch
@@ -130,7 +129,6 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         ILoggerFactory loggers,
         Func<IEnumerable<string>>? environmentNames,
         string executable,
-        IReadOnlySet<int> before,
         TimeSpan discoveryWait,
         CancellationToken ct)
     {
@@ -150,8 +148,11 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
             throw new RuntimeStartException("The Copilot runtime was not started: the launch check did not run.");
         }
 
-        _session = await _agent.CreateSessionAsync(ct).ConfigureAwait(false);
-        _processIds = await RuntimeProcessDiscovery.WaitForNewAsync(executable, before, discoveryWait, ct).ConfigureAwait(false);
+        _processIds = await RuntimeProcessDiscovery.StartAndClaimAsync(
+            () => RuntimeProcessDiscovery.Snapshot(executable),
+            async () => _session = await _agent.CreateSessionAsync(ct).ConfigureAwait(false),
+            discoveryWait,
+            ct).ConfigureAwait(false);
         if (_processIds.Count == 0)
         {
             throw new RuntimeStartException("The Copilot runtime started but its process id could not be found; refusing to run a session that could not be stopped.");

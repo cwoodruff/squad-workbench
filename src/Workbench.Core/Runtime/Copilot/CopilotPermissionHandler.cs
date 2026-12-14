@@ -68,6 +68,13 @@ internal sealed class CopilotPermissionHandler
             return PermissionDecision.Reject(RejectFeedback);
         }
 
+        // The user must approve the whole action: a field that decides what runs is never cut.
+        // An over-long one is rejected without asking (SEC-01/SEC-02).
+        if (ExceedsLimit(request))
+        {
+            return PermissionDecision.Reject(RejectFeedback);
+        }
+
         var kind = PermissionKinds.FromWireName(request.Kind);
         var id = ApprovalId.New();
         var toolCallId = ToolCallIdOf(request);
@@ -152,6 +159,18 @@ internal sealed class CopilotPermissionHandler
         _ => kind.ToString(),
     };
 
+    private static bool ExceedsLimit(PermissionRequest request) => request switch
+    {
+        PermissionRequestShell s => Over(s.FullCommandText) || s.PossiblePaths.Any(Over) || s.PossibleUrls.Any(u => Over(u.Url)),
+        PermissionRequestUrl u => Over(u.Url),
+        PermissionRequestRead r => Over(r.Path),
+        PermissionRequestWrite w => Over(w.FileName),
+        PermissionRequestMcp m => Over(m.ServerName) || Over(m.ToolName),
+        _ => false,
+    };
+
+    private static bool Over(string? text) => text is not null && text.Length > MaxTextLength;
+
     private static string? TargetOf(PermissionRequest request) => request switch
     {
         PermissionRequestShell s => Bound(s.FullCommandText),
@@ -177,7 +196,7 @@ internal sealed class CopilotPermissionHandler
         _ => [],
     };
 
-    /// <summary>Request text is shown to the user as is (never redacted: a redacted command is not the command approved), but bounded.</summary>
+    /// <summary>Display-only text (titles). Never used for the command, URL or paths: those are rejected when over the limit, not cut.</summary>
     private static string Bound(string? text) =>
         text is null ? string.Empty : text.Length > MaxTextLength ? text[..MaxTextLength] : text;
 }

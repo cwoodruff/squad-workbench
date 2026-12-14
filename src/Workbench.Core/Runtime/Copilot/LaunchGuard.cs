@@ -105,13 +105,19 @@ internal static class LaunchGuard
             return found;
         }
 
+        // The SDK may carry several flags in one escaped string, so each argument is also split on
+        // whitespace and stripped of quotes and backslashes before its flag name is compared.
         foreach (var arg in args)
         {
-            var name = arg is null ? string.Empty : arg.Split('=', 2)[0];
-            var flag = PermissionOpeningFlags.FirstOrDefault(f => string.Equals(f, name, StringComparison.OrdinalIgnoreCase));
-            if (flag is not null && !found.Contains(flag))
+            var tokens = (arg ?? string.Empty).Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+            foreach (var token in tokens)
             {
-                found.Add(flag);
+                var name = token.Trim('"', '\'', '\\').Split('=', 2)[0].Trim('"', '\'', '\\');
+                var flag = PermissionOpeningFlags.FirstOrDefault(f => string.Equals(f, name, StringComparison.OrdinalIgnoreCase));
+                if (flag is not null && !found.Contains(flag))
+                {
+                    found.Add(flag);
+                }
             }
         }
 

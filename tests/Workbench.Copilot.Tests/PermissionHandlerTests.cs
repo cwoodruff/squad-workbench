@@ -212,4 +212,48 @@ public sealed class PermissionHandlerTests
             Assert.True(decision is PermissionDecisionApproveOnce or PermissionDecisionReject, decision.GetType().Name);
         }
     }
+
+    [Fact]
+    public async Task ACommandOverTheLimitIsRejectedWithoutAskingEvenIfTheDangerousPartIsPastIt()
+    {
+        var harness = new Harness();
+        var broker = new Broker((_, _) => Task.FromResult(ApprovalResolution.Allowed));
+        var padded = "echo " + new string(' ', 2100) + "; rm -rf ~";
+
+        var decision = await Run(Handler(broker, harness), Shell(padded));
+
+        Assert.IsType<PermissionDecisionReject>(decision);
+        Assert.Empty(broker.Requests);
+    }
+
+    [Fact]
+    public async Task ACommandAtTheLimitIsStillShownWhole()
+    {
+        var harness = new Harness();
+        var broker = new Broker((_, _) => Task.FromResult(ApprovalResolution.Allowed));
+        var command = new string('a', 2000);
+
+        var decision = await Run(Handler(broker, harness), Shell(command));
+
+        Assert.IsType<PermissionDecisionApproveOnce>(decision);
+        Assert.Equal(command, broker.Requests[0].CommandOrTarget);
+    }
+
+    [Fact]
+    public async Task AnOverLongPossiblePathOrUrlIsRejectedWithoutAsking()
+    {
+        var long1 = new string('p', 2001);
+        var path = Shell();
+        path.PossiblePaths = [long1];
+        var url = Shell();
+        url.PossibleUrls = [new PermissionRequestShellPossibleUrl { Url = "https://x/" + long1 }];
+
+        foreach (var request in new PermissionRequest[] { path, url })
+        {
+            var broker = new Broker((_, _) => Task.FromResult(ApprovalResolution.Allowed));
+
+            Assert.IsType<PermissionDecisionReject>(await Run(Handler(broker, new Harness()), request));
+            Assert.Empty(broker.Requests);
+        }
+    }
 }

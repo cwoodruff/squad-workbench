@@ -29,9 +29,45 @@ internal static class RuntimeProcessDiscovery
         return found;
     }
 
-    /// <summary>Polls until a process not in <paramref name="before"/> runs the executable, or the wait ends.</summary>
-    public static async Task<IReadOnlyCollection<int>> WaitForNewAsync(
-        string executablePath,
+    // Adapter-wide: the before/after snapshot is only meaningful while no other start is in flight.
+    private static readonly SemaphoreSlim StartGate = new(1, 1);
+
+    /// <summary>
+    /// Runs <paramref name="start"/> and claims the runtime process it created. Snapshot, start and
+    /// discovery run under one adapter-wide lock so overlapping starts cannot claim each other's
+    /// runtime. If more than one new process appears the claim is refused (an id for a process that
+    /// is not this session's could stop the wrong one).
+    /// </summary>
+    public static async Task<IReadOnlyCollection<int>> StartAndClaimAsync(
+        Func<IReadOnlySet<int>> snapshot,
+        Func<Task> start,
+        TimeSpan wait,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(start);
+
+        await StartGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var before = snapshot();
+            await start().ConfigureAwait(false);
+            var added = await WaitForNewAsync(snapshot, before, wait, ct).ConfigureAwait(false);
+            if (added.Count > 1)
+            {
+                throw new RuntimeStartException("More than one new Copilot runtime process appeared during start; refusing to guess which one belongs to this session.");
+            }
+
+            return added;
+        }
+        finally
+        {
+            StartGate.Release();
+        }
+    }
+
+    private static async Task<IReadOnlyCollection<int>> WaitForNewAsync(
+        Func<IReadOnlySet<int>> snapshot,
         IReadOnlySet<int> before,
         TimeSpan wait,
         CancellationToken ct)
@@ -39,7 +75,7 @@ internal static class RuntimeProcessDiscovery
         var deadline = Stopwatch.StartNew();
         while (true)
         {
-            var now = Snapshot(executablePath);
+            var now = snapshot();
             var added = now.Where(id => !before.Contains(id)).Order().ToArray();
             if (added.Length > 0 || deadline.Elapsed >= wait)
             {

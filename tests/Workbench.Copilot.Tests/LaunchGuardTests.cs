@@ -33,6 +33,20 @@ public sealed class LaunchGuardTests
     }
 
     [Theory]
+    [InlineData("--model x --allow-all", "--allow-all")]
+    [InlineData("\"--allow-all-tools\"", "--allow-all-tools")]
+    [InlineData("\\\"--yolo\\\"", "--yolo")]
+    [InlineData("--log-level debug\t--allow-url=example.com", "--allow-url")]
+    public void AHostileSingleEscapedArgumentIsRefusedNamingTheFlag(string arg, string flag)
+    {
+        var client = new CopilotClientOptions { Connection = RuntimeConnection.ForStdio(null, [arg]) };
+
+        var error = Assert.Throws<RuntimeStartException>(() => LaunchGuard.Check(client, NoEnvironment));
+
+        Assert.Contains(flag, error.Message);
+    }
+
+    [Theory]
     [MemberData(nameof(PermissionFlags))]
     public void AConnectionCarryingAPermissionOpeningFlagIsRefusedNamingTheFlag(string arg)
     {
