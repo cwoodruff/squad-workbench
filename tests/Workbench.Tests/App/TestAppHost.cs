@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging;
 using Workbench.App.Composition;
 using Workbench.App.Platform;
 using Workbench.App.Services;
+using Workbench.Core.Sessions;
+using Workbench.Tests.App.Sessions;
 
 namespace Workbench.Tests.App;
 
@@ -22,6 +24,7 @@ internal sealed class TestAppHost : IDisposable
         {
             services.AddSingleton<ILoggerProvider>(Logs);
             services.AddSingleton<IFolderLauncher>(Launcher);
+            services.AddSingleton<ISessionManager>(Sessions);
             if (!realProcessEvents)
             {
                 services.AddSingleton<IProcessExceptionEvents>(ProcessEvents);
@@ -35,6 +38,9 @@ internal sealed class TestAppHost : IDisposable
     public RecordingProcessExceptionEvents ProcessEvents { get; } = new();
 
     public IHost Host { get; }
+
+    /// <summary>The session manager the app uses: driven by hand, never a real runtime.</summary>
+    public FakeSessionManager Sessions { get; } = new();
 
     public CapturingLoggerProvider Logs { get; } = new();
 

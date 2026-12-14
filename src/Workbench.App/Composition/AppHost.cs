@@ -3,7 +3,11 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Workbench.App.Platform;
 using Workbench.App.Services;
+using Workbench.App.Sessions;
+using Workbench.App.Threading;
 using Workbench.App.ViewModels;
+using Workbench.Core.Runtime.Copilot;
+using Workbench.Core.Sessions;
 
 namespace Workbench.App.Composition;
 
@@ -67,6 +71,13 @@ internal static class AppHost
         services.AddSingleton<IFolderLauncher, AvaloniaFolderLauncher>();
         services.AddSingleton<ILogFolderSource, NoLogFolderSource>();
         services.AddSingleton<LogFolderOpener>();
+
+        // Sessions (WB-030): the manager, and the one layer that moves its events to the UI thread.
+        // The approval broker is left null, so every approval is denied until WB-036 adds the UI.
+        services.AddSingleton<IUiDispatcher, AvaloniaUiDispatcher>();
+        services.AddSingleton<ISessionManager>(provider => SessionManagerFactory.Create(
+            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>())));
+        services.AddSingleton<SessionFeed>();
 
         // Screens: one line each.
         services.AddSingleton<MainWindowViewModel>();
