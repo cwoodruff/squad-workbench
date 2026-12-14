@@ -80,6 +80,14 @@ jobs:
           --report-xunit-trx
           --filter-not-trait "Category=Live"
 
+      # win-arm64 has no runner of its own (Product Owner ruling, 2026-12-13): build it once here and
+      # let the output check compare runtimes/win-arm64/native/ with its committed manifest. An
+      # explicit -r is not allowed under locked restore (Core's lock file has no RID sections), so
+      # this runs last and unlocked; the restore may rewrite lock files in the CI workspace, which nothing reads afterwards.
+      - name: Cross-build win-arm64 (manifest check only)
+        if: ${{ runner.os == 'Linux' }}
+        run: dotnet build src/Workbench.App/Workbench.App.csproj --configuration Release -r win-arm64
+
       # Upload whenever the tests ran, including when they failed.
       - name: Upload test results
         if: ${{ !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
