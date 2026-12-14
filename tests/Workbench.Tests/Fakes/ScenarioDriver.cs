@@ -32,7 +32,7 @@ internal static class ScenarioDriver
         var announcedNotPending = new List<string>();
 
         await using var session = await runtime.StartAsync(
-            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker },
+            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker, Prompt = "p" },
             ct);
         var processIds = session.ProcessIds.ToArray();
 

@@ -22,6 +22,12 @@ public sealed record SessionStartRequest
     public required IApprovalBroker ApprovalBroker { get; init; }
 
     /// <summary>
+    /// The first prompt of the session (WB-024). Required: a session starts by doing something.
+    /// It is sent to the runtime as the user's message and is never part of a command line.
+    /// </summary>
+    public required string Prompt { get; init; }
+
+    /// <summary>
     /// The agent to request, for example the Squad coordinator, or null for the runtime's
     /// default.
     /// </summary>

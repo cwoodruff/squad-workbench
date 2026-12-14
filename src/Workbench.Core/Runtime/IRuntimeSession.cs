@@ -100,4 +100,11 @@ public interface IRuntimeSession : IAsyncDisposable
     /// empty collection then means "unknown", not "no processes" (ADR-0004).
     /// </summary>
     public IReadOnlyCollection<int> ProcessIds { get; }
+
+    /// <summary>
+    /// The agent the runtime reported it is using, next to the one that was requested (WB-024).
+    /// When the requested agent was not available, <see cref="AgentResolution.FellBack"/> is true
+    /// and the caller says so. Never guessed: with no request, Requested is null.
+    /// </summary>
+    public AgentResolution Agent { get; }
 }

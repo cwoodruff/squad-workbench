@@ -15,7 +15,7 @@ public sealed class FakeSessionRuntimeTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static SessionStartRequest Request(IApprovalBroker broker) =>
-        new() { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker };
+        new() { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker, Prompt = "p" };
 
     /// <summary>
     /// Acceptance criterion 1: a full session with an approval, using only the fake runtime. The
@@ -414,7 +414,7 @@ public sealed class FakeSessionRuntimeTests
         var broker = new FakeApprovalBroker();
 
         await Assert.ThrowsAsync<ArgumentException>(() => runtime.StartAsync(
-            new SessionStartRequest { WorkingDirectory = "relative/dir", ApprovalBroker = broker }, Ct));
+            new SessionStartRequest { WorkingDirectory = "relative/dir", ApprovalBroker = broker, Prompt = "p" }, Ct));
         await Assert.ThrowsAsync<NotSupportedException>(() => runtime.StartAsync(Request(broker) with { Model = "gpt-x" }, Ct));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runtime.StartAsync(Request(broker), new CancellationToken(canceled: true)));
         Assert.False(runtime.Capabilities.ModelSelection);

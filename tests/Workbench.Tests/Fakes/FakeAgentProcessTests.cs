@@ -22,7 +22,7 @@ public sealed class FakeAgentProcessTests
     {
         var runtime = new FakeSessionRuntime(ScenarioCatalog.Load("agent-process"), new ManualTimeProvider());
         await using var session = await runtime.StartAsync(
-            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = new FakeApprovalBroker() },
+            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = new FakeApprovalBroker(), Prompt = "p" },
             Ct);
         var agent = session.AgentProcess!;
 
@@ -96,7 +96,7 @@ public sealed class FakeAgentProcessTests
             """);
         var broker = new FakeApprovalBroker();
         await using var session = await new FakeSessionRuntime(scenario, new ManualTimeProvider()).StartAsync(
-            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker },
+            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker, Prompt = "p" },
             Ct);
         var agent = session.AgentProcess!;
 
