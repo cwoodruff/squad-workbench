@@ -90,7 +90,7 @@ public sealed class InvalidNameNeverReachesTheRuntimeTests : IDisposable
     {
         WorkingDirectory = detection.Project.WorkingDirectory,
         ApprovalBroker = new FakeApprovalBroker(),
-            Prompt = "p",
+        Prompt = "p",
         Agent = detection.Selection.Agent,
         Model = detection.Selection.Model,
     };

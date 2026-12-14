@@ -54,6 +54,28 @@ public sealed class TranslatorTests
         return events;
     }
 
+    private static SessionEvent Parsed(string type, string dataJson) =>
+        SessionEvent.FromJson($$"""{"type":"{{type}}","id":"{{Guid.NewGuid()}}","timestamp":"2026-12-14T00:00:00Z","data":{{dataJson}}}""");
+
+    private static readonly string[] DeltaParts = ["Hel", "lo ", "there"];
+
+    [Fact]
+    public void DeltasCarryTheWholeTextSoFarAndTheFinalMessageStartsTheNextOneFresh()
+    {
+        var translator = new CopilotEventTranslator(new CapturingLogger());
+
+        var texts = DeltaParts
+            .Select(part => (AssistantText)translator.Translate(Parsed("assistant.message_delta", $$"""{"messageId":"m1","deltaContent":"{{part}}"}"""))!)
+            .Select(text => text.Text)
+            .ToList();
+        var final = (AssistantText)translator.Translate(Parsed("assistant.message", """{"messageId":"m1","content":"Hello there"}"""))!;
+        var next = (AssistantText)translator.Translate(Parsed("assistant.message_delta", """{"messageId":"m1","deltaContent":"Again"}"""))!;
+
+        Assert.Equal(["Hel", "Hello ", "Hello there"], texts);
+        Assert.True(final.IsFinal);
+        Assert.Equal("Again", next.Text);
+    }
+
     [Fact]
     public void RecordedEventsTranslateToTheExpectedRuntimeEvents()
     {

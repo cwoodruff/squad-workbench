@@ -18,7 +18,15 @@ internal sealed class CopilotEventTranslator
 {
     private const int MaxTextLength = 4000;
 
+    private const int MaxPartialMessages = 64;
+
+    private const int MaxRawPartialLength = 16_000;
+
     private readonly ILogger _logger;
+
+    private readonly Lock _partialLock = new();
+
+    private readonly Dictionary<string, string> _partial = new(StringComparer.Ordinal);
 
     public CopilotEventTranslator(ILogger logger)
     {
@@ -29,6 +37,36 @@ internal sealed class CopilotEventTranslator
 
     /// <summary>The effective agent reported by the runtime (<c>subagent.selected</c> of the root), or null so far.</summary>
     public string? EffectiveAgent { get; private set; }
+
+    // AssistantText carries the whole text so far (RuntimeEvent contract); the SDK's delta carries only the new part.
+    private string AccumulateDelta(string messageId, string? delta)
+    {
+        lock (_partialLock)
+        {
+            if (!_partial.TryGetValue(messageId, out var soFar))
+            {
+                if (_partial.Count >= MaxPartialMessages)
+                {
+                    _partial.Clear();
+                }
+
+                soFar = string.Empty;
+            }
+
+            // Raw text is kept (a secret split across two deltas is only recognisable whole) but bounded.
+            var raw = soFar.Length >= MaxRawPartialLength ? soFar : soFar + delta;
+            _partial[messageId] = raw;
+            return Safe(raw);
+        }
+    }
+
+    private void ForgetPartial(string messageId)
+    {
+        lock (_partialLock)
+        {
+            _partial.Remove(messageId);
+        }
+    }
 
     public RuntimeEvent? Translate(SessionEvent sdkEvent)
     {
@@ -47,6 +85,7 @@ internal sealed class CopilotEventTranslator
                 return null;
 
             case AssistantMessageEvent { Data.Content.Length: > 0 } message:
+                ForgetPartial(message.Data.MessageId);
                 return new AssistantText
                 {
                     Sequence = 0,
@@ -64,7 +103,7 @@ internal sealed class CopilotEventTranslator
                     Timestamp = timestamp,
                     Member = member,
                     MessageId = delta.Data.MessageId,
-                    Text = delta.Data.DeltaContent,
+                    Text = AccumulateDelta(delta.Data.MessageId, delta.Data.DeltaContent),
                     IsFinal = false,
                 };
 
