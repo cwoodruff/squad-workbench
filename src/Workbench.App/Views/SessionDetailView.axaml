@@ -14,6 +14,14 @@
                FontSize="24"
                FontWeight="SemiBold"
                AutomationProperties.HeadingLevel="1" />
+    <Border x:Name="FallbackNotice"
+            IsVisible="{Binding FallbackNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+            BorderThickness="1"
+            BorderBrush="Orange"
+            Padding="8"
+            AutomationProperties.Name="Agent notice">
+      <TextBlock Text="{Binding FallbackNotice}" TextWrapping="Wrap" />
+    </Border>
     <TextBlock x:Name="Status"
                Text="{Binding StatusText}"
                TextWrapping="Wrap" />

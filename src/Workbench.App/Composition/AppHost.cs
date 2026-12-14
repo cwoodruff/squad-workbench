@@ -79,6 +79,10 @@ internal static class AppHost
             new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>())));
         services.AddSingleton<SessionFeed>();
         services.AddSingleton<SessionDetailViewModelFactory>();
+        services.AddSingleton<NewSessionViewModelFactory>();
+        services.AddSingleton<IFolderPicker, AvaloniaFolderPicker>();
+        services.AddSingleton<IProjectInspector, FolderProjectInspector>();
+        services.AddSingleton<IRecentFolders>(_ => new JsonRecentFolders(JsonRecentFolders.DefaultPath()));
 
         // Screens: one line each.
         services.AddSingleton<MainWindowViewModel>();

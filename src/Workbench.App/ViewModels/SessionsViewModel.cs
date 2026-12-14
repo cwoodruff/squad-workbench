@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
@@ -30,7 +31,7 @@ internal sealed partial class SessionsViewModel : PageViewModel, IDisposable
         : base(
             AppPage.Sessions,
             "Sessions",
-            "No sessions yet. Start a session in a project folder and it will appear here, grouped as needs you, running and finished.")
+            "No sessions yet. Choose New session to start one in a project folder; it appears here, grouped as needs you, running and finished.")
     {
         ArgumentNullException.ThrowIfNull(feed);
         ArgumentNullException.ThrowIfNull(navigator);
@@ -80,6 +81,9 @@ internal sealed partial class SessionsViewModel : PageViewModel, IDisposable
 
     [ObservableProperty]
     public partial string FinishedHeading { get; private set; } = "Finished";
+
+    [RelayCommand]
+    private void NewSession() => _navigator.ShowNewSession();
 
     public void Dispose()
     {

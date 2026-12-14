@@ -13,13 +13,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private readonly INavigator _navigator;
     private readonly LogFolderOpener _logFolderOpener;
     private readonly SessionDetailViewModelFactory _detailFactory;
+    private readonly NewSessionViewModelFactory _newSessionFactory;
     private SessionDetailViewModel? _detail;
+    private NewSessionViewModel? _newSession;
 
     public MainWindowViewModel(
         INavigator navigator,
         ErrorSurface errorSurface,
         LogFolderOpener logFolderOpener,
         SessionDetailViewModelFactory detailFactory,
+        NewSessionViewModelFactory newSessionFactory,
         SessionsViewModel sessions,
         NeedsYouViewModel needsYou,
         SettingsViewModel settings,
@@ -28,11 +31,12 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         _navigator = navigator;
         _logFolderOpener = logFolderOpener;
         _detailFactory = detailFactory;
+        _newSessionFactory = newSessionFactory;
         ErrorSurface = errorSurface;
         Pages = [sessions, needsYou, settings, doctor];
         SelectedPage = PageFor(navigator.Current);
-        Content = SelectedPage;
         _navigator.CurrentChanged += OnNavigatorChanged;
+        OnNavigatorChanged(this, EventArgs.Empty);
     }
 
     /// <summary>The pages in navigation order (spec 2.11).</summary>
@@ -52,6 +56,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         _navigator.CurrentChanged -= OnNavigatorChanged;
         _detail?.Dispose();
+        _newSession?.Dispose();
     }
 
     [RelayCommand]
@@ -76,21 +81,35 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         SelectedPage = PageFor(_navigator.Current);
 
-        var previous = _detail;
-        if (_navigator.CurrentSession is { } id)
+        var previousDetail = _detail;
+        var previousNew = _newSession;
+        if (_navigator.IsNewSession)
         {
-            if (previous is null || previous.Id != id)
-            {
-                _detail = _detailFactory.Create(id);
-                Content = _detail;
-                previous?.Dispose();
-            }
+            _detail = null;
+            _newSession = previousNew ?? _newSessionFactory.Create();
+            Content = _newSession;
+        }
+        else if (_navigator.CurrentSession is { } id)
+        {
+            _newSession = null;
+            _detail = previousDetail is not null && previousDetail.Id == id ? previousDetail : _detailFactory.Create(id);
+            Content = _detail;
         }
         else
         {
             _detail = null;
+            _newSession = null;
             Content = SelectedPage;
-            previous?.Dispose();
+        }
+
+        if (!ReferenceEquals(previousDetail, _detail))
+        {
+            previousDetail?.Dispose();
+        }
+
+        if (!ReferenceEquals(previousNew, _newSession))
+        {
+            previousNew?.Dispose();
         }
     }
 
