@@ -40,6 +40,10 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     [ObservableProperty]
     public partial string Prompt { get; private set; } = "";
 
+    /// <summary>Says so when the requested agent was not offered and the default was used (FR-02); null otherwise.</summary>
+    [ObservableProperty]
+    public partial string? FallbackNotice { get; private set; }
+
     [ObservableProperty]
     public partial string StatusText { get; private set; } = "";
 
@@ -64,6 +68,9 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         Heading = SessionText.Project(info.WorkingDirectory);
         Prompt = info.Prompt;
         StatusText = SessionText.Status(info.Status);
+        FallbackNotice = info.Agent is { FellBack: true } agent
+            ? $"The '{agent.Requested}' agent was not available, so {(agent.Effective is null ? "the default agent" : $"the '{agent.Effective}' agent")} is being used."
+            : null;
     }
 }
 

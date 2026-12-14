@@ -18,6 +18,9 @@
     <DataTemplate DataType="vm:SessionDetailViewModel">
       <views:SessionDetailView />
     </DataTemplate>
+    <DataTemplate DataType="vm:NewSessionViewModel">
+      <views:NewSessionView />
+    </DataTemplate>
     <DataTemplate DataType="vm:NeedsYouViewModel">
       <views:NeedsYouView />
     </DataTemplate>

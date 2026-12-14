@@ -25,6 +25,8 @@ internal sealed class TestAppHost : IDisposable
             services.AddSingleton<ILoggerProvider>(Logs);
             services.AddSingleton<IFolderLauncher>(Launcher);
             services.AddSingleton<ISessionManager>(Sessions);
+            services.AddSingleton<IFolderPicker>(Picker);
+            services.AddSingleton<IRecentFolders>(Recent);
             if (!realProcessEvents)
             {
                 services.AddSingleton<IProcessExceptionEvents>(ProcessEvents);
@@ -41,6 +43,12 @@ internal sealed class TestAppHost : IDisposable
 
     /// <summary>The session manager the app uses: driven by hand, never a real runtime.</summary>
     public FakeSessionManager Sessions { get; } = new();
+
+    /// <summary>The folder picker: returns what a test sets.</summary>
+    public FakeFolderPicker Picker { get; } = new();
+
+    /// <summary>Recent folders, kept in memory so tests never touch the user's real file.</summary>
+    public InMemoryRecentFolders Recent { get; } = new();
 
     public CapturingLoggerProvider Logs { get; } = new();
 
@@ -105,5 +113,33 @@ internal sealed class RecordingFolderLauncher : IFolderLauncher
     {
         _launched.Add(directory.FullName);
         return Task.FromResult(Result);
+    }
+}
+
+/// <summary>A folder picker that returns <see cref="Result"/>.</summary>
+internal sealed class FakeFolderPicker : IFolderPicker
+{
+    public string? Result { get; set; }
+
+    public int Calls { get; private set; }
+
+    public Task<string?> PickFolderAsync()
+    {
+        Calls++;
+        return Task.FromResult(Result);
+    }
+}
+
+/// <summary>Recent folders in memory.</summary>
+internal sealed class InMemoryRecentFolders : IRecentFolders
+{
+    private readonly List<string> _folders = [];
+
+    public IReadOnlyList<string> Load() => [.. _folders];
+
+    public void Add(string folder)
+    {
+        _folders.Remove(folder);
+        _folders.Insert(0, folder);
     }
 }

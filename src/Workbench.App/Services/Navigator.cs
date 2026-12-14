@@ -9,6 +9,8 @@ internal sealed class Navigator : INavigator
 
     public SessionId? CurrentSession { get; private set; }
 
+    public bool IsNewSession { get; private set; }
+
     public event EventHandler? CurrentChanged;
 
     public void Show(AppPage page)
@@ -18,13 +20,14 @@ internal sealed class Navigator : INavigator
             throw new ArgumentOutOfRangeException(nameof(page), page, "Unknown page.");
         }
 
-        if (page == Current && CurrentSession is null)
+        if (page == Current && CurrentSession is null && !IsNewSession)
         {
             return;
         }
 
         Current = page;
         CurrentSession = null;
+        IsNewSession = false;
         CurrentChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -42,6 +45,20 @@ internal sealed class Navigator : INavigator
 
         Current = AppPage.Sessions;
         CurrentSession = id;
+        IsNewSession = false;
+        CurrentChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ShowNewSession()
+    {
+        if (IsNewSession)
+        {
+            return;
+        }
+
+        Current = AppPage.Sessions;
+        CurrentSession = null;
+        IsNewSession = true;
         CurrentChanged?.Invoke(this, EventArgs.Empty);
     }
 }

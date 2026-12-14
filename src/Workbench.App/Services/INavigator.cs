@@ -14,6 +14,9 @@ internal interface INavigator
     /// <summary>The session whose detail is open, or null when a page is shown.</summary>
     public SessionId? CurrentSession { get; }
 
+    /// <summary>True while the New session screen is open (WB-032), over the Sessions page.</summary>
+    public bool IsNewSession { get; }
+
     /// <summary>Raised after <see cref="Current"/> or <see cref="CurrentSession"/> changes, on the thread that called the navigator.</summary>
     public event EventHandler? CurrentChanged;
 
@@ -22,4 +25,7 @@ internal interface INavigator
 
     /// <summary>Opens the detail of <paramref name="id"/> over the Sessions page. Opening the one already open does nothing.</summary>
     public void ShowSessionDetail(SessionId id);
+
+    /// <summary>Opens the New session screen over the Sessions page. Opening it again does nothing.</summary>
+    public void ShowNewSession();
 }
