@@ -78,6 +78,7 @@ internal static class AppHost
         services.AddSingleton<ISessionManager>(provider => SessionManagerFactory.Create(
             new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>())));
         services.AddSingleton<SessionFeed>();
+        services.AddSingleton<SessionDetailViewModelFactory>();
 
         // Screens: one line each.
         services.AddSingleton<MainWindowViewModel>();

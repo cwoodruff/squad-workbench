@@ -52,7 +52,6 @@ internal sealed class SessionFeed : IDisposable
         ArgumentNullException.ThrowIfNull(manager);
         ArgumentNullException.ThrowIfNull(ui);
         ArgumentNullException.ThrowIfNull(time);
-        UiThread.Require(ui);
 
         _manager = manager;
         _ui = ui;

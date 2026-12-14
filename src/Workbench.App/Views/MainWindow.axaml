@@ -15,6 +15,9 @@
     <DataTemplate DataType="vm:SessionsViewModel">
       <views:SessionsView />
     </DataTemplate>
+    <DataTemplate DataType="vm:SessionDetailViewModel">
+      <views:SessionDetailView />
+    </DataTemplate>
     <DataTemplate DataType="vm:NeedsYouViewModel">
       <views:NeedsYouView />
     </DataTemplate>
@@ -102,7 +105,7 @@
     </Grid>
 
     <ContentControl x:Name="PageHost"
-                    Content="{Binding SelectedPage}"
+                    Content="{Binding Content}"
                     Margin="24" />
   </DockPanel>
 </Window>
