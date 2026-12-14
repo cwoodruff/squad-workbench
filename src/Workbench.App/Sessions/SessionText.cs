@@ -50,6 +50,20 @@ internal static class SessionText
         _ => null,
     };
 
+    /// <summary>How a finished session ended, in words.</summary>
+    public static string Final(SessionInfo info)
+    {
+        var when = info.EndedAt is { } ended ? $" after {Duration((ended - info.CreatedAt).Duration())}" : "";
+        return info.Status switch
+        {
+            SessionStatus.Completed => "Completed" + when + ".",
+            SessionStatus.Stopped => "Stopped by you" + when + ".",
+            SessionStatus.Failed when info.ExitReason == ExitReason.StoppedBeforeStart => "Stopped before it started.",
+            SessionStatus.Failed => "Failed" + when + ".",
+            _ => Status(info.Status),
+        };
+    }
+
     public static bool IsFinished(SessionStatus status) =>
         status is SessionStatus.Stopped or SessionStatus.Completed or SessionStatus.Failed;
 

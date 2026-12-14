@@ -1,32 +1,113 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Workbench.App.ViewModels"
+             xmlns:beh="using:Workbench.App.Behaviors"
+             xmlns:conv="using:Workbench.App.Converters"
+             xmlns:core="using:Workbench.Core.Sessions"
              x:Class="Workbench.App.Views.SessionDetailView"
              x:DataType="vm:SessionDetailViewModel">
-  <!-- WB-031: header only. WB-033 adds the tabs, the live transcript and Stop. -->
-  <StackPanel Spacing="8">
-    <Button x:Name="Back"
-            Content="Back to sessions"
-            Command="{Binding BackCommand}"
-            AutomationProperties.Name="Back to sessions" />
-    <TextBlock x:Name="Heading"
-               Text="{Binding Heading}"
-               FontSize="24"
-               FontWeight="SemiBold"
-               AutomationProperties.HeadingLevel="1" />
-    <Border x:Name="FallbackNotice"
-            IsVisible="{Binding FallbackNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-            BorderThickness="1"
-            BorderBrush="Orange"
-            Padding="8"
-            AutomationProperties.Name="Agent notice">
-      <TextBlock Text="{Binding FallbackNotice}" TextWrapping="Wrap" />
-    </Border>
-    <TextBlock x:Name="Status"
-               Text="{Binding StatusText}"
-               TextWrapping="Wrap" />
-    <TextBlock x:Name="Prompt"
-               Text="{Binding Prompt}"
-               TextWrapping="Wrap" />
-  </StackPanel>
+  <Grid RowDefinitions="Auto,*" RowSpacing="8">
+    <StackPanel Grid.Row="0" Spacing="6">
+      <Button x:Name="Back"
+              Content="Back to sessions"
+              Command="{Binding BackCommand}"
+              AutomationProperties.Name="Back to sessions" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <StackPanel Spacing="2">
+          <TextBlock x:Name="Heading"
+                     Text="{Binding Heading}"
+                     FontSize="24"
+                     FontWeight="SemiBold"
+                     AutomationProperties.HeadingLevel="1" />
+          <TextBlock x:Name="Status"
+                     Text="{Binding StatusText}"
+                     AutomationProperties.LiveSetting="Polite" />
+          <TextBlock x:Name="Final"
+                     Text="{Binding FinalText}"
+                     IsVisible="{Binding FinalText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     FontWeight="SemiBold" />
+        </StackPanel>
+        <Button x:Name="StopButton"
+                Grid.Column="1"
+                Content="Stop"
+                Command="{Binding StopCommand}"
+                IsVisible="{Binding CanStop}"
+                AutomationProperties.Name="Stop session" />
+      </Grid>
+      <Border x:Name="StopConfirmation"
+              IsVisible="{Binding IsConfirmingStop}"
+              BorderThickness="1"
+              BorderBrush="Red"
+              Padding="8">
+        <StackPanel Spacing="6">
+          <TextBlock Text="Stop this session? The agent is ended and cannot be resumed." TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="ConfirmStopButton"
+                    Content="Stop session"
+                    Command="{Binding ConfirmStopCommand}"
+                    AutomationProperties.Name="Confirm stop session" />
+            <Button x:Name="KeepRunningButton"
+                    Content="Keep running"
+                    Command="{Binding KeepRunningCommand}"
+                    AutomationProperties.Name="Keep running" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <TextBlock x:Name="StopError"
+                 Text="{Binding StopError}"
+                 IsVisible="{Binding StopError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                 Foreground="Red"
+                 TextWrapping="Wrap" />
+      <Border x:Name="FallbackNotice"
+              IsVisible="{Binding FallbackNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+              BorderThickness="1"
+              BorderBrush="Orange"
+              Padding="8"
+              AutomationProperties.Name="Agent notice">
+        <TextBlock Text="{Binding FallbackNotice}" TextWrapping="Wrap" />
+      </Border>
+    </StackPanel>
+
+    <TabControl Grid.Row="1" x:Name="Tabs">
+      <TabItem Header="Transcript" x:Name="TranscriptTab">
+        <Grid RowDefinitions="*,Auto">
+          <!-- ListBox virtualizes its rows, so a very long transcript stays responsive. Text is plain: no markup is ever parsed. -->
+          <ListBox x:Name="TranscriptList"
+                   ItemsSource="{Binding Entries}"
+                   beh:TailFollow.IsEnabled="True"
+                   beh:TailFollow.IsFollowing="{Binding IsFollowingTail, Mode=TwoWay}"
+                   AutomationProperties.Name="Transcript">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="core:TranscriptEntry">
+                <Grid ColumnDefinitions="110,*" ColumnSpacing="8">
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding Converter={x:Static conv:TranscriptEntryConverters.Label}}"
+                             Foreground="{Binding Converter={x:Static conv:TranscriptEntryConverters.Foreground}}"
+                             FontWeight="SemiBold"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding Text}"
+                             FontFamily="{Binding Converter={x:Static conv:TranscriptEntryConverters.Font}}"
+                             TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button x:Name="JumpToLatest"
+                  Grid.Row="1"
+                  Content="Jump to latest"
+                  Command="{Binding FollowTailCommand}"
+                  IsVisible="{Binding !IsFollowingTail}"
+                  HorizontalAlignment="Right"
+                  AutomationProperties.Name="Jump to latest entry" />
+        </Grid>
+      </TabItem>
+      <TabItem Header="Squad" x:Name="SquadTab">
+        <TextBlock Text="{Binding SquadTabText}" TextWrapping="Wrap" />
+      </TabItem>
+      <TabItem Header="Info" x:Name="InfoTab">
+        <TextBlock Text="{Binding InfoTabText}" TextWrapping="Wrap" />
+      </TabItem>
+    </TabControl>
+  </Grid>
 </UserControl>
