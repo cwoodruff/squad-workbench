@@ -593,6 +593,12 @@
           "Workbench.Core": "[0.1.0-dev, )"
         }
       },
+      "workbench.cli": {
+        "type": "Project",
+        "dependencies": {
+          "Workbench.Core": "[0.1.0-dev, )"
+        }
+      },
       "workbench.core": {
         "type": "Project",
         "dependencies": {
