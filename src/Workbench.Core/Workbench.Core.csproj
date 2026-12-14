@@ -15,6 +15,17 @@
     <InternalsVisibleTo Include="Workbench.Tests" />
     <!-- WB-022 test support: the child process the journal crash test kills mid-write. -->
     <InternalsVisibleTo Include="Workbench.JournalWriter" />
+    <!-- WB-024 adapter tests: the only test assembly that may use the SDK types. -->
+    <InternalsVisibleTo Include="Workbench.Copilot.Tests" />
+  </ItemGroup>
+
+  <!--
+    The per-RID runtime manifests (WB-024b) are embedded so the launch-time check (ADR-0004 req. 2)
+    compares the runtime folder with what was built in, never with a file beside it.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\build\copilot-runtime\manifests\*.txt"
+                      LogicalName="Workbench.CopilotRuntime.Manifests.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!--

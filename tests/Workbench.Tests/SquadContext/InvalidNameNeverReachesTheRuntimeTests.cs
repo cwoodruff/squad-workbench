@@ -52,9 +52,9 @@ public sealed class InvalidNameNeverReachesTheRuntimeTests : IDisposable
         var broker = new FakeApprovalBroker();
 
         var agent = Assert.Throws<ArgumentException>(() =>
-            new SessionStartRequest { WorkingDirectory = _tree.Home, ApprovalBroker = broker, Agent = name });
+            new SessionStartRequest { WorkingDirectory = _tree.Home, ApprovalBroker = broker, Prompt = "p", Agent = name });
         var model = Assert.Throws<ArgumentException>(() =>
-            new SessionStartRequest { WorkingDirectory = _tree.Home, ApprovalBroker = broker, Model = name });
+            new SessionStartRequest { WorkingDirectory = _tree.Home, ApprovalBroker = broker, Prompt = "p", Model = name });
 
         Assert.Equal(nameof(SessionStartRequest.Agent), agent.ParamName);
         Assert.Equal(nameof(SessionStartRequest.Model), model.ParamName);
@@ -76,6 +76,7 @@ public sealed class InvalidNameNeverReachesTheRuntimeTests : IDisposable
         {
             WorkingDirectory = _tree.Home,
             ApprovalBroker = new FakeApprovalBroker(),
+            Prompt = "p",
             Agent = name,
             Model = name,
         };
@@ -89,6 +90,7 @@ public sealed class InvalidNameNeverReachesTheRuntimeTests : IDisposable
     {
         WorkingDirectory = detection.Project.WorkingDirectory,
         ApprovalBroker = new FakeApprovalBroker(),
+        Prompt = "p",
         Agent = detection.Selection.Agent,
         Model = detection.Selection.Model,
     };

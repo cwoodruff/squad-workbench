@@ -82,6 +82,7 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
         _agent = agent;
         SessionId = "fake-" + Guid.NewGuid().ToString("N");
         ProcessIds = agent?.ProcessIds ?? [];
+        Agent = AgentResolution.From(request.Agent, request.Agent);
     }
 
     public string SessionId { get; }
@@ -89,6 +90,9 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
     public IAsyncEnumerable<RuntimeEvent> Events => new OnceEnumerable(this);
 
     public IReadOnlyCollection<int> ProcessIds { get; }
+
+    /// <summary>The fake honours every request, so the effective agent is the requested one.</summary>
+    public AgentResolution Agent { get; }
 
     /// <summary>The fake agent process tree, or null when the scenario has none.</summary>
     public FakeAgentProcess? AgentProcess => _agent;
