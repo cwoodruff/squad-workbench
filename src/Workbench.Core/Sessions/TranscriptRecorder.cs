@@ -85,6 +85,21 @@ internal sealed class TranscriptRecorder
         }
     }
 
+    /// <summary>Records what the user typed (the first prompt, later input) as a User entry and returns it.</summary>
+    public TranscriptEntry AddUserEntry(string text, DateTimeOffset time)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        lock (_gate)
+        {
+            var entry = new TranscriptEntry(_next++, time, TranscriptEntryKind.User, Prepare(text));
+            _buffer.Add(entry);
+            Journal(entry);
+            EntryRecorded?.Invoke(this, entry);
+            return entry;
+        }
+    }
+
     /// <summary>Reads <paramref name="events"/> to the end, applying each. A stream that throws fails the session; it is not rethrown.</summary>
     public async Task PumpAsync(IAsyncEnumerable<RuntimeEvent> events, CancellationToken ct)
     {
