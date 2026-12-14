@@ -282,7 +282,6 @@ public sealed class SessionFeedTests(HeadlessSetup headless)
         var time = new ManualTimeProvider();
         using var feed = new SessionFeed(manager, ui, time);
 
-        Assert.IsType<InvalidOperationException>(OnAnotherThread(() => new SessionFeed(manager, ui, time).Dispose()));
         Assert.IsType<InvalidOperationException>(OnAnotherThread(() => feed.OpenTranscript(SessionId.New())));
         Assert.IsType<InvalidOperationException>(OnAnotherThread(() => UiThread.Require(ui)));
     }

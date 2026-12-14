@@ -82,7 +82,7 @@ public sealed class ViewsHaveNoLogicTests
 
         Assert.Contains(violations, violation => violation.Contains("add_Loaded", StringComparison.Ordinal));
         Assert.Contains(violations, violation => violation.Contains("set_DataContext", StringComparison.Ordinal));
-        Assert.Contains(violations, violation => violation.Contains($"newobj {nameof(SessionsViewModel)}", StringComparison.Ordinal));
+        Assert.Contains(violations, violation => violation.Contains($"newobj {nameof(NeedsYouViewModel)}", StringComparison.Ordinal));
         Assert.Contains(violations, violation => violation.StartsWith("method <", StringComparison.Ordinal));
     }
 
@@ -288,7 +288,7 @@ public sealed class ViewsHaveNoLogicTests
         {
             InitializeComponent();
             Loaded += (_, _) => Tag = "loaded";
-            DataContext = new SessionsViewModel();
+            DataContext = new NeedsYouViewModel();
         }
 
         [GeneratedCode("Avalonia.Generators.NameGenerator.InitializeComponentCodeGenerator", "test")]

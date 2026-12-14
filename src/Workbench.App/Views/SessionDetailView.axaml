@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Workbench.App.ViewModels"
+             x:Class="Workbench.App.Views.SessionDetailView"
+             x:DataType="vm:SessionDetailViewModel">
+  <!-- WB-031: header only. WB-033 adds the tabs, the live transcript and Stop. -->
+  <StackPanel Spacing="8">
+    <Button x:Name="Back"
+            Content="Back to sessions"
+            Command="{Binding BackCommand}"
+            AutomationProperties.Name="Back to sessions" />
+    <TextBlock x:Name="Heading"
+               Text="{Binding Heading}"
+               FontSize="24"
+               FontWeight="SemiBold"
+               AutomationProperties.HeadingLevel="1" />
+    <TextBlock x:Name="Status"
+               Text="{Binding StatusText}"
+               TextWrapping="Wrap" />
+    <TextBlock x:Name="Prompt"
+               Text="{Binding Prompt}"
+               TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>

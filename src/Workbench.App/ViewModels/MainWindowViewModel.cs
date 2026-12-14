@@ -12,11 +12,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 {
     private readonly INavigator _navigator;
     private readonly LogFolderOpener _logFolderOpener;
+    private readonly SessionDetailViewModelFactory _detailFactory;
+    private SessionDetailViewModel? _detail;
 
     public MainWindowViewModel(
         INavigator navigator,
         ErrorSurface errorSurface,
         LogFolderOpener logFolderOpener,
+        SessionDetailViewModelFactory detailFactory,
         SessionsViewModel sessions,
         NeedsYouViewModel needsYou,
         SettingsViewModel settings,
@@ -24,9 +27,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         _navigator = navigator;
         _logFolderOpener = logFolderOpener;
+        _detailFactory = detailFactory;
         ErrorSurface = errorSurface;
         Pages = [sessions, needsYou, settings, doctor];
         SelectedPage = PageFor(navigator.Current);
+        Content = SelectedPage;
         _navigator.CurrentChanged += OnNavigatorChanged;
     }
 
@@ -39,7 +44,15 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     public partial PageViewModel? SelectedPage { get; set; }
 
-    public void Dispose() => _navigator.CurrentChanged -= OnNavigatorChanged;
+    /// <summary>What the window shows: the open session detail if there is one, otherwise <see cref="SelectedPage"/>.</summary>
+    [ObservableProperty]
+    public partial object? Content { get; private set; }
+
+    public void Dispose()
+    {
+        _navigator.CurrentChanged -= OnNavigatorChanged;
+        _detail?.Dispose();
+    }
 
     [RelayCommand]
     private Task OpenLogFolderAsync() => _logFolderOpener.OpenAsync();
@@ -52,10 +65,34 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        _navigator.Show(value.Page);
+        // The navigator already shows this page (and perhaps a session detail over it): leave it.
+        if (value.Page != _navigator.Current)
+        {
+            _navigator.Show(value.Page);
+        }
     }
 
-    private void OnNavigatorChanged(object? sender, EventArgs e) => SelectedPage = PageFor(_navigator.Current);
+    private void OnNavigatorChanged(object? sender, EventArgs e)
+    {
+        SelectedPage = PageFor(_navigator.Current);
+
+        var previous = _detail;
+        if (_navigator.CurrentSession is { } id)
+        {
+            if (previous is null || previous.Id != id)
+            {
+                _detail = _detailFactory.Create(id);
+                Content = _detail;
+                previous?.Dispose();
+            }
+        }
+        else
+        {
+            _detail = null;
+            Content = SelectedPage;
+            previous?.Dispose();
+        }
+    }
 
     private PageViewModel PageFor(AppPage page) => Pages.Single(candidate => candidate.Page == page);
 }

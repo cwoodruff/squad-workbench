@@ -65,7 +65,7 @@ public sealed class MainWindowTests(HeadlessSetup headless)
 
             var page = ShownPage(window);
             Assert.IsType(viewType, page);
-            var texts = page.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToList();
+            var texts = page.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text).ToList();
             Assert.Equal(title, texts[0]);
             var empty = Assert.Single(texts.Skip(1));
             Assert.False(string.IsNullOrWhiteSpace(empty));
