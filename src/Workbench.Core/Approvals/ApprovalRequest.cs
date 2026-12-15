@@ -55,6 +55,13 @@ public sealed record ApprovalRequest
     /// </summary>
     public string? CommandDisplay => CommandOrTarget is null ? null : ApprovalText.MakeVisible(CommandOrTarget);
 
+    /// <summary>
+    /// When the broker will expire the request (a denial) if nobody answers, or null when no
+    /// timeout is set (WB-045). The broker sets it on the request it holds, so read it from
+    /// <see cref="IApprovalBroker.Pending"/>; a request that has not been through a broker has none.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
     /// <summary>When the adapter received the request.</summary>
     public required DateTimeOffset RequestedAt { get; init; }
 }

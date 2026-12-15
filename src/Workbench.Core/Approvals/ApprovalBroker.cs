@@ -31,6 +31,33 @@ public sealed class ApprovalBroker : IApprovalBroker
     private readonly Lock _gate = new();
     private readonly List<Entry> _pending = [];
     private readonly HashSet<ApprovalId> _used = [];
+    private readonly TimeProvider _time;
+    private readonly Func<TimeSpan?> _denyAfter;
+
+    /// <summary>A broker with no timeout: an approval stays pending until it is decided or cancelled.</summary>
+    public ApprovalBroker()
+        : this(TimeProvider.System, static () => null)
+    {
+    }
+
+    /// <summary>
+    /// A broker that expires a request nobody answered (WB-045).
+    /// </summary>
+    /// <param name="time">The clock the timeout runs on.</param>
+    /// <param name="denyAfter">
+    /// Read when each request arrives: how long it may wait, or null for no timeout (the default
+    /// setting). A value outside the setting's range is treated as no timeout. The only thing the
+    /// timeout does is end the request as <see cref="ApprovalState.Expired"/>, a denial: nothing
+    /// here can allow.
+    /// </param>
+    public ApprovalBroker(TimeProvider time, Func<TimeSpan?> denyAfter)
+    {
+        ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(denyAfter);
+
+        _time = time;
+        _denyAfter = denyAfter;
+    }
 
     /// <inheritdoc />
     public IReadOnlyList<ApprovalRequest> Pending
@@ -71,8 +98,19 @@ public sealed class ApprovalBroker : IApprovalBroker
                 return Task.FromResult(ApprovalResolution.Cancelled);
             }
 
+            var timeout = Timeout();
+            if (timeout is { } wait)
+            {
+                request = request with { ExpiresAt = _time.GetUtcNow() + wait };
+            }
+
             entry = new Entry(request);
             _pending.Add(entry);
+            if (timeout is { } due)
+            {
+                var id = request.Id;
+                entry.Timer = _time.CreateTimer(_ => Expire(id), null, due, System.Threading.Timeout.InfiniteTimeSpan);
+            }
         }
 
         // Registered after the request is pending: a token cancelled in between runs the callback
@@ -110,6 +148,7 @@ public sealed class ApprovalBroker : IApprovalBroker
         }
 
         entry.Registration.Dispose();
+        entry.Timer?.Dispose();
         entry.Completion.TrySetResult(state switch
         {
             ApprovalState.Allowed => ApprovalResolution.Allowed,
@@ -117,6 +156,25 @@ public sealed class ApprovalBroker : IApprovalBroker
             ApprovalState.Cancelled => ApprovalResolution.Cancelled,
             _ => ApprovalResolution.Denied,
         });
+    }
+
+    private TimeSpan? Timeout()
+    {
+        TimeSpan? configured;
+        try
+        {
+            configured = _denyAfter();
+        }
+#pragma warning disable CA1031 // A failing setting source means no timeout, never an automatic outcome.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return null;
+        }
+
+        return configured is { } value && value >= Settings.WorkbenchSettings.MinDenyAfterTimeout && value <= Settings.WorkbenchSettings.MaxDenyAfterTimeout
+            ? value
+            : null;
     }
 
     private sealed class Entry(ApprovalRequest request)
@@ -127,5 +185,7 @@ public sealed class ApprovalBroker : IApprovalBroker
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationTokenRegistration Registration { get; set; }
+
+        public ITimer? Timer { get; set; }
     }
 }
