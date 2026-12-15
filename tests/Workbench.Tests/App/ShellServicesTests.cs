@@ -24,7 +24,10 @@ public sealed class ShellServicesTests
         var operatingSystem = Enum.Parse<HostOperatingSystem>(operatingSystemName);
 
         // ValidateOnBuild is on: a missing registration fails here.
-        using var host = AppHost.Build(operatingSystem);
+        // The test thread stands in for the UI thread, which Debug builds assert in view model constructors.
+        using var host = AppHost.Build(
+            operatingSystem,
+            services => services.AddSingleton<Workbench.App.Threading.IUiDispatcher, Sessions.ManualUiDispatcher>());
 
         Assert.Equal(operatingSystem, host.Services.GetRequiredService<HostPlatform>().OperatingSystem);
         Assert.NotNull(host.Services.GetRequiredService<MainWindowViewModel>());

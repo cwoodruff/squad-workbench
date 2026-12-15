@@ -22,6 +22,8 @@ internal sealed class TestAppHost : IDisposable
     {
         Host = AppHost.Build(HostOperatingSystem.MacOS, services =>
         {
+            // Debug builds assert the UI thread in view model constructors; the test thread is it.
+            services.AddSingleton<Workbench.App.Threading.IUiDispatcher, ManualUiDispatcher>();
             services.AddSingleton<ILoggerProvider>(Logs);
             services.AddSingleton<IFolderLauncher>(Launcher);
             services.AddSingleton<ISessionManager>(Sessions);
