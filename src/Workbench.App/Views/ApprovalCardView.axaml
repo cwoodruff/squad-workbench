@@ -20,7 +20,7 @@
       <TextBlock x:Name="Kind" Text="{Binding KindText}" FontWeight="SemiBold" />
       <SelectableTextBlock x:Name="Title" Text="{Binding Title}" TextWrapping="Wrap" FontSize="16" />
       <SelectableTextBlock x:Name="Origin" TextWrapping="Wrap">
-        <Run Text="Session: " FontWeight="SemiBold" /><Run Text="{Binding Project}" /><Run Text="  Folder: " FontWeight="SemiBold" /><Run Text="{Binding ProjectPath}" /><Run Text="  From: " FontWeight="SemiBold" /><Run Text="{Binding MemberText}" /><Run Text="  Runtime kind: " FontWeight="SemiBold" /><Run Text="{Binding RuntimeKind}" />
+        <Run Text="Session: " FontWeight="SemiBold" /><Run Text="{Binding Project}" /><Run Text="  Folder: " FontWeight="SemiBold" /><Run Text="{Binding ProjectPath}" /><Run Text="  Member: " FontWeight="SemiBold" /><Run Text="{Binding MemberText}" /><Run Text="  Runtime kind: " FontWeight="SemiBold" /><Run Text="{Binding RuntimeKind}" />
       </SelectableTextBlock>
 
       <TextBlock Text="Command or target" FontWeight="SemiBold" />

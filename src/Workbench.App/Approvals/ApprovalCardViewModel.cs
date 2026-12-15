@@ -74,8 +74,15 @@ internal sealed partial class ApprovalCardViewModel : NeedsYouEntryViewModel
 
     public bool HasUrls => Urls.Count > 0;
 
-    /// <summary>Who asked: the coordinator, a named member or an unknown member.</summary>
-    public string MemberText { get; }
+    /// <summary>
+    /// Who asked, worded for what is known. A member's name is whatever the model called it: it is
+    /// shown as reported, never as verified (SEC-10). Updated when the attribution arrives or changes.
+    /// </summary>
+    [ObservableProperty]
+    public partial string MemberText { get; private set; }
+
+    /// <summary>Re-reads who asked, after the attribution arrived or changed.</summary>
+    public void UpdateMember(ApprovalMember? member) => MemberText = MemberName(member);
 
     /// <summary>When the broker will deny it unanswered, or null.</summary>
     public string? ExpiryText { get; }
@@ -111,13 +118,26 @@ internal sealed partial class ApprovalCardViewModel : NeedsYouEntryViewModel
             return;
         }
 
+        bool applied;
+        try
+        {
+            // The broker says whether this decision ended the request, so the outcome shown is the
+            // one that happened, not a guess made before the call.
+            applied = _broker.TryDecide(Id, decision);
+        }
+        catch (Exception)
+        {
+            // Nothing was decided: the buttons stay usable so the request can still be answered.
+            OutcomeText = "Your decision could not be sent. The request is still waiting; try again.";
+            _report($"Could not send the decision: {Title}");
+            return;
+        }
+
         IsDecided = true;
-        var wasPending = _broker.Pending.Any(request => request.Id == Id);
-        _broker.Decide(Id, decision);
-        OutcomeText = wasPending
+        OutcomeText = applied
             ? outcome
             : "Already answered, cancelled or timed out before your decision; it was not changed.";
-        _report($"{(wasPending ? outcome : "Not changed")}: {Title}");
+        _report($"{(applied ? outcome : "Not changed")}: {Title}");
     }
 
     private static string KindName(PermissionKind kind) => kind switch
@@ -139,8 +159,8 @@ internal sealed partial class ApprovalCardViewModel : NeedsYouEntryViewModel
 
     private static string MemberName(ApprovalMember? member) => member switch
     {
-        { Kind: ApprovalMemberKind.Coordinator } => "Coordinator",
-        { IsKnown: true } => ApprovalText.MakeVisible(member.Name!),
+        { Kind: ApprovalMemberKind.Coordinator } => "Coordinator (the session's own agent)",
+        { IsKnown: true } => "Reported by the agent, not verified: " + ApprovalText.MakeVisible(member.Name!),
         _ => "Unknown member",
     };
 }

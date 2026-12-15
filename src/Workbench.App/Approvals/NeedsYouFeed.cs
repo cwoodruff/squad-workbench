@@ -115,6 +115,10 @@ internal sealed partial class NeedsYouFeed : ObservableObject, IDisposable
                     };
                     _cards.Add(request.Id, card);
                 }
+                else
+                {
+                    card.UpdateMember(item.Member);
+                }
 
                 next.Add(card);
             }

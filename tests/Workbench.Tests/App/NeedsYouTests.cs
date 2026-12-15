@@ -193,7 +193,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
         Assert.Equal("Fetch", card.Title);
         Assert.Equal("project", card.Project);
         Assert.Equal("/work/project", card.ProjectPath);
-        Assert.Equal("Dallas", card.MemberText);
+        Assert.Equal("Reported by the agent, not verified: Dallas", card.MemberText);
         Assert.Equal(["/work/project/out.txt"], card.Paths);
         Assert.Equal(["https://e.example/x"], card.Urls);
 
@@ -477,6 +477,194 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
         Assert.Empty(rig.Page.Entries);
         rig.Drain();
         Assert.Single(rig.Page.Entries);
+    });
+
+    // --- Bishop's #174 review: invisible text, backslashes, member names, outcomes, bounded approvals ---
+
+    [Theory]
+    [InlineData("\U000E0041", "\\u{E0041}")] // Unicode Tag block: hidden ASCII
+    [InlineData("\U000E007F", "\\u{E007F}")]
+    [InlineData("\uFE0F", "\\u{FE0F}")] // variation selector
+    [InlineData("\U000E0100", "\\u{E0100}")] // variation selector supplement
+    [InlineData("\u034F", "\\u{034F}")] // combining grapheme joiner
+    [InlineData("\u3164", "\\u{3164}")] // Hangul filler
+    [InlineData("\u115F", "\\u{115F}")]
+    [InlineData("\u1160", "\\u{1160}")]
+    [InlineData("\uFFA0", "\\u{FFA0}")]
+    [InlineData("\u202E", "\\u{202E}")] // bidirectional override
+    public Task InvisibleCharactersAreVisibleInTheCommandTitlePathUrlProjectAndFolder(string hidden, string shown) => headless.RunAsync(() =>
+    {
+        using var rig = new Rig();
+        rig.Ask("ls" + hidden, "title" + hidden, paths: ["/p" + hidden], urls: ["http://u" + hidden], workingDirectory: "/w/dir" + hidden);
+        var card = Assert.IsType<ApprovalCardViewModel>(Assert.Single(rig.Page.Entries));
+
+        foreach (var text in new[] { card.CommandText, card.Title, card.Paths[0], card.Urls[0], card.Project, card.ProjectPath })
+        {
+            Assert.Contains(shown, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(hidden, text, StringComparison.Ordinal);
+        }
+
+        var window = ShowCard(card);
+        try
+        {
+            var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToList();
+            Assert.Contains("ls" + shown, texts);
+            Assert.DoesNotContain(texts, text => text is not null && text.Contains(hidden, StringComparison.Ordinal));
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task ALiteralBackslashIsNotMistakenForAnEscapedControlCharacter() => headless.RunAsync(() =>
+    {
+        using var rig = new Rig();
+        rig.Ask("echo a\\nb");
+        rig.Ask("echo a\nb");
+        var cards = rig.Page.Entries.OfType<ApprovalCardViewModel>().ToList();
+
+        var literal = Assert.Single(cards, card => card.CommandText == "echo a\\\\nb");
+        var newline = Assert.Single(cards, card => card.CommandText == "echo a\\nb");
+        Assert.NotSame(literal, newline);
+    });
+
+    [Fact]
+    public Task AMemberNameIsShownAsReportedNotVerifiedAndFollowsALaterAttribution() => headless.RunAsync(() =>
+    {
+        using var rig = new Rig();
+        rig.Member = ApprovalMember.Unknown;
+        var (id, _, _) = rig.Ask("make");
+        var card = Assert.IsType<ApprovalCardViewModel>(Assert.Single(rig.Page.Entries));
+        Assert.Equal("Unknown member", card.MemberText);
+        var changes = new List<string?>();
+        card.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+        // The attribution arrives after the card exists: the same card is updated.
+        rig.Member = new ApprovalMember(ApprovalMemberKind.Member, "a1", "Ripley, the verified lead");
+        rig.Manager.Raise(id, new TranscriptEntry(1, ManualTimeProvider.DefaultStart, TranscriptEntryKind.MemberDispatch, "Dispatched"));
+        rig.Drain();
+
+        Assert.Same(card, Assert.Single(rig.Page.Entries));
+        Assert.Equal("Reported by the agent, not verified: Ripley, the verified lead", card.MemberText);
+        Assert.Contains(nameof(ApprovalCardViewModel.MemberText), changes);
+
+        var window = ShowCard(card);
+        try
+        {
+            var origin = window.GetVisualDescendants().OfType<SelectableTextBlock>().Single(block => block.Name == "Origin");
+            var text = string.Concat(origin.Inlines!.OfType<Avalonia.Controls.Documents.Run>().Select(run => run.Text));
+            Assert.Contains("Reported by the agent, not verified: Ripley, the verified lead", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task AnOutcomeIsNeverAllowedOnceForARequestThatHadExpired() => headless.RunAsync(() =>
+    {
+        using var rig = new Rig();
+        var (_, request, resolution) = rig.Ask("late");
+        var card = Assert.IsType<ApprovalCardViewModel>(Assert.Single(rig.Page.Entries));
+
+        // It expires after the card was built and before the click is handled.
+        rig.Broker.Expire(request.Id);
+        card.AllowOnceCommand.Execute(null);
+
+        Assert.Equal(ApprovalState.Expired, resolution.Result.State);
+        Assert.Equal(ApprovalDecision.Deny, resolution.Result.Decision);
+        Assert.DoesNotContain("Allowed", card.OutcomeText, StringComparison.Ordinal);
+        Assert.Contains("not changed", card.OutcomeText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Allowed", rig.NeedsYou.LastOutcome, StringComparison.Ordinal);
+    });
+
+    private static readonly string[] ButtonNames = ["AllowOnceButton", "DenyButton"];
+
+    private sealed class ThrowingBroker(IApprovalBroker inner) : IApprovalBroker
+    {
+        public bool Throw { get; set; } = true;
+
+        public IReadOnlyList<ApprovalRequest> Pending => inner.Pending;
+
+        public Task<ApprovalResolution> RequestAsync(ApprovalRequest request, CancellationToken ct) => inner.RequestAsync(request, ct);
+
+        public void Decide(ApprovalId id, ApprovalDecision decision) => inner.Decide(id, decision);
+
+        public bool TryDecide(ApprovalId id, ApprovalDecision decision) =>
+            Throw ? throw new InvalidOperationException("boom") : inner.TryDecide(id, decision);
+    }
+
+    [Fact]
+    public Task AThrowingDecisionLeavesTheCardAnswerable() => headless.RunAsync(() =>
+    {
+        using var rig = new Rig();
+        var (_, request, resolution) = rig.Ask("stuck?");
+        var broker = new ThrowingBroker(rig.Broker);
+        var reports = new List<string>();
+        var card = new ApprovalCardViewModel(request, ApprovalMember.Coordinator, broker, reports.Add)
+        {
+            SessionId = SessionId.New(),
+            Project = "p",
+            ProjectPath = "/p",
+            Since = ManualTimeProvider.DefaultStart,
+        };
+
+        card.AllowOnceCommand.Execute(null);
+
+        Assert.False(card.IsDecided);
+        Assert.True(card.AllowOnceCommand.CanExecute(null));
+        Assert.True(card.DenyCommand.CanExecute(null));
+        Assert.Contains("could not be sent", card.OutcomeText, StringComparison.Ordinal);
+        Assert.False(resolution.IsCompleted);
+
+        // The same request can still be answered.
+        broker.Throw = false;
+        card.DenyCommand.Execute(null);
+
+        Assert.True(card.IsDecided);
+        Assert.Equal("Denied", card.OutcomeText);
+        Assert.Equal(ApprovalState.Denied, resolution.Result.State);
+    });
+
+    [Fact]
+    public Task ALongCommandInTheSessionDetailScrollsSoTheButtonsStayReachable() => headless.RunAsync(() =>
+    {
+        using var rig = new Rig();
+        var (id, _, _) = rig.Ask(string.Join(' ', Enumerable.Range(0, 800).Select(i => "argument" + i)));
+        rig.Ask("second approval", existing: id);
+        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou);
+        var window = new Window { Width = 700, Height = 600, Content = new SessionDetailView { DataContext = detail } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().Single(candidate => candidate.Name == "ApprovalsScroll");
+            Assert.True(scroll.Bounds.Height <= 320, $"The approvals are {scroll.Bounds.Height} tall.");
+            Assert.True(scroll.Extent.Height > scroll.Viewport.Height, "The content is longer than its viewport, so it scrolls.");
+
+            var tabs = window.GetVisualDescendants().OfType<TabControl>().Single();
+            Assert.True(tabs.Bounds.Height > 0 && tabs.TranslatePoint(default, window)!.Value.Y < window.Height, "The transcript is still in the window.");
+
+            // Every card's Allow and Deny can be scrolled into the viewport.
+            foreach (var card in window.GetVisualDescendants().OfType<ApprovalCardView>().ToList())
+            {
+                foreach (var name in ButtonNames)
+                {
+                    var button = card.GetVisualDescendants().OfType<Button>().Single(candidate => candidate.Name == name);
+                    button.BringIntoView();
+                    Dispatcher.UIThread.RunJobs();
+                    var top = button.TranslatePoint(default, scroll)!.Value.Y;
+                    Assert.True(top >= -0.5 && top + button.Bounds.Height <= scroll.Viewport.Height + 0.5, $"{name} is at {top} in a viewport {scroll.Viewport.Height} tall.");
+                }
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
     });
 
     [Fact]

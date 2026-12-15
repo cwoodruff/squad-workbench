@@ -128,10 +128,13 @@ public sealed class ApprovalBroker : IApprovalBroker
     }
 
     /// <inheritdoc />
-    public void Decide(ApprovalId id, ApprovalDecision decision)
+    public void Decide(ApprovalId id, ApprovalDecision decision) => _ = TryDecide(id, decision);
+
+    /// <inheritdoc />
+    public bool TryDecide(ApprovalId id, ApprovalDecision decision)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        Complete(id, ReferenceEquals(decision, ApprovalDecision.AllowOnce) ? ApprovalState.Allowed : ApprovalState.Denied);
+        return Complete(id, ReferenceEquals(decision, ApprovalDecision.AllowOnce) ? ApprovalState.Allowed : ApprovalState.Denied);
     }
 
     /// <summary>
@@ -141,7 +144,7 @@ public sealed class ApprovalBroker : IApprovalBroker
     /// </summary>
     internal void Expire(ApprovalId id) => Complete(id, ApprovalState.Expired);
 
-    private void Complete(ApprovalId id, ApprovalState state)
+    private bool Complete(ApprovalId id, ApprovalState state)
     {
         Entry? entry;
         lock (_gate)
@@ -149,7 +152,7 @@ public sealed class ApprovalBroker : IApprovalBroker
             entry = _pending.Find(candidate => candidate.Request.Id == id);
             if (entry is null)
             {
-                return;
+                return false;
             }
 
             _pending.Remove(entry);
@@ -165,6 +168,7 @@ public sealed class ApprovalBroker : IApprovalBroker
             _ => ApprovalResolution.Denied,
         });
         PendingChanged?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     private TimeSpan? Timeout()

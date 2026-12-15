@@ -70,18 +70,27 @@
       </Border>
     </StackPanel>
 
-    <!-- Pending approvals for this session, above the transcript (WB-040). Never capped in height: the whole command must be readable. -->
-    <ItemsControl x:Name="Approvals"
+    <!--
+      Pending approvals for this session, above the transcript (WB-040). The block is bounded and
+      scrolls, so a very long command or several cards never push the transcript or the Allow and
+      Deny buttons out of the window. Nothing is cut: scrolling reaches all of the command.
+    -->
+    <ScrollViewer x:Name="ApprovalsScroll"
                   Grid.Row="1"
-                  ItemsSource="{Binding Approvals}"
-                  IsVisible="{Binding HasApprovals}"
-                  AutomationProperties.Name="Pending approvals">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="ap:ApprovalCardViewModel">
-          <views:ApprovalCardView />
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
+                  MaxHeight="320"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  IsVisible="{Binding HasApprovals}">
+      <ItemsControl x:Name="Approvals"
+                    ItemsSource="{Binding Approvals}"
+                    AutomationProperties.Name="Pending approvals">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="ap:ApprovalCardViewModel">
+            <views:ApprovalCardView />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
 
     <TabControl Grid.Row="2" x:Name="Tabs">
       <TabItem Header="Transcript" x:Name="TranscriptTab">

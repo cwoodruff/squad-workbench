@@ -54,6 +54,7 @@ public sealed class NeedsYouList : IDisposable
         _sessions = sessions;
         _broker = broker;
         sessions.SessionChanged += OnSessionChanged;
+        sessions.EntryRecorded += OnEntryRecorded;
         broker.PendingChanged += OnPendingChanged;
         lock (_gate)
         {
@@ -98,6 +99,7 @@ public sealed class NeedsYouList : IDisposable
         }
 
         _sessions.SessionChanged -= OnSessionChanged;
+        _sessions.EntryRecorded -= OnEntryRecorded;
         _broker.PendingChanged -= OnPendingChanged;
     }
 
@@ -116,6 +118,28 @@ public sealed class NeedsYouList : IDisposable
         }
 
         Refresh();
+    }
+
+    /// <summary>
+    /// Who asked is learned from tool-call and dispatch events, which can arrive after the approval
+    /// is pending. Those entries re-read the attribution; an item then differs and
+    /// <see cref="Changed"/> is raised, so a card never keeps a stale "unknown member".
+    /// </summary>
+    private void OnEntryRecorded(object? sender, SessionEntryNotification notification)
+    {
+        if (notification.Entry.Kind is TranscriptEntryKind.ToolCall or TranscriptEntryKind.MemberDispatch)
+        {
+            bool any;
+            lock (_gate)
+            {
+                any = _items.Any(item => item.Kind == NeedsYouKind.Approval && item.SessionId == notification.SessionId);
+            }
+
+            if (any)
+            {
+                Refresh();
+            }
+        }
     }
 
     private void OnPendingChanged(object? sender, EventArgs e) => Refresh();
@@ -141,8 +165,8 @@ public sealed class NeedsYouList : IDisposable
         }
     }
 
-    private static (NeedsYouKind, SessionId, ApprovalId?, DateTimeOffset) Key(NeedsYouItem item) =>
-        (item.Kind, item.SessionId, item.Approval?.Id, item.Since);
+    private static (NeedsYouKind, SessionId, ApprovalId?, DateTimeOffset, ApprovalMember?) Key(NeedsYouItem item) =>
+        (item.Kind, item.SessionId, item.Approval?.Id, item.Since, item.Member);
 
     private List<NeedsYouItem> Build()
     {

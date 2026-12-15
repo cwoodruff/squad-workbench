@@ -9,47 +9,93 @@ namespace Workbench.Core.Approvals;
 public static class ApprovalText
 {
     /// <summary>
-    /// Returns the text with every control, line-break, bidirectional and invisible formatting
-    /// character shown as a visible <c>\n</c>, <c>\t</c>, <c>\r</c> or <c>\u{XXXX}</c> escape. A
-    /// backslash is shown as it is. Every other character, including spaces, is unchanged, so the
-    /// display has the same length and order as the command plus the escapes.
+    /// Returns the text with every control, line-break, bidirectional and invisible character shown
+    /// as a visible <c>\n</c>, <c>\t</c>, <c>\r</c> or <c>\u{XXXX}</c> escape (four to six hex digits;
+    /// characters outside the Basic Multilingual Plane are escaped as one code point). Every other
+    /// character, including spaces, is unchanged, so the display has the same order as the command.
     /// </summary>
+    /// <remarks>
+    /// The mapping is reversible, so an escape can never be confused with text: a backslash is
+    /// shown as <c>\\</c> when it is followed by <c>n</c>, <c>t</c>, <c>r</c>, <c>u</c> or another
+    /// backslash (the characters that would make it look like an escape), and as itself otherwise,
+    /// so a Windows path such as <c>C:\Temp</c> reads as it is. A lone <c>\</c> followed by anything
+    /// else is a literal backslash; <c>\n</c> is a line feed and <c>\\n</c> is a backslash and an
+    /// <c>n</c>. Invisible characters hidden here: controls, format characters (which include the
+    /// Unicode Tag block U+E0000-E007F), variation selectors, the combining grapheme joiner U+034F,
+    /// the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, the braille blank U+2800, and any
+    /// unpaired surrogate.
+    /// </remarks>
     public static string MakeVisible(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
         StringBuilder? builder = null;
-        for (var i = 0; i < text.Length; i++)
+        var i = 0;
+        while (i < text.Length)
         {
-            var c = text[i];
-            var replacement = Replacement(c);
-            if (replacement is null)
+            var (value, length) = CodePointAt(text, i);
+            string? replacement;
+            if (value == '\\')
             {
-                builder?.Append(c);
-                continue;
+                // Doubled when what follows is, or would be shown as, something an escape starts with.
+                var follows = i + 1 < text.Length ? CodePointAt(text, i + 1) : (Value: -1, Length: 0);
+                replacement = follows.Value is 'n' or 't' or 'r' or 'u' or '\\' || Escape(follows.Value) is not null
+                    ? "\\\\"
+                    : null;
+            }
+            else
+            {
+                replacement = Escape(value);
             }
 
-            builder ??= new StringBuilder(text.Length + 8).Append(text, 0, i);
-            builder.Append(replacement);
+            if (replacement is null)
+            {
+                builder?.Append(text, i, length);
+            }
+            else
+            {
+                builder ??= new StringBuilder(text.Length + 8).Append(text, 0, i);
+                builder.Append(replacement);
+            }
+
+            i += length;
         }
 
         return builder?.ToString() ?? text;
     }
 
-    private static string? Replacement(char c) => c switch
+    /// <summary>The code point at <paramref name="index"/> and its length in chars; an unpaired surrogate is its own code point.</summary>
+    private static (int Value, int Length) CodePointAt(string text, int index) =>
+        char.IsHighSurrogate(text[index]) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1])
+            ? (char.ConvertToUtf32(text[index], text[index + 1]), 2)
+            : (text[index], 1);
+
+    /// <summary>The escape for a code point that is not shown as itself, or null. Never for a backslash.</summary>
+    private static string? Escape(int value) => value switch
     {
+        -1 or '\\' => null,
         '\n' => "\\n",
         '\r' => "\\r",
         '\t' => "\\t",
-        _ when char.IsControl(c) || IsInvisibleFormat(c) => $"\\u{{{(int)c:X4}}}",
+        _ when value is >= 0xD800 and <= 0xDFFF || IsHidden(value) => $"\\u{{{value:X4}}}",
         _ => null,
     };
 
-    private static bool IsInvisibleFormat(char c) =>
-        c is '\u00AD' or '\u061C' or '\u180E'
-        || (c >= '\u200B' && c <= '\u200F')
-        || (c >= '\u2028' && c <= '\u202E')
-        || (c >= '\u2060' && c <= '\u2064')
-        || (c >= '\u2066' && c <= '\u206F')
-        || c == '\uFEFF';
+    private static bool IsHidden(int value)
+    {
+        if (value is 0x034F or 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800 or 0x180E
+            or (>= 0xFE00 and <= 0xFE0F) or (>= 0x180B and <= 0x180D) or (>= 0xE0100 and <= 0xE01EF)
+            or (>= 0xE0000 and <= 0xE007F))
+        {
+            return true;
+        }
+
+        var category = value <= 0xFFFF
+            ? char.GetUnicodeCategory((char)value)
+            : System.Globalization.CharUnicodeInfo.GetUnicodeCategory(value);
+        return category is System.Globalization.UnicodeCategory.Control
+            or System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator
+            or System.Globalization.UnicodeCategory.ParagraphSeparator;
+    }
 }

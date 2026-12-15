@@ -255,7 +255,27 @@ public sealed class ApprovalBrokerTests : IDisposable
             .Select(method => method.Name)
             .Order(StringComparer.Ordinal);
 
-        Assert.Equal(["Decide", "RequestAsync", "add_PendingChanged", "get_Pending", "remove_PendingChanged"], methods);
+        // TryDecide is Decide that reports whether it ended the request; allow is still only AllowOnce on a pending request.
+        Assert.Equal(["Decide", "RequestAsync", "TryDecide", "add_PendingChanged", "get_Pending", "remove_PendingChanged"], methods);
+    }
+
+    [Fact]
+    public async Task TryDecideSaysWhetherItEndedTheRequest()
+    {
+        var broker = new ApprovalBroker();
+        var request = Request();
+        var task = broker.RequestAsync(request, Ct);
+
+        Assert.True(broker.TryDecide(request.Id, ApprovalDecision.AllowOnce));
+        Assert.False(broker.TryDecide(request.Id, ApprovalDecision.Deny));
+        Assert.Equal(ApprovalState.Allowed, (await task).State);
+
+        var late = Request();
+        var lateTask = broker.RequestAsync(late, Ct);
+        broker.Expire(late.Id);
+        Assert.False(broker.TryDecide(late.Id, ApprovalDecision.AllowOnce));
+        Assert.Equal(ApprovalState.Expired, (await lateTask).State);
+        Assert.False(broker.TryDecide(ApprovalId.New(), ApprovalDecision.AllowOnce));
     }
 
     // --- Under a session manager ---
