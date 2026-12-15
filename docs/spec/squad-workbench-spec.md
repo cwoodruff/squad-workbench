@@ -516,13 +516,15 @@ UX rules: an approval card always shows the full literal command, wrapped, never
 |---|---|---|---|
 | Tier | 1 | 2 | 3 |
 | Tray icon | Built in, click opens the menu | Built in, right-click opens the menu | Works on some desktops only. The app must run without it |
-| OS notifications | Unproven. Evaluate the Labs package and the fork in Spike C, otherwise native code. Likely needs a signed bundle | Third-party library | Third-party library over D-Bus |
+| OS notifications | `Avalonia.Labs.Notifications`, only from inside a `.app` bundle (see the notifications note below). Spike C (H6) saw a banner from a Labs-only send | `Avalonia.Labs.Notifications`, to be verified in WB-080 | `Avalonia.Labs.Notifications`, to be verified in WB-081 |
 | Autostart | LaunchAgent plist | Task Scheduler or Startup entry | systemd user unit or XDG autostart file |
 | Starting `squad` | Direct | npm installs a `.cmd` shim. See SEC-05 | Direct |
 | Ending an agent | Process tree kill | Process tree kill | Process tree kill |
 | Package | `.app` in a DMG | Installer | DEB, AppImage or tarball |
 | Trust | Developer ID and notarization | Code signing certificate | None required |
 | Settings and logs | Under the user's Application Support and Logs | Under `%APPDATA%` and `%LOCALAPPDATA%` | Under `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` with the usual fallbacks |
+
+Notifications on macOS: they require the app to run inside a `.app` bundle. A build started with `dotnet run` has no bundle, cannot show a notification, and must report `unsupported` rather than fail or stay silent. Labs shows a notification but reports neither the user's authorization status nor a denied request, so the product cannot tell "allowed" from "denied" through Labs. Settings and Doctor therefore show an unsupported notification state with its reason (no `.app` bundle, or the platform check failed), and otherwise show the authorization status as "unknown, notifications may be off in System Settings > Notifications" and never as "on" or "allowed". Developer ID signing is not needed to deliver a notification but is still needed to distribute the app (Trust row). The Windows and Linux cells are unverified (WB-080, WB-081).
 
 Notes: the tray is the primary "needs you" signal on every system because notifications are the weakest row. squad-hub's `src/service-install.js` is a working reference for all three autostart mechanisms. [Certain] .NET's `Process.Kill(entireProcessTree: true)` covers process tree termination on all three systems. [Certain]
 
@@ -649,6 +651,7 @@ Rules:
 | Hosting | Microsoft.Extensions.Hosting, DependencyInjection, Logging, Options |
 | Tests | xUnit v3, Avalonia.Headless |
 | Agent runtime | `Squad.Agents.AI` 2.0.0 and `GitHub.Copilot.SDK` 1.0.29, pinned from the Spike A result (D4) |
+| OS notifications | `Avalonia.Labs.Notifications` 12.2.0, behind `INotificationService` (FR-12, WB-043). No other notification package |
 | Storage | JSON Lines and JSON files. No database |
 | Packages | Central package management, exact versions, lock files committed |
 
@@ -2148,7 +2151,7 @@ A notification is a bonus signal on top of the tray. This issue adds the abstrac
 **Tasks**
 
 - [ ] Implement `INotificationService` in Core with a null implementation that reports unsupported
-- [ ] Implement the macOS service using the approach Spike C selected
+- [ ] Implement the macOS service with `Avalonia.Labs.Notifications` 12.2.0 (2.17), active only inside a `.app` bundle and reporting `unsupported` otherwise
 - [ ] Notify when an approval arrives and when a session starts awaiting input, at most once per item
 - [ ] Respect the notifications setting
 - [ ] Never include the full command text in a notification
@@ -2156,7 +2159,8 @@ A notification is a bonus signal on top of the tray. This issue adds the abstrac
 **Acceptance criteria**
 
 - [ ] On macOS a pending approval produces one notification when the approach from Spike C is available
-- [ ] When unsupported the app says so in Settings and Doctor
+- [ ] When unsupported (including a macOS run outside a `.app` bundle) the app says so in Settings and Doctor, with the reason
+- [ ] When Labs cannot report the authorization status, Settings and Doctor show it as unknown and never as allowed
 - [ ] Turning the setting off stops notifications
 
 ### [WB-044] Record approval requests and decisions in the journal
