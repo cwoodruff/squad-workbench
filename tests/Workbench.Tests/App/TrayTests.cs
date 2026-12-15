@@ -46,15 +46,15 @@ public sealed class TrayTests
         public void Dispose() => Disposed = true;
     }
 
-    private sealed class FakeShell : IAppShell
+    private sealed class FakeQuit : IQuitFlow
     {
-        public int Shows { get; private set; }
-
         public int Quits { get; private set; }
 
-        public void ShowMainWindow() => Shows++;
-
-        public void RequestQuit() => Quits++;
+        public Task RequestQuitAsync()
+        {
+            Quits++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class Rig : IDisposable
@@ -66,7 +66,7 @@ public sealed class TrayTests
             var list = new NeedsYouList(Manager, Broker);
             List = list;
             NeedsYou = new NeedsYouFeed(list, Broker, Manager, Navigator, Ui);
-            Controller = new TrayController(NeedsYou, Feed, Presenter, Shell, Navigator, Ui, NullLogger<TrayController>.Instance);
+            Controller = new TrayController(NeedsYou, Feed, Presenter, Shell, Quit, Navigator, Ui, NullLogger<TrayController>.Instance);
             Manager.Origins = request => Origins.TryGetValue(request.SessionId, out var id)
                 ? new ApprovalOrigin(id, ApprovalMember.Coordinator)
                 : null;
@@ -90,7 +90,9 @@ public sealed class TrayTests
 
         public FakePresenter Presenter { get; } = new();
 
-        public FakeShell Shell { get; } = new();
+        public RecordingAppShell Shell { get; } = new();
+
+        public FakeQuit Quit { get; } = new();
 
         public TrayController Controller { get; }
 
@@ -230,7 +232,7 @@ public sealed class TrayTests
         Assert.Equal(AppPage.NeedsYou, rig.Navigator.Current);
 
         actions.Quit();
-        Assert.Equal(1, rig.Shell.Quits);
+        Assert.Equal(1, rig.Quit.Quits);
     }
 
     [Fact]

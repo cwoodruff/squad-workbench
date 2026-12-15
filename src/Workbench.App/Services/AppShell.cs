@@ -32,5 +32,13 @@ internal sealed class AppShell(MainWindowHolder window) : IAppShell
         main.Activate();
     }
 
-    public void RequestQuit() => Desktop?.TryShutdown();
+    public void HideMainWindow()
+    {
+        if (window.Current is Window main)
+        {
+            main.Hide();
+        }
+    }
+
+    public void Exit() => Desktop?.TryShutdown();
 }

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
@@ -36,7 +37,23 @@ internal sealed partial class App : Application
             services.GetRequiredService<AppShell>().Desktop = desktop;
 
             var shutdown = services.GetRequiredService<ShutdownCoordinator>();
-            desktop.ShutdownRequested += (_, e) => shutdown.OnShutdownRequested(e, () => desktop.Shutdown());
+            // The tray keeps the app alive with no window; only Quit, a system shutdown or a signal ends it.
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var quit = services.GetRequiredService<QuitFlow>();
+            window.Closing += (_, e) =>
+            {
+                if (quit.OnWindowClosing(e.CloseReason == WindowCloseReason.WindowClosing))
+                {
+                    e.Cancel = true;
+                }
+            };
+            desktop.ShutdownRequested += (_, e) =>
+            {
+                // Quit confirmed, a system shutdown, a sign-out or a signal: the host stop that follows
+                // stops every session (the session manager is disposed with it), and the window may close.
+                quit.MarkExiting();
+                shutdown.OnShutdownRequested(e, () => desktop.Shutdown());
+            };
 
             // The host's console lifetime turns SIGTERM and Ctrl+C into a host stop request. Route
             // it into the same shutdown path as Quit, or the signal is swallowed and the app keeps

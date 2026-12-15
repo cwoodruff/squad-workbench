@@ -89,6 +89,16 @@ internal static class AppHost
         services.AddSingleton<IAppShell>(static p => p.GetRequiredService<AppShell>());
         services.AddSingleton<Workbench.App.Tray.ITrayPresenter, Workbench.App.Tray.AvaloniaTrayPresenter>();
         services.AddSingleton<Workbench.App.Tray.TrayController>();
+        services.AddSingleton<IQuitConfirmation, AvaloniaQuitConfirmation>();
+        services.AddSingleton(static p => new QuitFlow(
+            p.GetRequiredService<ISessionManager>(),
+            p.GetRequiredService<IApprovalBroker>(),
+            p.GetRequiredService<IQuitConfirmation>(),
+            p.GetRequiredService<IAppShell>(),
+            () => p.GetRequiredService<Workbench.App.Tray.TrayController>().IsAvailable,
+            p.GetRequiredService<ErrorSurface>(),
+            p.GetRequiredService<ILogger<QuitFlow>>()));
+        services.AddSingleton<IQuitFlow>(static p => p.GetRequiredService<QuitFlow>());
         services.AddSingleton<SessionFeed>();
         services.AddSingleton<SessionDetailViewModelFactory>();
         services.AddSingleton<NewSessionViewModelFactory>();

@@ -1,0 +1,26 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Workbench.App.ViewModels"
+        x:Class="Workbench.App.Views.QuitConfirmationWindow"
+        x:DataType="vm:QuitConfirmationViewModel"
+        Title="{Binding Title}"
+        Width="440"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+  <StackPanel Margin="20" Spacing="16">
+    <TextBlock x:Name="Message"
+               Text="{Binding Message}"
+               TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CancelButton"
+              Content="{Binding CancelText}"
+              Command="{Binding CancelCommand}"
+              IsCancel="True" />
+      <Button x:Name="QuitButton"
+              Content="{Binding QuitText}"
+              Command="{Binding QuitCommand}" />
+    </StackPanel>
+  </StackPanel>
+</Window>

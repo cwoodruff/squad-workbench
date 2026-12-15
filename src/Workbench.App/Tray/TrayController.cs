@@ -19,6 +19,7 @@ internal sealed partial class TrayController : IDisposable
     private readonly SessionFeed _sessions;
     private readonly ITrayPresenter _presenter;
     private readonly IAppShell _shell;
+    private readonly IQuitFlow _quit;
     private readonly INavigator _navigator;
     private readonly IUiDispatcher _ui;
     private readonly ILogger<TrayController> _logger;
@@ -31,6 +32,7 @@ internal sealed partial class TrayController : IDisposable
         SessionFeed sessions,
         ITrayPresenter presenter,
         IAppShell shell,
+        IQuitFlow quit,
         INavigator navigator,
         IUiDispatcher ui,
         ILogger<TrayController> logger)
@@ -39,6 +41,7 @@ internal sealed partial class TrayController : IDisposable
         ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(presenter);
         ArgumentNullException.ThrowIfNull(shell);
+        ArgumentNullException.ThrowIfNull(quit);
         ArgumentNullException.ThrowIfNull(navigator);
         ArgumentNullException.ThrowIfNull(ui);
         ArgumentNullException.ThrowIfNull(logger);
@@ -47,6 +50,7 @@ internal sealed partial class TrayController : IDisposable
         _sessions = sessions;
         _presenter = presenter;
         _shell = shell;
+        _quit = quit;
         _navigator = navigator;
         _ui = ui;
         _logger = logger;
@@ -74,7 +78,7 @@ internal sealed partial class TrayController : IDisposable
         var initial = Compute();
         try
         {
-            IsAvailable = _presenter.TryCreate(new TrayMenuActions(OpenWindow, OpenNeedsYou, _shell.RequestQuit), initial);
+            IsAvailable = _presenter.TryCreate(new TrayMenuActions(OpenWindow, OpenNeedsYou, () => _ = _quit.RequestQuitAsync()), initial);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
