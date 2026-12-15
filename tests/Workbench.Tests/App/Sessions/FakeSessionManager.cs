@@ -1,3 +1,4 @@
+using Workbench.App.Sessions;
 using Workbench.Core.Approvals;
 using Workbench.Core.Runtime;
 using Workbench.Core.Sessions;
@@ -205,7 +206,30 @@ internal sealed class FakeSessionManager : ISessionManager
         return Task.FromResult(SendResult);
     }
 
-    public Task StopAllAsync(CancellationToken ct) => Task.CompletedTask;
+    /// <summary>Each <see cref="StopAllAsync"/> call, with the sessions it ended.</summary>
+    public List<IReadOnlyList<SessionId>> StoppedAll { get; } = [];
+
+    /// <summary>Whether <see cref="StopAllAsync"/> ends the running sessions; false models one that will not stop.</summary>
+    public bool StopAllEnds { get; set; } = true;
+
+    /// <summary>What <see cref="StopAllAsync"/> throws after doing its work, when set.</summary>
+    public Exception? StopAllFailure { get; set; }
+
+    public Task StopAllAsync(CancellationToken ct)
+    {
+        var open = List().Where(info => !SessionText.IsFinished(info.Status)).Select(info => info.Id).ToList();
+        StoppedAll.Add(open);
+        if (StopAllEnds)
+        {
+            foreach (var id in open)
+            {
+                var info = Find(id)!;
+                Raise(SessionNotificationKind.Changed, info with { Status = SessionStatus.Stopped, ExitReason = ExitReason.StoppedByUser, LastActivityAt = info.LastActivityAt.AddSeconds(1), EndedAt = info.LastActivityAt.AddSeconds(1) });
+            }
+        }
+
+        return StopAllFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+    }
 
     public Task<SessionInfo> WaitForEndAsync(SessionId id, CancellationToken ct) => Task.FromResult(Find(id) ?? throw new KeyNotFoundException());
 
