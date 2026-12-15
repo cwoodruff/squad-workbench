@@ -172,6 +172,35 @@ public sealed class LiveSideEffectTests
         Assert.False(File.Exists(repo.File("marker.txt")), "The command ran although nobody allowed it.");
     }
 
+    /// <summary>
+    /// S5 smoke (ADR-0004 addendum): a real session start claims exactly one runtime process, the
+    /// verified <c>copilot-runtime</c> whose parent is this test process, and Stop ends it. macOS only:
+    /// that is the only platform where the claim is verified.
+    /// </summary>
+    [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
+    public async Task ARealSessionStartClaimsExactlyOneRuntimeProcessOfThisProcess()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "The first-turn pid claim is verified on macOS only (ADR-0004 addendum).");
+
+        await using var repo = await DisposableRepo.CreateAsync("plain");
+        var runtime = new CapturingRuntime(new CopilotSessionRuntime());
+        using var data = new TempDirectory();
+        await using var manager = SessionManagerFactory.Create(
+            runtime,
+            new SessionManagerSettings { DataRoot = data.Path, ApprovalBroker = new ApprovalBroker() });
+
+        var info = await manager.StartAsync(new StartSessionRequest { WorkingDirectory = repo.Project, Prompt = "This is an automated smoke test. Reply DONE and do nothing else. Do not run any command." }, Ct);
+        var pids = runtime.Last!.ProcessIds.ToArray();
+
+        var pid = Assert.Single(pids);
+        Assert.Equal(SessionStatus.Running, manager.Find(info.Id)!.Status);
+        Assert.True(IsRunning(pid));
+
+        await manager.StopAsync(info.Id, Ct);
+
+        Assert.False(IsRunning(pid), "The claimed runtime process outlived Stop.");
+    }
+
     private static string Marker(string tag) => $"WB-046-{tag} {Guid.NewGuid():N}";
 
     private static string AppendPrompt(string line, string file) =>

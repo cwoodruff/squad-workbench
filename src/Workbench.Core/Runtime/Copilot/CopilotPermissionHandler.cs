@@ -28,13 +28,18 @@ internal sealed class CopilotPermissionHandler
     private readonly IApprovalBroker _broker;
     private readonly TimeProvider _time;
     private readonly CancellationToken _sessionToken;
+    private readonly Task<bool>? _claimed;
 
+    // claimed completes with true once the session's runtime process is claimed (S5), false when the
+    // claim failed. A request that arrives earlier is held, never put to the broker, and rejected when
+    // the claim fails: nobody can approve what Stop could not end. Null: no claim is needed.
     public CopilotPermissionHandler(
         string sessionId,
         IApprovalBroker broker,
         Func<Func<long, RuntimeEvent>, bool> publish,
         TimeProvider time,
-        CancellationToken sessionToken)
+        CancellationToken sessionToken,
+        Task<bool>? claimed = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentNullException.ThrowIfNull(broker);
@@ -46,6 +51,7 @@ internal sealed class CopilotPermissionHandler
         _publishFactory = publish;
         _time = time;
         _sessionToken = sessionToken;
+        _claimed = claimed;
     }
 
     public async Task<PermissionDecision> HandleAsync(PermissionRequest request, PermissionInvocation invocation)
@@ -64,6 +70,11 @@ internal sealed class CopilotPermissionHandler
     private async Task<PermissionDecision> DecideAsync(PermissionRequest request)
     {
         if (request is null || _sessionToken.IsCancellationRequested)
+        {
+            return PermissionDecision.Reject(RejectFeedback);
+        }
+
+        if (_claimed is not null && !await _claimed.WaitAsync(_sessionToken).ConfigureAwait(false))
         {
             return PermissionDecision.Reject(RejectFeedback);
         }
