@@ -189,6 +189,44 @@ internal sealed class SessionManager : ISessionManager
 
     public IReadOnlyList<TranscriptEntry>? Transcript(SessionId id) => Lookup(id)?.Recorder!.Snapshot();
 
+    public async Task<SendInputResult> SendAsync(SessionId id, string input, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var live = Lookup(id) ?? throw new KeyNotFoundException($"No session {id}.");
+
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return SendInputResult.Refused("There is nothing to send: the message is empty.");
+        }
+
+        var runtime = live.Runtime;
+        if (runtime is null || !live.Recorder!.TryRecordInput(input, _time.GetUtcNow()))
+        {
+            return SendInputResult.Refused(NotAwaitingReason(live.Session.Status));
+        }
+
+        try
+        {
+            await runtime.SendAsync(input, ct).ConfigureAwait(false);
+            return SendInputResult.Accepted;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or OperationCanceledException)
+        {
+            live.Recorder.UndoInputMove();
+            return exception is OperationCanceledException
+                ? SendInputResult.Refused("The send was cancelled.")
+                : SendInputResult.Refused("The runtime did not accept the input: " + exception.Message);
+        }
+    }
+
+    private static string NotAwaitingReason(SessionStatus status) => status switch
+    {
+        SessionStatus.AwaitingApproval => "The session is waiting for an approval, not for input. Decide the approval first.",
+        SessionStatus.Starting => "The session is still starting and cannot take input yet.",
+        SessionStatus.Running => "The session is working. It accepts input only while it waits for it.",
+        _ => $"The session is {status} and takes no input.",
+    };
+
     public Task StopAsync(SessionId id, CancellationToken ct) =>
         StopCoreAsync(Lookup(id) ?? throw new KeyNotFoundException($"No session {id}."), ct);
 

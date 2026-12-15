@@ -179,6 +179,48 @@ internal sealed class TranscriptRecorder
         }
     }
 
+    /// <summary>
+    /// Records the user's follow-up input and moves an AwaitingInput session to Running, as one
+    /// step under the recorder's lock so that two sends cannot both be accepted and no runtime
+    /// event can come between the entry and the move (WB-038). Returns false, changing nothing,
+    /// when the session is not awaiting input.
+    /// </summary>
+    public bool TryRecordInput(string text, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        lock (_gate)
+        {
+            if (_session.Status != SessionStatus.AwaitingInput)
+            {
+                return false;
+            }
+
+            var entry = new TranscriptEntry(_next++, at, TranscriptEntryKind.User, Prepare(text));
+            _buffer.Add(entry);
+            Journal(entry);
+            EntryRecorded?.Invoke(this, entry);
+            Move(SessionStatus.Running, null);
+            _session.RecordActivity();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Puts a session back to AwaitingInput after the runtime refused input that
+    /// <see cref="TryRecordInput"/> had accepted. Does nothing if the session has moved on.
+    /// </summary>
+    public void UndoInputMove()
+    {
+        lock (_gate)
+        {
+            if (_session.Status == SessionStatus.Running)
+            {
+                Move(SessionStatus.AwaitingInput, null);
+            }
+        }
+    }
+
     private static string TextOf(RuntimeEvent runtimeEvent) => runtimeEvent switch
     {
         ToolCallStarted started => string.IsNullOrEmpty(started.Arguments) ? started.ToolName : $"{started.ToolName} {started.Arguments}",
@@ -347,7 +389,7 @@ internal sealed class TranscriptRecorder
         }
     }
 
-    private void Move(SessionStatus next, RuntimeEvent runtimeEvent)
+    private void Move(SessionStatus next, RuntimeEvent? runtimeEvent)
     {
         var from = _session.Status;
         ExitReason? exit = next switch

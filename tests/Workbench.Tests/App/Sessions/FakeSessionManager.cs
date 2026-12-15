@@ -189,6 +189,16 @@ internal sealed class FakeSessionManager : ISessionManager
         return Task.CompletedTask;
     }
 
+    public List<(SessionId Id, string Input)> Sent { get; } = [];
+
+    public SendInputResult SendResult { get; set; } = SendInputResult.Accepted;
+
+    public Task<SendInputResult> SendAsync(SessionId id, string input, CancellationToken ct)
+    {
+        Sent.Add((id, input));
+        return Task.FromResult(SendResult);
+    }
+
     public Task StopAllAsync(CancellationToken ct) => Task.CompletedTask;
 
     public Task<SessionInfo> WaitForEndAsync(SessionId id, CancellationToken ct) => Task.FromResult(Find(id) ?? throw new KeyNotFoundException());

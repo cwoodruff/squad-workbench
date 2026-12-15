@@ -112,6 +112,16 @@ public interface ISessionManager : IAsyncDisposable
     /// <summary>Stops every session that has not ended.</summary>
     public Task StopAllAsync(CancellationToken ct);
 
+    /// <summary>
+    /// Sends follow-up input to a session that is waiting for it (FR-06, WB-038). Only a session in
+    /// <see cref="SessionStatus.AwaitingInput"/> accepts input; any other session, and empty input,
+    /// is refused with a reason and nothing is sent or recorded. An accepted message is recorded in
+    /// the transcript and journal as a User entry, the session moves to Running, then the input
+    /// goes to the runtime. Two sends at once: one is accepted, the other refused.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">No such session.</exception>
+    public Task<SendInputResult> SendAsync(SessionId id, string input, CancellationToken ct);
+
     /// <summary>Waits until the session has ended and its process record is settled. Returns its final view.</summary>
     /// <exception cref="KeyNotFoundException">No such session.</exception>
     public Task<SessionInfo> WaitForEndAsync(SessionId id, CancellationToken ct);
@@ -119,6 +129,18 @@ public interface ISessionManager : IAsyncDisposable
     /// <summary>Removes an ended session from the list.</summary>
     /// <returns>True if it was removed; false if it is unknown or has not ended.</returns>
     public bool Remove(SessionId id);
+}
+
+/// <summary>The answer to <see cref="ISessionManager.SendAsync"/>.</summary>
+/// <param name="Sent">True when the input was recorded and handed to the runtime.</param>
+/// <param name="Reason">When refused, why, in words the user can read. Null when sent.</param>
+public sealed record SendInputResult(bool Sent, string? Reason)
+{
+    /// <summary>The input was sent.</summary>
+    public static SendInputResult Accepted { get; } = new(true, null);
+
+    /// <summary>The input was not sent, for <paramref name="reason"/>.</summary>
+    public static SendInputResult Refused(string reason) => new(false, reason);
 }
 
 /// <summary>Settings for <see cref="SessionManagerFactory"/>.</summary>
