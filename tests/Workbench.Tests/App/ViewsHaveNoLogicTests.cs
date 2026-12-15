@@ -1,6 +1,7 @@
 using System.CodeDom.Compiler;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Workbench.App.ViewModels;
 using Workbench.App.Views;
@@ -94,6 +95,18 @@ public sealed class ViewsHaveNoLogicTests
 
         Assert.Contains(violations, violation => violation.StartsWith("nested type <", StringComparison.Ordinal));
         Assert.Contains(violations, violation => violation.Contains("ldftn", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Positive control: a hand-written nested type is flagged even when it is named like the XAML
+    /// compiler's closure, because only a <see cref="CompilerGeneratedAttribute"/> type is skipped.
+    /// </summary>
+    [Fact]
+    public void HandWrittenTypeNamedLikeAXamlClosureIsFlagged()
+    {
+        var violations = Violations(typeof(ViewWithImpostorClosure));
+
+        Assert.Contains(violations, violation => violation.Contains("XamlClosure_1", StringComparison.Ordinal));
     }
 
     /// <summary>Positive control: the bare constructor shape the views use passes.</summary>
@@ -266,7 +279,17 @@ public sealed class ViewsHaveNoLogicTests
     /// The C# compiler's own names (<c>&lt;...&gt;</c>, for lambdas and closures) are not skipped.
     /// </summary>
     private static bool IsXamlCompilerMember(MemberInfo member) =>
-        member.Name.StartsWith('!') || member.Name.Any(char.IsControl);
+        member.Name.StartsWith('!') || member.Name.Any(char.IsControl) || IsXamlClosure(member);
+
+    /// <summary>
+    /// Debug builds make the XAML compiler emit nested closure types (<c>XamlClosure_1</c>). They
+    /// carry <see cref="CompilerGeneratedAttribute"/> but so do C# lambda closures, which must stay
+    /// flagged, so a generated type is skipped only when its name is the XAML compiler's.
+    /// </summary>
+    private static bool IsXamlClosure(MemberInfo member) =>
+        member is Type type
+        && type.GetCustomAttribute<CompilerGeneratedAttribute>() is not null
+        && type.Name.StartsWith("XamlClosure_", StringComparison.Ordinal);
 
     private sealed class ViewWithLogic : UserControl
     {
@@ -307,6 +330,20 @@ public sealed class ViewsHaveNoLogicTests
 
         [GeneratedCode("Avalonia.Generators.NameGenerator.InitializeComponentCodeGenerator", "test")]
         private void InitializeComponent()
+        {
+        }
+    }
+
+    private sealed class ViewWithImpostorClosure : UserControl
+    {
+        public ViewWithImpostorClosure() => InitializeComponent();
+
+        [GeneratedCode("Avalonia.Generators.NameGenerator.InitializeComponentCodeGenerator", "test")]
+        private void InitializeComponent()
+        {
+        }
+
+        internal sealed class XamlClosure_1
         {
         }
     }
