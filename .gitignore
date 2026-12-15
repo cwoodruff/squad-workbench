@@ -436,3 +436,4 @@ FodyWeavers.xsd
 .squad-workstream
 # squad:claude
 .claude/worktrees/
+/.idea
