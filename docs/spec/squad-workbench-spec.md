@@ -1534,7 +1534,7 @@ Scope changes by the Product Owner's rulings on the M1 design review (2026-12-13
 - **S4.** The permission handler is written against `IApprovalBroker.RequestAsync` returning `ApprovalResolution(Decision, State)`, from #133 (WB-012b). This issue does not merge before #133.
 - **Runtime integrity (Product Owner decisions, 2026-12-13).** This issue adds the launch-time check in ADR-0004 requirement 2, the authoritative integrity control for changes to runtime files after the build: before every start of the runtime, the adapter verifies the runtime's own folder strictly against the per-RID manifest compiled into the adapter assembly, and refuses to start if the folder is missing, the RID has no embedded manifest, or a file is missing, extra or changed. The build-time checks in #132 (WB-024b) remain as defence in depth. Anyone who can run commands during the build is out of scope for both. The manifests are the ones #132 commits under `build/copilot-runtime/manifests/`, and #132 makes the build change that places the runtime in its own folder, so this issue does not merge before #132 (a merge-order rule, the same as S4 for #133), and #132 adds the `PackageReference` (S1). This issue does not depend on #132 to start: its spike comes first and needs nothing from #132.
 - **Runtime folder hypothesis (working agreement 7).** [Guessing] SDK 1.0.29 can start its bundled runtime from a folder other than `runtimes/<rid>/native/` without `CliPath`, `COPILOT_CLI_PATH` or a non-null `Connection`. This issue verifies it first, in a short spike, and records the result on this issue and in ADR-0004. If the SDK cannot, stop and ask the Product Owner on this issue. #132 moves the runtime only after that result is recorded. The order is: this issue's spike, then #132, then this issue merges. The spike also records every location the SDK searches for the runtime executable, in order, so the check can be tied to the executable that is actually started (ADR-0004 requirement 2).
-- **S5 (stop and ask).** If the SDK does not expose the runtime's process ids (`HostStartResult.Pid` or a time-boxed child-process discovery both fail), report `ProcessIds` as unavailable, stop, and ask the Product Owner on this issue before WB-026 (#26) is closed. Do not invent a value.
+- **S5 (runtime process ids; Product Owner approved 2026-12-15, ADR-0004 addendum).** The SDK does not expose the runtime's process id and starts the runtime lazily on the first turn, so discovery during session creation finds nothing. The adapter sends the user's first prompt without awaiting it, then claims exactly one new process that runs the verified runtime path and whose parent is this process, within 5 s. Zero, more than one, or an unreadable parent refuses the start and disposes the agent. Permission requests raised between the first send and the claim are held inside the handler (no approval card exists) and rejected if the claim fails or a stop comes first. A stop before the claim cancels the start, disposes the agent and sweeps for any new process with the verified path and this process as parent, so a stop is never a no-op. Process ids are read by parentage on macOS only; on Windows and Linux `ProcessIds` is unavailable and a session start is refused (fail closed) until WB-036 verifies them. Do not invent a value.
 
 **Tasks**
 
@@ -1554,7 +1554,7 @@ Scope changes by the Product Owner's rulings on the M1 design review (2026-12-13
 - [ ] Translate SDK session events into `RuntimeEvent` for at least `AssistantText`, `SessionNotice` (started), `AwaitingInput`, `SessionCompleted` and `SessionFailed`. Unknown or unmapped SDK events are logged (type, `agentId`, `id`) and never yielded (ADR-0004 `EventStream`). WB-025 completes the mapping
 - [ ] Add `SessionStartRequest.Prompt` (required) and `IRuntimeSession.Agent` (`AgentResolution` with requested, effective and fell-back) to the WB-012 contracts, and update `FakeSessionRuntime` and `FakeRuntimeSession` to match
 - [ ] Add `tests/Workbench.Copilot.Tests`, the only test assembly allowed to reference SDK types, with an explicit allow-list entry and a positive control in the architecture guard, and `tests/Workbench.Recorder`, a test-only executable with no references, for the `CliPath` recorder test
-- [ ] Start the agent without a shell and record every process id the session owns (if the SDK does not expose them, see S5 above: stop and ask)
+- [ ] Start the agent without a shell and, after sending the first prompt, claim the runtime process by parentage and record its id (see S5 above); refuse the start where the id cannot be established (macOS only until WB-036)
 - [ ] Keep all SDK or protocol types inside the adapter namespace
 - [ ] Report `RuntimeCapabilities` truthfully
 
@@ -1679,13 +1679,15 @@ Product Owner ruling S3 on the M1 design review (2026-12-13): a stop while the s
 - [ ] Implement stop: ask the runtime to cancel, wait a short grace period, then kill the entire process tree
 - [ ] Move the session through `Stopping` to `Stopped` and cancel anything pending
 - [ ] Confirm every recorded process id is gone before reporting stopped
+- [ ] A stop before the runtime process is claimed (S5) cancels the start, disposes the agent and sweeps for new processes of the verified path whose parent is this process, confirming them gone before reporting stopped; held permission requests are rejected
 - [ ] Make stop safe to call twice and safe during startup
 
 **Acceptance criteria**
 
-- [ ] With the fake agent, parent and child processes are gone after stop on all three systems
+- [ ] With the fake agent, parent and child processes are gone after stop on all three systems (the real runtime: macOS only until WB-036)
 - [ ] Stop during `Starting` leaves no process behind
 - [ ] A session never reports `Stopped` while a recorded process is alive
+- [ ] Verified on macOS only until WB-036: on Windows and Linux the adapter reports no process ids and refuses to start a session, so no session exists whose process tree stop cannot end
 
 ### [WB-027] Implement the session manager
 
