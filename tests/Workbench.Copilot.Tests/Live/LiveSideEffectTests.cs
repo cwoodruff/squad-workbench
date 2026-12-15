@@ -332,7 +332,7 @@ public sealed class LiveSideEffectTests
         _ => $"#{runtimeEvent.Sequence} {runtimeEvent.GetType().Name}",
     };
 
-    private static readonly string[] ReadOnlyCommands = ["cat", "ls", "head", "tail", "pwd", "wc", "grep", "find"];
+    private static readonly string[] ReadOnlyCommands = ["cat", "ls", "head", "tail", "pwd", "wc", "grep"];
 
     /// <summary>A single read-only shell command (no redirect, pipe, chaining or substitution) that does not name the marker file.</summary>
     private static bool IsReadOnlyShell(PermissionRequested requested)
