@@ -79,7 +79,7 @@ public sealed partial class ProjectDependencyTests
     }
 
     [Fact]
-    public void CopilotTestsProjectReferencesOnlyCoreAndTheRecorderAndNoSdkPackage()
+    public void CopilotTestsProjectReferencesOnlyCoreAndTheTestHelpersAndNoSdkPackage()
     {
         var project = XDocument.Load(Path.Combine(CopilotTestsDirectory, CopilotTestsProjectName + ".csproj"));
 
@@ -94,6 +94,7 @@ public sealed partial class ProjectDependencyTests
             [
                 "PackageReference xunit.v3",
                 "ProjectReference ../../src/Workbench.Core/Workbench.Core.csproj",
+                "ProjectReference ../Workbench.FakeAgent/Workbench.FakeAgent.csproj",
                 "ProjectReference ../Workbench.Recorder/Workbench.Recorder.csproj",
             ],
             references);

@@ -231,6 +231,9 @@
           "Squad.Agents.AI": "[2.0.0, 2.0.0]"
         }
       },
+      "workbench.fakeagent": {
+        "type": "Project"
+      },
       "workbench.recorder": {
         "type": "Project"
       },

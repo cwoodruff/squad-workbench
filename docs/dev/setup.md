@@ -363,6 +363,27 @@ Any test that needs Copilot or the Squad CLI is tagged and excluded from CI (sec
 
 Live agent runs happen only in disposable test repositories, never in this repository's working tree ([working agreement 10](../spec/squad-workbench-spec.md#218-working-agreements)). A helper script for creating those repositories is planned in WB-006.
 
+#### Side-effect acceptance suite (WB-046)
+
+The suite checks the file system, not agent text: an allowed request must leave its marker, a denied one must leave nothing. It has two parts.
+
+**Runs in CI and locally** (no Copilot needed). `tests/Workbench.Copilot.Tests/SideEffectTests.cs` sends the recorded Spike A requests (a write in the project, a write outside it, a URL fetch) through the production permission handler and the real approval broker. It then starts a real process (`Workbench.FakeAgent act`) that appends the marker line, or fetches a loopback URL, only if the handler approved. It covers allow, deny, a request held five minutes (on a manual clock) and answered either way, a request that expires, and a session that ends while a request is open. `tests/Workbench.Tests/Sessions/RealProcessStopTests.cs` starts real agent and child processes and checks that Stop, Stop all and Quit (the shutdown coordinator over a real host) end the whole tree, even when the runtime's own stop does nothing.
+
+**Local only, against a live Copilot session**: `tests/Workbench.Copilot.Tests/Live/LiveSideEffectTests.cs`. Every test has `Category=Live`, so CI skips it. They are also skipped unless you set `WB_LIVE_COPILOT=1`, so an ordinary local `dotnet test` never spends Copilot usage by accident. They need the Copilot CLI signed in, every `COPILOT_*` variable unset, and for the team-member tests the Squad CLI 2.x on the `PATH` (`scripts/disposable-repo.sh` runs `squad init`).
+
+```sh
+# Everything except the live tests (what CI runs):
+dotnet test --solution Workbench.sln --filter-not-trait "Category=Live"
+
+# The live side-effect suite only:
+WB_LIVE_COPILOT=1 dotnet test --solution Workbench.sln --filter-trait "Category=Live" --filter-class "*LiveSideEffectTests"
+
+# One test, for example the five-minute member hold with allow:
+WB_LIVE_COPILOT=1 dotnet test --solution Workbench.sln --filter-method "*AMemberRequestHeldForFiveMinutesCreatesTheMarkerWhenAllowed"
+```
+
+Expect about 25 to 30 minutes for the whole live suite. This is an estimate from the test design, not a measurement: six short tests (allow and deny for a write in the project, a write outside it and a URL fetch) are bounded at four minutes each, the two team-member tests hold a request for five real minutes each and are bounded at twelve, and the Stop test is bounded at four. Each test makes its own disposable repository and removes it afterwards.
+
 ## 8. Work with the team
 
 This repository uses Squad. See [CLAUDE.md](../../CLAUDE.md) for how to start the team in Claude Code, and [CONTRIBUTING.md](../../CONTRIBUTING.md) for branches, commits and the definition of done.

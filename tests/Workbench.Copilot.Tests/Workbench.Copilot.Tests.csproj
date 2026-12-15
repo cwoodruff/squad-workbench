@@ -25,6 +25,8 @@
     <ProjectReference Include="..\..\src\Workbench.Core\Workbench.Core.csproj" />
     <!-- Built and copied next to the tests, executable included. Its code is not used from here. -->
     <ProjectReference Include="..\Workbench.Recorder\Workbench.Recorder.csproj" />
+    <!-- Built and copied next to the tests: the process that acts, or not, after an approval (WB-046). -->
+    <ProjectReference Include="..\Workbench.FakeAgent\Workbench.FakeAgent.csproj" />
   </ItemGroup>
 
   <!-- Recorded SDK event JSON (spike B) for the translator tests. -->
