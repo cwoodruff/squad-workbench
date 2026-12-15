@@ -32,6 +32,23 @@ internal static class Notifiers
         }
     }
 
+    // H6 labs-only check: sends ONLY through Avalonia.Labs.Notifications. The native calls here are
+    // read-only (settings and delivered list); nothing native is requested or sent.
+    public static void LabsOnlyCheck()
+    {
+        Log.Write("check: ==== H6 labs-only check ====");
+        if (OperatingSystem.IsMacOS()) MacInterop.UNReadState("BEFORE");
+        Thread.Sleep(500);
+        Try("labs", () => Labs("Spike C", "H6 labs-only check"));
+        Log.Write("check: Labs Show() was called. WATCH THE SCREEN NOW: did a banner titled 'Spike C' appear?");
+        Task.Delay(3000).ContinueWith(_ =>
+        {
+            if (OperatingSystem.IsMacOS()) MacInterop.UNReadState("AFTER");
+            Thread.Sleep(1500);
+            Log.Write("check: ==== end. Record: banner yes/no, permission BEFORE/AFTER, delivered count ====");
+        });
+    }
+
     private static void Try(string name, Action action)
     {
         try

@@ -202,3 +202,33 @@ Run it from a normal terminal: the Claude Code sandbox blocks both the GUI and `
 2. **Notifications (FR-12): `Avalonia.Labs.Notifications` on all three systems**, behind `INotificationService`, after a `spec-change` pull request adds it to 2.17. On macOS it requires a `.app` bundle. Its delivery on macOS is **unproven**: check H6 passed, but both the native `UNUserNotificationCenter` and Labs commands were sent, so it is unknown which delivered the banners. A test that sends only `notify labs` must confirm Labs before it is relied on. H6 does show that notifications do not need Developer ID signing; signing is still required for distribution (2.12 "Trust").
 3. **Not viable:** `DesktopNotifications.Apple` 1.3.1 and its forks (no native library shipped, hard-coded content, archived upstream), and `NSUserNotificationCenter` (deprecated, nothing seen).
 4. **Spec follow-ups for Ripley** (agreement 8, not changed here): 2.12 should say macOS notifications need a `.app` bundle and that development runs have none; 2.12's Windows and Linux rows say "third-party library", while the recommended package is AvaloniaUI's own Labs package; the tray icon can be hidden behind the notch on MacBooks, which weakens "the tray is the primary signal".
+
+## H6 labs-only check (issue #43)
+
+**Status: prepared, not yet run.** Result to be recorded by the Product Owner. Decision #43 option B: before the `spec-change` PR for 2.17, prove that `Avalonia.Labs.Notifications` alone delivers on macOS. The code lives in the spike area only; nothing is added to `src/` (2.17, agreement 9).
+
+What it does: a new control command `labscheck` sends ONLY the Labs notification (`notify labs` path). It makes no native `requestAuthorization` call and adds no native request. Its only native calls are read-only: it logs the permission state and the delivered-notification count before and 3 s after the send.
+
+Run on the Mac, from a normal Terminal (clone or worktree of this branch):
+
+```sh
+cd spikes/spike-c-shell
+./labs-only-check.sh              # builds the ad-hoc bundle, registers it, launches it, waits for Enter, sends, prints the log
+echo "quit" >> /tmp/spikec-labs.ctl   # when done
+./labs-only-check.sh reset        # forget permission (tccutil reset All local.spike.workbench-shell-c), unregister, delete temp files
+```
+
+Needs network for the first restore. Manual equivalent: `./make-bundle.sh /tmp/spikec-labs adhoc`, `lsregister -f /tmp/spikec-labs/SpikeC.app`, `open -n ... --args --control /tmp/spikec-labs.ctl --log /tmp/spikec-labs.log`, wait for `control channel polling`, then `echo "labscheck" >> /tmp/spikec-labs.ctl`.
+
+Notifications must be allowed for "Spike C" (System Settings > Notifications) before the send. From H6 the entry exists on the PO's Mac. After a reset, the entry may not exist until something requests permission; the app does not request it for this check, so if the first Labs send shows the prompt, Labs itself requests permission (itself a useful finding): click Allow and send `labscheck` again.
+
+Record, in this section:
+
+| Observation | Where | Result |
+|---|---|---|
+| A. Banner "Spike C" / "H6 labs-only check" shown | screen, or Notification Center | YES / NO |
+| B. Permission BEFORE and AFTER | `check: BEFORE/AFTER permission = ...` | ALLOWED / DENIED / NOT DETERMINED |
+| C. Delivered count AFTER | `check: AFTER delivered notifications ... = N` | N |
+| D. (optional, H7) click the banner | `labs: NotificationCompleted ... activated=True` | yes / no |
+
+Reading it: banner YES with permission ALLOWED proves Labs delivers on macOS, so the 2.17 `spec-change` PR can proceed. Banner NO with ALLOWED and count 0 means Labs does not deliver (the earlier banners came from `notify un`), so the recommendation must change. NOT DETERMINED or DENIED means the check was invalid: allow notifications and rerun.
