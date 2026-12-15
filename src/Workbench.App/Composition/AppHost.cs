@@ -92,6 +92,7 @@ internal static class AppHost
         services.AddSingleton<IQuitConfirmation, AvaloniaQuitConfirmation>();
         services.AddSingleton(static p => new QuitFlow(
             p.GetRequiredService<ISessionManager>(),
+            p.GetRequiredService<IApprovalBroker>(),
             p.GetRequiredService<IQuitConfirmation>(),
             p.GetRequiredService<IAppShell>(),
             () => p.GetRequiredService<Workbench.App.Tray.TrayController>().IsAvailable,

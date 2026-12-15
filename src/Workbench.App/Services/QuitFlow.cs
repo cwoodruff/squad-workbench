@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Workbench.App.Sessions;
+using Workbench.Core.Approvals;
 using Workbench.Core.Sessions;
 
 namespace Workbench.App.Services;
@@ -14,6 +15,7 @@ namespace Workbench.App.Services;
 internal sealed partial class QuitFlow : IQuitFlow
 {
     private readonly ISessionManager _sessions;
+    private readonly IApprovalBroker _broker;
     private readonly IQuitConfirmation _confirmation;
     private readonly IAppShell _shell;
     private readonly Func<bool> _trayAvailable;
@@ -23,6 +25,7 @@ internal sealed partial class QuitFlow : IQuitFlow
 
     public QuitFlow(
         ISessionManager sessions,
+        IApprovalBroker broker,
         IQuitConfirmation confirmation,
         IAppShell shell,
         Func<bool> trayAvailable,
@@ -30,6 +33,7 @@ internal sealed partial class QuitFlow : IQuitFlow
         ILogger<QuitFlow> logger)
     {
         ArgumentNullException.ThrowIfNull(sessions);
+        ArgumentNullException.ThrowIfNull(broker);
         ArgumentNullException.ThrowIfNull(confirmation);
         ArgumentNullException.ThrowIfNull(shell);
         ArgumentNullException.ThrowIfNull(trayAvailable);
@@ -37,6 +41,7 @@ internal sealed partial class QuitFlow : IQuitFlow
         ArgumentNullException.ThrowIfNull(logger);
 
         _sessions = sessions;
+        _broker = broker;
         _confirmation = confirmation;
         _shell = shell;
         _trayAvailable = trayAvailable;
@@ -115,15 +120,44 @@ internal sealed partial class QuitFlow : IQuitFlow
 
     private int CountRunning() => _sessions.List().Count(session => !SessionText.IsFinished(session.Status));
 
+    /// <summary>
+    /// Denies every pending approval. Stopping a session takes a grace period, and a click on Allow
+    /// during it would let an action run that the user is quitting to prevent. Denial comes first,
+    /// and anything announced while the sessions stop is denied as it appears.
+    /// </summary>
+    private void DenyPendingApprovals()
+    {
+        foreach (var request in _broker.Pending)
+        {
+            try
+            {
+                _broker.Decide(request.Id, ApprovalDecision.Deny);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                LogDenyFailed(exception);
+            }
+        }
+    }
+
+    private void OnPendingChangedWhileQuitting(object? sender, EventArgs e) => DenyPendingApprovals();
+
     private async Task<bool> StopSessionsAsync()
     {
+        _broker.PendingChanged += OnPendingChangedWhileQuitting;
         try
         {
+            DenyPendingApprovals();
             await _sessions.StopAllAsync(CancellationToken.None).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             LogStopFailed(exception);
+        }
+        finally
+        {
+            _broker.PendingChanged -= OnPendingChangedWhileQuitting;
+            DenyPendingApprovals();
         }
 
         var left = CountRunning();
@@ -140,6 +174,9 @@ internal sealed partial class QuitFlow : IQuitFlow
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Error, Message = "Stopping the sessions failed during quit")]
     private partial void LogStopFailed(Exception exception);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Error, Message = "Denying a pending approval failed during quit")]
+    private partial void LogDenyFailed(Exception exception);
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Error, Message = "The quit flow failed")]
     private partial void LogQuitFailed(Exception exception);

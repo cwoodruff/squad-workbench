@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Workbench.App.Services;
 using Workbench.App.ViewModels;
+using Workbench.Core.Approvals;
 using Workbench.Core.Sessions;
 using Workbench.Tests.App.Sessions;
 
@@ -45,12 +46,14 @@ public sealed class QuitFlowTests
         public Rig(bool tray = true)
         {
             Tray = tray;
-            Flow = new QuitFlow(Manager, Confirm, Shell, () => Tray, Errors, NullLogger<QuitFlow>.Instance);
+            Flow = new QuitFlow(Manager, Broker, Confirm, Shell, () => Tray, Errors, NullLogger<QuitFlow>.Instance);
         }
 
         public bool Tray { get; set; }
 
         public FakeSessionManager Manager { get; } = new();
+
+        public ApprovalBroker Broker { get; } = new();
 
         public FakeConfirmation Confirm { get; } = new();
 
@@ -66,6 +69,77 @@ public sealed class QuitFlowTests
             Manager.Seed(FakeSessionManager.Info(id, SessionStatus.Running));
             return id;
         }
+    }
+
+    private static ApprovalRequest Ask() => new()
+    {
+        Id = ApprovalId.New(),
+        SessionId = "session",
+        Kind = PermissionKind.Shell,
+        RuntimeKind = "shell",
+        Title = "title",
+        CommandOrTarget = "dotnet build",
+        RequestedAt = DateTimeOffset.UnixEpoch,
+    };
+
+    [Fact]
+    public async Task QuitDeniesEveryPendingApprovalBeforeStoppingAndNoneCanThenBeAllowed()
+    {
+        var rig = new Rig();
+        rig.AddRunning();
+        var first = Ask();
+        var second = Ask();
+        var firstTask = rig.Broker.RequestAsync(first, TestContext.Current.CancellationToken);
+        var secondTask = rig.Broker.RequestAsync(second, TestContext.Current.CancellationToken);
+        var pendingWhenStopping = -1;
+        var resolvedBeforeStop = false;
+        rig.Manager.OnStopAll = () =>
+        {
+            pendingWhenStopping = rig.Broker.Pending.Count;
+            resolvedBeforeStop = firstTask.IsCompleted && secondTask.IsCompleted;
+            // A click on Allow during the stop grace period.
+            Assert.False(rig.Broker.TryDecide(first.Id, ApprovalDecision.AllowOnce));
+        };
+
+        await rig.Flow.RequestQuitAsync();
+
+        Assert.Equal(0, pendingWhenStopping);
+        Assert.True(resolvedBeforeStop);
+        Assert.Equal(ApprovalState.Denied, (await firstTask).State);
+        Assert.Equal(ApprovalState.Denied, (await secondTask).State);
+        Assert.False(rig.Broker.TryDecide(second.Id, ApprovalDecision.AllowOnce));
+        Assert.Equal(1, rig.Shell.Exits);
+    }
+
+    [Fact]
+    public async Task AnApprovalAnnouncedWhileTheSessionsStopIsDeniedToo()
+    {
+        var rig = new Rig();
+        rig.AddRunning();
+        var late = Ask();
+        Task<ApprovalResolution>? lateTask = null;
+        rig.Manager.OnStopAll = () => lateTask = rig.Broker.RequestAsync(late, TestContext.Current.CancellationToken);
+
+        await rig.Flow.RequestQuitAsync();
+
+        Assert.NotNull(lateTask);
+        Assert.Equal(ApprovalState.Denied, (await lateTask).State);
+        Assert.Empty(rig.Broker.Pending);
+    }
+
+    [Fact]
+    public async Task DecliningTheQuitLeavesPendingApprovalsAlone()
+    {
+        var rig = new Rig();
+        rig.AddRunning();
+        rig.Confirm.Answer = false;
+        var request = Ask();
+        var task = rig.Broker.RequestAsync(request, TestContext.Current.CancellationToken);
+
+        await rig.Flow.RequestQuitAsync();
+
+        Assert.False(task.IsCompleted);
+        Assert.Single(rig.Broker.Pending);
     }
 
     [Fact]
@@ -184,7 +258,7 @@ public sealed class QuitFlowTests
         rig.AddRunning();
         var gate = new TaskCompletionSource<bool>();
         var slow = new SlowConfirmation(gate.Task);
-        var flow = new QuitFlow(rig.Manager, slow, rig.Shell, () => true, rig.Errors, NullLogger<QuitFlow>.Instance);
+        var flow = new QuitFlow(rig.Manager, rig.Broker, slow, rig.Shell, () => true, rig.Errors, NullLogger<QuitFlow>.Instance);
 
         var first = flow.RequestQuitAsync();
         await flow.RequestQuitAsync();

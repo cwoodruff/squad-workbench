@@ -215,8 +215,12 @@ internal sealed class FakeSessionManager : ISessionManager
     /// <summary>What <see cref="StopAllAsync"/> throws after doing its work, when set.</summary>
     public Exception? StopAllFailure { get; set; }
 
+    /// <summary>Runs at the start of <see cref="StopAllAsync"/>, to model something happening while sessions stop.</summary>
+    public Action? OnStopAll { get; set; }
+
     public Task StopAllAsync(CancellationToken ct)
     {
+        OnStopAll?.Invoke();
         var open = List().Where(info => !SessionText.IsFinished(info.Status)).Select(info => info.Id).ToList();
         StoppedAll.Add(open);
         if (StopAllEnds)
