@@ -120,6 +120,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
     private static Window ShowCard(ApprovalCardViewModel card) => Show(new ApprovalCardView { DataContext = card });
 
     [Fact]
+    [Trait("Security", "SEC-10")]
     public Task TheFullLiteralCommandIsShownAsWrappedMonospaceTextWithoutTruncation() => headless.RunAsync(() =>
     {
         // A very long command with no spaces at all, and one that has them: both must be shown whole.
@@ -518,6 +519,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
     });
 
     [Fact]
+    [Trait("Security", "SEC-10")]
     public Task ALiteralBackslashIsNotMistakenForAnEscapedControlCharacter() => headless.RunAsync(() =>
     {
         using var rig = new Rig();

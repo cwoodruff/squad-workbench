@@ -97,6 +97,7 @@ public sealed class PermissionHandlerTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task ANullResultIsRejected()
     {
         var harness = new Harness();
@@ -106,6 +107,7 @@ public sealed class PermissionHandlerTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task AnInvalidResolutionIsRejected()
     {
         var harness = new Harness();
@@ -115,6 +117,7 @@ public sealed class PermissionHandlerTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task AnExceptionFromTheBrokerIsRejected()
     {
         var harness = new Harness();
@@ -142,6 +145,7 @@ public sealed class PermissionHandlerTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task ACancelledSessionTokenIsRejectedWithoutAskingTheBroker()
     {
         var harness = new Harness();
@@ -169,6 +173,7 @@ public sealed class PermissionHandlerTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task AllowIsWithheldWhenTheResolvedEventWasNotYielded()
     {
         var harness = new Harness { FailOn = 1 };
@@ -188,6 +193,7 @@ public sealed class PermissionHandlerTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task AnUnknownKindIsRejectedEvenIfTheBrokerAllows()
     {
         var harness = new Harness();
@@ -200,6 +206,7 @@ public sealed class PermissionHandlerTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task OnlyApproveOnceOrRejectIsEverReturned()
     {
         var harness = new Harness();

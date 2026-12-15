@@ -21,6 +21,7 @@ public sealed class ApprovalTimeoutTests
     };
 
     [Fact]
+    [Trait("Security", "SEC-03")]
     public void WithTheSettingOffAnApprovalStaysPendingIndefinitely()
     {
         var time = new ManualTimeProvider();
@@ -36,6 +37,7 @@ public sealed class ApprovalTimeoutTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-03")]
     public void TheDefaultBrokerNeverExpires()
     {
         var broker = new ApprovalBroker();
@@ -46,6 +48,7 @@ public sealed class ApprovalTimeoutTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-03")]
     public async Task WithTheSettingOnTheApprovalIsDeniedExactlyAtTheConfiguredTime()
     {
         var time = new ManualTimeProvider();
@@ -149,6 +152,8 @@ public sealed class ApprovalTimeoutTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
+    [Trait("Security", "SEC-03")]
     public void TheBrokersPublicSurfaceHasNoWayToAllowByTimeout()
     {
         var parameters = typeof(ApprovalBroker).GetConstructors()

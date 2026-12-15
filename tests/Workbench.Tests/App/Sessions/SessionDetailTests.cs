@@ -92,6 +92,7 @@ public sealed class SessionDetailTests(HeadlessSetup headless)
             ];
 
     [Fact]
+    [Trait("Security", "SEC-10")]
     public Task MarkupCharactersAreShownLiterally() => headless.RunAsync(() =>
     {
         using var rig = new Rig(SessionId.New(), [.. MarkupTexts.Select((t, i) => Entry(i, t))]);

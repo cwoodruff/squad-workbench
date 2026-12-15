@@ -48,6 +48,7 @@ public sealed class LaunchGuardTests
 
     [Theory]
     [MemberData(nameof(PermissionFlags))]
+    [Trait("Security", "SEC-02")]
     public void AConnectionCarryingAPermissionOpeningFlagIsRefusedNamingTheFlag(string arg)
     {
         var client = new CopilotClientOptions { Connection = RuntimeConnection.ForStdio(null, [arg]) };
@@ -117,6 +118,7 @@ public sealed class LaunchGuardTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-02")]
     public void TheAdaptersOptionsNeverSetCliPath()
     {
         var options = CopilotAgentOptions.Create("/work", null, (_, _) => throw new InvalidOperationException(), _ => { }, NoEnvironment, () => { });
@@ -125,6 +127,7 @@ public sealed class LaunchGuardTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-02")]
     public void ARecorderSetAsCliPathMakesSquadInjectAllowAllAndTheProductionHookRefusesNamingTheFlag()
     {
         var recorder = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Workbench.Recorder.exe" : "Workbench.Recorder");

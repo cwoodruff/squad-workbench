@@ -53,6 +53,8 @@ public sealed class ApprovalBrokerTests : IDisposable
 
     /// <summary>The criterion "never resolves to allowed without an explicit decision, proven by a test that waits".</summary>
     [Fact]
+    [Trait("Security", "SEC-01")]
+    [Trait("Security", "SEC-03")]
     public async Task APendingApprovalNeverResolvesWithoutADecision()
     {
         var broker = new ApprovalBroker();
@@ -233,6 +235,7 @@ public sealed class ApprovalBrokerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-03")]
     public async Task ExpiredIsADenialAndNothingElseEverExpires()
     {
         var broker = new ApprovalBroker();
@@ -248,6 +251,7 @@ public sealed class ApprovalBrokerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public void TheBrokerHasNoMemberThatAllowsExceptDecide()
     {
         var methods = typeof(ApprovalBroker)
@@ -305,6 +309,7 @@ public sealed class ApprovalBrokerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-03")]
     public async Task StoppingASessionCancelsItsApprovalsAndLeavesTheOthersAlone()
     {
         PlayThrough();
