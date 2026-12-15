@@ -3,6 +3,12 @@ namespace Workbench.Core.Approvals;
 /// <summary>Denies every request at once and holds none pending. The default until the approval broker of WB-036 exists.</summary>
 internal sealed class DenyAllApprovalBroker : IApprovalBroker
 {
+    public event EventHandler? PendingChanged
+    {
+        add { }
+        remove { }
+    }
+
     public IReadOnlyList<ApprovalRequest> Pending => [];
 
     public Task<ApprovalResolution> RequestAsync(ApprovalRequest request, CancellationToken ct)

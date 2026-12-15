@@ -122,6 +122,12 @@ public interface ISessionManager : IAsyncDisposable
     /// <exception cref="KeyNotFoundException">No such session.</exception>
     public Task<SendInputResult> SendAsync(SessionId id, string input, CancellationToken ct);
 
+    /// <summary>
+    /// Which session, and which team member of it, a pending approval belongs to. Null when no
+    /// live session has the request's runtime session id (WB-039).
+    /// </summary>
+    public ApprovalOrigin? OriginOf(ApprovalRequest request);
+
     /// <summary>Waits until the session has ended and its process record is settled. Returns its final view.</summary>
     /// <exception cref="KeyNotFoundException">No such session.</exception>
     public Task<SessionInfo> WaitForEndAsync(SessionId id, CancellationToken ct);
@@ -130,6 +136,9 @@ public interface ISessionManager : IAsyncDisposable
     /// <returns>True if it was removed; false if it is unknown or has not ended.</returns>
     public bool Remove(SessionId id);
 }
+
+/// <summary>Where an approval request came from: the Workbench session and the member of it.</summary>
+public sealed record ApprovalOrigin(SessionId SessionId, ApprovalMember Member);
 
 /// <summary>The answer to <see cref="ISessionManager.SendAsync"/>.</summary>
 /// <param name="Sent">True when the input was recorded and handed to the runtime.</param>

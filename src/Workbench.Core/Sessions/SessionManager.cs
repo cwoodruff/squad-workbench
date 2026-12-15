@@ -189,6 +189,20 @@ internal sealed class SessionManager : ISessionManager
 
     public IReadOnlyList<TranscriptEntry>? Transcript(SessionId id) => Lookup(id)?.Recorder!.Snapshot();
 
+    public ApprovalOrigin? OriginOf(ApprovalRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        Live? found;
+        lock (_gate)
+        {
+            found = _sessions.Values.FirstOrDefault(live => live.Session.RuntimeSessionId == request.SessionId);
+        }
+
+        return found?.Recorder is { } recorder
+            ? new ApprovalOrigin(found.Session.Id, recorder.Members.MemberOf(request.ToolCallId))
+            : null;
+    }
+
     public async Task<SendInputResult> SendAsync(SessionId id, string input, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
