@@ -49,6 +49,12 @@ public sealed record ApprovalRequest
     /// <summary>URLs the runtime associates with the request. Hints, like <see cref="Paths"/>.</summary>
     public IReadOnlyList<string> Urls { get; init; } = [];
 
+    /// <summary>
+    /// <see cref="CommandOrTarget"/> for display: control characters shown visibly, nothing cut.
+    /// Null when the runtime sent none, which a card shows as "not supplied by the runtime".
+    /// </summary>
+    public string? CommandDisplay => CommandOrTarget is null ? null : ApprovalText.MakeVisible(CommandOrTarget);
+
     /// <summary>When the adapter received the request.</summary>
     public required DateTimeOffset RequestedAt { get; init; }
 }
