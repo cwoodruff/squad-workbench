@@ -4,9 +4,11 @@
              xmlns:beh="using:Workbench.App.Behaviors"
              xmlns:conv="using:Workbench.App.Converters"
              xmlns:core="using:Workbench.Core.Sessions"
+             xmlns:views="using:Workbench.App.Views"
+             xmlns:ap="using:Workbench.App.Approvals"
              x:Class="Workbench.App.Views.SessionDetailView"
              x:DataType="vm:SessionDetailViewModel">
-  <Grid RowDefinitions="Auto,*" RowSpacing="8">
+  <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
     <StackPanel Grid.Row="0" Spacing="6">
       <Button x:Name="Back"
               Content="Back to sessions"
@@ -68,7 +70,20 @@
       </Border>
     </StackPanel>
 
-    <TabControl Grid.Row="1" x:Name="Tabs">
+    <!-- Pending approvals for this session, above the transcript (WB-040). Never capped in height: the whole command must be readable. -->
+    <ItemsControl x:Name="Approvals"
+                  Grid.Row="1"
+                  ItemsSource="{Binding Approvals}"
+                  IsVisible="{Binding HasApprovals}"
+                  AutomationProperties.Name="Pending approvals">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="ap:ApprovalCardViewModel">
+          <views:ApprovalCardView />
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <TabControl Grid.Row="2" x:Name="Tabs">
       <TabItem Header="Transcript" x:Name="TranscriptTab">
         <Grid RowDefinitions="*,Auto">
           <!-- ListBox virtualizes its rows, so a very long transcript stays responsive. Text is plain: no markup is ever parsed. -->

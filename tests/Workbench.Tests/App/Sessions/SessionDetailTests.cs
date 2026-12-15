@@ -29,7 +29,10 @@ public sealed class SessionDetailTests(HeadlessSetup headless)
             Manager.Seed(FakeSessionManager.Info(id, at: T0), transcript);
             Feed = new SessionFeed(Manager, Ui, Time);
             Navigator = new Navigator();
-            View = new SessionDetailViewModel(id, Feed, Manager, Navigator, Ui);
+            Broker = new Workbench.Core.Approvals.ApprovalBroker();
+            NeedsYouList = new NeedsYouList(Manager, Broker);
+            NeedsYou = new Workbench.App.Approvals.NeedsYouFeed(NeedsYouList, Broker, Manager, Navigator, Ui);
+            View = new SessionDetailViewModel(id, Feed, Manager, Navigator, Ui, NeedsYou);
         }
 
         public SessionId Id { get; }
@@ -43,6 +46,12 @@ public sealed class SessionDetailTests(HeadlessSetup headless)
         public SessionFeed Feed { get; }
 
         public Navigator Navigator { get; }
+
+        public Workbench.Core.Approvals.ApprovalBroker Broker { get; }
+
+        public NeedsYouList NeedsYouList { get; }
+
+        public Workbench.App.Approvals.NeedsYouFeed NeedsYou { get; }
 
         public SessionDetailViewModel View { get; }
 
@@ -59,6 +68,8 @@ public sealed class SessionDetailTests(HeadlessSetup headless)
         public void Dispose()
         {
             View.Dispose();
+            NeedsYou.Dispose();
+            NeedsYouList.Dispose();
             Feed.Dispose();
         }
     }

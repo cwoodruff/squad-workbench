@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Workbench.App.Approvals;
 using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
@@ -19,21 +20,28 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     private readonly ISessionManager _manager;
     private readonly INavigator _navigator;
     private readonly IUiDispatcher _ui;
+    private readonly NeedsYouFeed _needsYou;
+    private readonly ObservableCollection<ApprovalCardViewModel> _approvals = [];
     private readonly TranscriptFeed _transcript;
     private readonly CancellationTokenSource _cancellation = new();
 
-    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui)
+    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou)
     {
         ArgumentNullException.ThrowIfNull(feed);
         ArgumentNullException.ThrowIfNull(manager);
         ArgumentNullException.ThrowIfNull(navigator);
         ArgumentNullException.ThrowIfNull(ui);
+        ArgumentNullException.ThrowIfNull(needsYou);
 
         Id = id;
         _feed = feed;
         _manager = manager;
         _navigator = navigator;
         _ui = ui;
+        _needsYou = needsYou;
+        Approvals = new ReadOnlyObservableCollection<ApprovalCardViewModel>(_approvals);
+        ((INotifyCollectionChanged)needsYou.Approvals).CollectionChanged += OnApprovalsChanged;
+        SyncApprovals();
         _transcript = feed.OpenTranscript(id);
         ((INotifyCollectionChanged)feed.Sessions).CollectionChanged += OnSessionsChanged;
         Refresh();
@@ -43,6 +51,12 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
 
     /// <summary>The entries, oldest first. Plain text: nothing in an entry is ever read as markup.</summary>
     public ReadOnlyObservableCollection<TranscriptEntry> Entries => _transcript.Entries;
+
+    /// <summary>This session's pending approvals, oldest first, shown above the transcript (WB-040). The same cards as the Needs you screen.</summary>
+    public ReadOnlyObservableCollection<ApprovalCardViewModel> Approvals { get; }
+
+    /// <summary>True while at least one approval is pending for this session.</summary>
+    public bool HasApprovals => _approvals.Count > 0;
 
     public string SquadTabText { get; } = "The Squad view, with the team and who is working, arrives in a later release.";
 
@@ -84,6 +98,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     public void Dispose()
     {
         ((INotifyCollectionChanged)_feed.Sessions).CollectionChanged -= OnSessionsChanged;
+        ((INotifyCollectionChanged)_needsYou.Approvals).CollectionChanged -= OnApprovalsChanged;
         _transcript.Dispose();
         _cancellation.Cancel();
         _cancellation.Dispose();
@@ -127,6 +142,40 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         }
     }
 
+    private void OnApprovalsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncApprovals();
+
+    private void SyncApprovals()
+    {
+        var mine = _needsYou.Approvals.Where(card => card.SessionId == Id).ToList();
+        for (var i = _approvals.Count - 1; i >= 0; i--)
+        {
+            if (!mine.Contains(_approvals[i]))
+            {
+                _approvals.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < mine.Count; i++)
+        {
+            if (i < _approvals.Count && ReferenceEquals(_approvals[i], mine[i]))
+            {
+                continue;
+            }
+
+            var existing = _approvals.IndexOf(mine[i]);
+            if (existing >= 0)
+            {
+                _approvals.Move(existing, i);
+            }
+            else
+            {
+                _approvals.Insert(i, mine[i]);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasApprovals));
+    }
+
     private void OnSessionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => Refresh();
 
     private void Refresh()
@@ -158,7 +207,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
 }
 
 /// <summary>Creates the detail view model for a session; the main window disposes it when the screen closes.</summary>
-internal sealed class SessionDetailViewModelFactory(SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui)
+internal sealed class SessionDetailViewModelFactory(SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou)
 {
-    public SessionDetailViewModel Create(SessionId id) => new(id, feed, manager, navigator, ui);
+    public SessionDetailViewModel Create(SessionId id) => new(id, feed, manager, navigator, ui, needsYou);
 }
