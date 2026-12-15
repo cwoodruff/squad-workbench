@@ -141,24 +141,63 @@ internal sealed class CopilotPermissionHandler
 
     private static string? ToolCallIdOf(PermissionRequest request) => request switch
     {
-        PermissionRequestShell s => s.ToolCallId,
-        PermissionRequestUrl u => u.ToolCallId,
+        PermissionRequestShell r => r.ToolCallId,
+        PermissionRequestUrl r => r.ToolCallId,
         PermissionRequestRead r => r.ToolCallId,
-        PermissionRequestWrite w => w.ToolCallId,
-        PermissionRequestMcp m => m.ToolCallId,
+        PermissionRequestWrite r => r.ToolCallId,
+        PermissionRequestMcp r => r.ToolCallId,
+        PermissionRequestCustomTool r => r.ToolCallId,
+        PermissionRequestHook r => r.ToolCallId,
+        PermissionRequestMemory r => r.ToolCallId,
+        PermissionRequestWorkflow r => r.ToolCallId,
+        PermissionRequestExtensionEnvAccess r => r.ToolCallId,
+        PermissionRequestExtensionManagement r => r.ToolCallId,
+        PermissionRequestExtensionPermissionAccess r => r.ToolCallId,
         _ => null,
     };
 
-    private static string TitleOf(PermissionRequest request, PermissionKind kind) => request switch
+    /// <summary>
+    /// What the card says is being asked. The runtime's own words come first; when it sent none the
+    /// card still names the action by kind, so a title is never empty. Unknown kinds say so.
+    /// </summary>
+    private static string TitleOf(PermissionRequest request, PermissionKind kind)
     {
-        PermissionRequestShell s => Bound(s.Intention),
-        PermissionRequestUrl u => Bound(u.Intention),
-        PermissionRequestRead r => Bound(r.Intention),
-        PermissionRequestWrite w => Bound(w.Intention),
-        PermissionRequestMcp m => Bound(m.ToolTitle),
-        _ => kind.ToString(),
+        var supplied = request switch
+        {
+            PermissionRequestShell r => r.Intention,
+            PermissionRequestUrl r => r.Intention,
+            PermissionRequestRead r => r.Intention,
+            PermissionRequestWrite r => r.Intention,
+            PermissionRequestMcp r => r.ToolTitle,
+            PermissionRequestCustomTool r => r.ToolDescription,
+            PermissionRequestWorkflow r => r.Description,
+            _ => null,
+        };
+
+        return string.IsNullOrWhiteSpace(supplied) ? Describe(request, kind) : Bound(supplied);
+    }
+
+    private static string Describe(PermissionRequest request, PermissionKind kind) => kind switch
+    {
+        PermissionKind.Shell => "Run a shell command",
+        PermissionKind.Url => "Fetch a URL",
+        PermissionKind.Read => "Read a file",
+        PermissionKind.Write => "Write a file",
+        PermissionKind.Mcp => "Call an MCP tool",
+        _ => request switch
+        {
+            PermissionRequestCustomTool => "Run a custom tool",
+            PermissionRequestHook => "Run a hook",
+            PermissionRequestMemory => "Store a memory",
+            PermissionRequestWorkflow => "Run a workflow",
+            PermissionRequestExtensionEnvAccess => "Let an extension read environment variables",
+            PermissionRequestExtensionManagement => "Manage an extension",
+            PermissionRequestExtensionPermissionAccess => "Let an extension use extra permissions",
+            _ => "Unknown request" + (string.IsNullOrWhiteSpace(request.Kind) ? string.Empty : " of kind '" + Bound(request.Kind) + "'"),
+        },
     };
 
+    /// <summary>Every field that decides what the user is shown. Over-long ones are rejected, not cut.</summary>
     private static bool ExceedsLimit(PermissionRequest request) => request switch
     {
         PermissionRequestShell s => Over(s.FullCommandText) || s.PossiblePaths.Any(Over) || s.PossibleUrls.Any(u => Over(u.Url)),
@@ -166,20 +205,40 @@ internal sealed class CopilotPermissionHandler
         PermissionRequestRead r => Over(r.Path),
         PermissionRequestWrite w => Over(w.FileName),
         PermissionRequestMcp m => Over(m.ServerName) || Over(m.ToolName),
+        PermissionRequestCustomTool c => Over(c.ToolName),
+        PermissionRequestHook h => Over(h.ToolName) || Over(h.HookMessage),
+        PermissionRequestMemory m => Over(m.Fact),
+        PermissionRequestWorkflow w => Over(w.Name) || Over(w.Operation.ToString()),
+        PermissionRequestExtensionEnvAccess e => Over(e.ExtensionName) || e.EnvironmentVariables.Any(Over),
+        PermissionRequestExtensionManagement e => Over(e.Operation) || Over(e.ExtensionName),
+        PermissionRequestExtensionPermissionAccess e => Over(e.ExtensionName) || e.Capabilities.Any(Over),
         _ => false,
     };
 
     private static bool Over(string? text) => text is not null && text.Length > MaxTextLength;
 
+    /// <summary>
+    /// The literal command or target, exactly as the runtime sent it. Null (unknown) when the runtime
+    /// sent none; the empty string is "none", never a command.
+    /// </summary>
     private static string? TargetOf(PermissionRequest request) => request switch
     {
-        PermissionRequestShell s => Bound(s.FullCommandText),
-        PermissionRequestUrl u => Bound(u.Url),
-        PermissionRequestRead r => Bound(r.Path),
-        PermissionRequestWrite w => Bound(w.FileName),
-        PermissionRequestMcp m => Bound(m.ServerName + "/" + m.ToolName),
+        PermissionRequestShell s => Supplied(s.FullCommandText),
+        PermissionRequestUrl u => Supplied(u.Url),
+        PermissionRequestRead r => Supplied(r.Path),
+        PermissionRequestWrite w => Supplied(w.FileName),
+        PermissionRequestMcp m => Supplied(m.ServerName) is { } server && Supplied(m.ToolName) is { } tool ? server + "/" + tool : Supplied(m.ToolName),
+        PermissionRequestCustomTool c => Supplied(c.ToolName),
+        PermissionRequestHook h => Supplied(h.ToolName),
+        PermissionRequestMemory m => Supplied(m.Fact),
+        PermissionRequestWorkflow w => Supplied(w.Name) is { } name && Supplied(w.Operation.ToString()) is { } op ? name + ": " + op : Supplied(w.Name),
+        PermissionRequestExtensionEnvAccess e => Supplied(e.ExtensionName) is { } ext ? ext + ": " + string.Join(", ", e.EnvironmentVariables) : null,
+        PermissionRequestExtensionManagement e => Supplied(e.Operation),
+        PermissionRequestExtensionPermissionAccess e => Supplied(e.ExtensionName) is { } ext ? ext + ": " + string.Join(", ", e.Capabilities) : null,
         _ => null,
     };
+
+    private static string? Supplied(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
     private static string[] PathsOf(PermissionRequest request) => request switch
     {
