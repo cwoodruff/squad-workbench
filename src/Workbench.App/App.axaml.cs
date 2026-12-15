@@ -33,6 +33,7 @@ internal sealed partial class App : Application
             var window = new MainWindow { DataContext = services.GetRequiredService<MainWindowViewModel>() };
             services.GetRequiredService<MainWindowHolder>().Current = window;
             desktop.MainWindow = window;
+            services.GetRequiredService<AppShell>().Desktop = desktop;
 
             var shutdown = services.GetRequiredService<ShutdownCoordinator>();
             desktop.ShutdownRequested += (_, e) => shutdown.OnShutdownRequested(e, () => desktop.Shutdown());
@@ -51,6 +52,12 @@ internal sealed partial class App : Application
         }
 
         _ = StartHostAsync(services);
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime)
+        {
+            // After the window exists: the tray's Open needs it. It never throws; no tray is fine.
+            services.GetRequiredService<Workbench.App.Tray.TrayController>().Start();
+        }
+
         base.OnFrameworkInitializationCompleted();
     }
 
