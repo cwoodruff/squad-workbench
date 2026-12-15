@@ -99,6 +99,7 @@ internal sealed class CopilotPermissionHandler
             ApprovalId = id,
             ToolCallId = toolCallId,
             Kind = kind,
+            Request = approval,
         }))
         {
             return PermissionDecision.Reject(RejectFeedback);

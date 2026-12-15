@@ -66,8 +66,8 @@ public sealed class RuntimeEventMapTests
     [InlineData(typeof(AssistantText), TranscriptEntryKind.Assistant)]
     [InlineData(typeof(ToolCallStarted), TranscriptEntryKind.ToolCall)]
     [InlineData(typeof(ToolCallFinished), TranscriptEntryKind.ToolResult)]
-    [InlineData(typeof(PermissionRequested), TranscriptEntryKind.System)]
-    [InlineData(typeof(PermissionResolved), TranscriptEntryKind.System)]
+    [InlineData(typeof(PermissionRequested), TranscriptEntryKind.Approval)]
+    [InlineData(typeof(PermissionResolved), TranscriptEntryKind.Approval)]
     [InlineData(typeof(MemberDispatchStarted), TranscriptEntryKind.MemberDispatch)]
     [InlineData(typeof(MemberDispatchFinished), TranscriptEntryKind.MemberDispatch)]
     [InlineData(typeof(SessionNotice), TranscriptEntryKind.System)]
@@ -235,7 +235,7 @@ public sealed class RuntimeEventMapTests
     {
         var effect = RuntimeEventMap.EffectOf(Requested(PermissionKind.Shell), SessionStatus.Running, 0);
 
-        Assert.Equal(new RuntimeEventEffect(TranscriptEntryKind.System, SessionStatus.AwaitingApproval), effect);
+        Assert.Equal(new RuntimeEventEffect(TranscriptEntryKind.Approval, SessionStatus.AwaitingApproval), effect);
     }
 
     [Theory]
@@ -247,7 +247,7 @@ public sealed class RuntimeEventMapTests
         {
             var effect = RuntimeEventMap.EffectOf(Requested(kind), current, 0);
 
-            Assert.Equal(new RuntimeEventEffect(TranscriptEntryKind.System, null), effect);
+            Assert.Equal(new RuntimeEventEffect(TranscriptEntryKind.Approval, null), effect);
         }
     }
 
@@ -277,7 +277,7 @@ public sealed class RuntimeEventMapTests
     {
         Assert.All(Enum.GetValues<SessionStatus>(), current =>
             Assert.Equal(
-                new RuntimeEventEffect(TranscriptEntryKind.System, null),
+                new RuntimeEventEffect(TranscriptEntryKind.Approval, null),
                 RuntimeEventMap.EffectOf(Resolved(ApprovalState.Cancelled), current, 0)));
     }
 

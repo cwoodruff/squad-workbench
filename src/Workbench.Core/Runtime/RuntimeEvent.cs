@@ -104,6 +104,13 @@ public sealed record PermissionRequested : RuntimeEvent
 
     /// <summary>The kind of permission asked for.</summary>
     public required PermissionKind Kind { get; init; }
+
+    /// <summary>
+    /// The request as the card shows it: literal command, paths and URLs. The transcript and the
+    /// journal record it (WB-044). Null from a runtime that does not supply it; the entry then
+    /// names only the kind.
+    /// </summary>
+    public Approvals.ApprovalRequest? Request { get; init; }
 }
 
 /// <summary>

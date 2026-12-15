@@ -402,6 +402,7 @@ internal sealed class FakeRuntimeSession : IRuntimeSession
                 ApprovalId = id,
                 ToolCallId = step.ToolCallId,
                 Kind = kind,
+                Request = request,
             }))
             {
                 return returned;
