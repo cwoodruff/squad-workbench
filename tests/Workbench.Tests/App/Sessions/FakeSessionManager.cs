@@ -150,8 +150,16 @@ internal sealed class FakeSessionManager : ISessionManager
         return Task.FromResult(info);
     }
 
+    /// <summary>What <see cref="Find"/> throws, when set.</summary>
+    public Exception? FindFailure { get; set; }
+
     public SessionInfo? Find(SessionId id)
     {
+        if (FindFailure is { } failure)
+        {
+            throw failure;
+        }
+
         lock (_gate)
         {
             return _sessions.Find(s => s.Id == id);

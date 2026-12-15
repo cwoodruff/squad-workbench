@@ -176,6 +176,19 @@ public sealed class NeedsYouNotifierTests : IDisposable
     }
 
     [Fact]
+    public void AFailureWhileWorkingOutNotificationsNeverEscapesIntoTheChangeEventOrStartup()
+    {
+        _manager.FindFailure = new InvalidOperationException("lookup failed");
+        var startup = Record.Exception(() => Start());
+        Assert.Null(startup);
+
+        var exception = Record.Exception(() => Ask());
+
+        Assert.Null(exception);
+        Assert.Empty(_service.Sent);
+    }
+
+    [Fact]
     public void ADisposedNotifierRaisesNothing()
     {
         var notifier = Start();

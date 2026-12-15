@@ -71,7 +71,20 @@ public sealed partial class NeedsYouNotifier : IDisposable
 
     private void OnChanged(object? sender, EventArgs e) => Evaluate();
 
+    /// <summary>Never throws: a notification is a bonus, and this runs inside the list's change event and at startup.</summary>
     private void Evaluate()
+    {
+        try
+        {
+            EvaluateCore();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogEvaluateFailed(_logger, ex);
+        }
+    }
+
+    private void EvaluateCore()
     {
         var toSend = new List<Notification>();
         lock (_gate)
@@ -137,6 +150,9 @@ public sealed partial class NeedsYouNotifier : IDisposable
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Could not read the notifications setting; no notification was raised.")]
     private static partial void LogSettingUnreadable(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Could not work out which notifications to raise.")]
+    private static partial void LogEvaluateFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "A notification could not be raised.")]
     private static partial void LogNotifyFailed(ILogger logger, Exception exception);
