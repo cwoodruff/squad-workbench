@@ -7,6 +7,7 @@ using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
 using Workbench.App.ViewModels;
+using Workbench.Core;
 using Workbench.Core.Approvals;
 using Workbench.Core.Notifications;
 using Workbench.Core.Runtime.Copilot;
@@ -60,6 +61,9 @@ internal static class AppHost
 
         // Core services.
         services.AddSingleton(TimeProvider.System);
+        services.AddWorkbenchCore();
+        services.AddHostedService<CoreStartupService>();
+        services.AddSingleton<INotificationSetting, StoreNotificationSetting>();
 
         // Operating system services (spec 2.8).
         services.AddPlatformServices(operatingSystem);
@@ -124,4 +128,12 @@ internal static class AppHost
 
         return builder.Build();
     }
+}
+
+/// <summary>Loads the settings store and binds the log level when the host starts (#189).</summary>
+internal sealed class CoreStartupService(IWorkbenchCoreStartup startup) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken) => startup.StartAsync(cancellationToken);
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
