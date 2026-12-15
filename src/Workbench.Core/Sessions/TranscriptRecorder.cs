@@ -1,3 +1,4 @@
+using System.Text;
 using Workbench.Core.Approvals;
 using Workbench.Core.Diagnostics;
 using Workbench.Core.Journal;
@@ -35,6 +36,9 @@ internal sealed class TranscriptRecorder
     private readonly Dictionary<string, TranscriptEntry> _open = new(StringComparer.Ordinal);
 
     private readonly Dictionary<ApprovalId, bool> _pending = [];
+
+    // Approvals whose request is in the journal and whose outcome is not yet (WB-044).
+    private readonly HashSet<ApprovalId> _requested = [];
 
     private long _next;
 
@@ -149,13 +153,13 @@ internal sealed class TranscriptRecorder
             var others = OtherPendingApprovals(runtimeEvent);
             var effect = RuntimeEventMap.EffectOf(runtimeEvent, status, others);
 
-            TrackApprovals(runtimeEvent, status);
+            var recordable = TrackApprovals(runtimeEvent, status);
 
             if (runtimeEvent is AssistantText text)
             {
                 produced.Add(ApplyText(text));
             }
-            else if (effect.Entry is { } kind)
+            else if (effect.Entry is { } kind && recordable)
             {
                 produced.Add(Add(kind, runtimeEvent, TextOf(runtimeEvent)));
             }
@@ -179,8 +183,8 @@ internal sealed class TranscriptRecorder
     {
         ToolCallStarted started => string.IsNullOrEmpty(started.Arguments) ? started.ToolName : $"{started.ToolName} {started.Arguments}",
         ToolCallFinished finished => (finished.Succeeded ? "Succeeded" : "Failed") + (string.IsNullOrEmpty(finished.Result) ? string.Empty : ": " + finished.Result),
-        PermissionRequested requested => $"Approval requested ({requested.Kind}).",
-        PermissionResolved resolved => $"Approval {resolved.Outcome}.",
+        PermissionRequested requested => ApprovalRequestText(requested),
+        PermissionResolved resolved => $"Approval {resolved.ApprovalId} {resolved.Outcome.ToString().ToLowerInvariant()}.",
         MemberDispatchStarted started => $"Dispatched {started.Dispatched.Name ?? started.Dispatched.AgentId}" + (string.IsNullOrEmpty(started.Description) ? string.Empty : ": " + started.Description),
         MemberDispatchFinished finished => $"{finished.Dispatched.Name ?? finished.Dispatched.AgentId} " + (finished.Outcome == MemberDispatchOutcome.Failed ? "failed" : "finished") + (string.IsNullOrEmpty(finished.Error) ? string.Empty : ": " + finished.Error),
         SessionNotice notice => notice.Kind + (string.IsNullOrEmpty(notice.Detail) ? string.Empty : ": " + notice.Detail),
@@ -191,22 +195,62 @@ internal sealed class TranscriptRecorder
     private int OtherPendingApprovals(RuntimeEvent runtimeEvent) =>
         runtimeEvent is PermissionResolved resolved && _pending.ContainsKey(resolved.ApprovalId) ? _pending.Count - 1 : _pending.Count;
 
-    private void TrackApprovals(RuntimeEvent runtimeEvent, SessionStatus status)
+    /// <summary>
+    /// Tracks pending approvals. Returns false for an outcome whose request was never recorded:
+    /// the journal never holds a decision without its request (WB-044).
+    /// </summary>
+    private bool TrackApprovals(RuntimeEvent runtimeEvent, SessionStatus status)
     {
         switch (runtimeEvent)
         {
-            case PermissionRequested requested when !PermissionKinds.IsAlwaysDenied(requested.Kind)
-                && status is SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.AwaitingInput:
-                if (_pending.TryAdd(requested.ApprovalId, true))
+            case PermissionRequested requested:
+                _requested.Add(requested.ApprovalId);
+                if (!PermissionKinds.IsAlwaysDenied(requested.Kind)
+                    && status is SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.AwaitingInput
+                    && _pending.TryAdd(requested.ApprovalId, true))
                 {
                     _session.AddPendingApproval();
                 }
 
-                break;
-            case PermissionResolved resolved when _pending.Remove(resolved.ApprovalId):
-                _session.ResolvePendingApproval();
-                break;
+                return true;
+            case PermissionResolved resolved:
+                if (_pending.Remove(resolved.ApprovalId))
+                {
+                    _session.ResolvePendingApproval();
+                }
+
+                return _requested.Remove(resolved.ApprovalId);
+            default:
+                return true;
         }
+    }
+
+    /// <summary>
+    /// The entry text of a request: the approval id (which its outcome entry repeats), the kind and
+    /// title, then the literal command and the paths and URLs as the card shows them. Control
+    /// characters are visible; secrets are redacted afterwards like any entry (SEC-11).
+    /// </summary>
+    private static string ApprovalRequestText(PermissionRequested requested)
+    {
+        var text = new StringBuilder($"Approval {requested.ApprovalId} requested: {requested.Kind}");
+        if (requested.Request is not { } request)
+        {
+            return text.ToString();
+        }
+
+        text.Append(" - ").Append(ApprovalText.MakeVisible(request.Title));
+        text.Append("\nCommand: ").Append(request.CommandDisplay ?? "(not supplied by the runtime)");
+        if (request.Paths.Count > 0)
+        {
+            text.Append("\nPaths: ").AppendJoin(", ", request.Paths.Select(ApprovalText.MakeVisible));
+        }
+
+        if (request.Urls.Count > 0)
+        {
+            text.Append("\nURLs: ").AppendJoin(", ", request.Urls.Select(ApprovalText.MakeVisible));
+        }
+
+        return text.ToString();
     }
 
     private TranscriptEntry ApplyText(AssistantText text)

@@ -12,4 +12,7 @@ public enum TranscriptEntryKind
     ToolResult = 3,
     System = 4,
     MemberDispatch = 5,
+
+    /// <summary>An approval request or its outcome (WB-044). The text carries the approval id, the literal command and paths as the card shows them.</summary>
+    Approval = 6,
 }

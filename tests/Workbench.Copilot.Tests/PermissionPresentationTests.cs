@@ -172,6 +172,29 @@ public sealed class PermissionPresentationTests
         Assert.False(broker.Called);
     }
 
+    [Fact]
+    public async Task AnOverLongCommandIsJournaledAsARefusalWithLengthsButNotContent()
+    {
+        var events = new List<Workbench.Core.Runtime.RuntimeEvent>();
+        var broker = new Capture(_ => { });
+        var handler = new CopilotPermissionHandler("s", broker, f => { events.Add(f(events.Count + 1)); return true; }, TimeProvider.System, CancellationToken.None);
+        var request = Shell("SECRET-" + new string('a', 4000));
+        request.ToolCallId = "call-9";
+
+        _ = await handler.HandleAsync(request, new PermissionInvocation());
+
+        var requested = Assert.IsType<Workbench.Core.Runtime.PermissionRequested>(events[0]);
+        var resolved = Assert.IsType<Workbench.Core.Runtime.PermissionResolved>(events[1]);
+        Assert.Equal(requested.ApprovalId, resolved.ApprovalId);
+        Assert.Equal(ApprovalState.Denied, resolved.Outcome);
+        Assert.Equal(PermissionKind.Shell, requested.Kind);
+        Assert.Equal("call-9", requested.ToolCallId);
+        Assert.Contains("command=4007", requested.Request!.Title, StringComparison.Ordinal);
+        Assert.Null(requested.Request.CommandOrTarget);
+        Assert.DoesNotContain("SECRET", requested.Request.Title, StringComparison.Ordinal);
+        Assert.False(broker.Called);
+    }
+
     private sealed class Capture(Action<ApprovalRequest> seen) : IApprovalBroker
     {
         public bool Called { get; private set; }

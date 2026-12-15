@@ -308,7 +308,7 @@ public sealed class JsonlSessionJournalTests : IDisposable
             ["Starting", "Running", "AwaitingApproval", "AwaitingInput", "Stopping", "Stopped", "Completed", "Failed"],
             Enum.GetValues<SessionStatus>().Select(value => value.ToString()));
         Assert.Equal(
-            ["User", "Assistant", "ToolCall", "ToolResult", "System", "MemberDispatch"],
+            ["User", "Assistant", "ToolCall", "ToolResult", "System", "MemberDispatch", "Approval"],
             Enum.GetValues<TranscriptEntryKind>().Select(value => value.ToString()));
         Assert.Equal(["Plain", "Squad"], Enum.GetValues<ProjectKind>().Select(value => value.ToString()));
 

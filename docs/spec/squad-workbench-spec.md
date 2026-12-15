@@ -457,7 +457,7 @@ Pending -> Cancelled   (session stopped or failed)
 
 ### Transcript entry
 
-Fields: sequence number, time, kind (user, assistant, tool call, tool result, system, member dispatch), text, optional member name, optional tool call id.
+Fields: sequence number, time, kind (user, assistant, tool call, tool result, system, member dispatch, approval), text, optional member name, optional tool call id.
 
 ## 2.10 Contracts
 

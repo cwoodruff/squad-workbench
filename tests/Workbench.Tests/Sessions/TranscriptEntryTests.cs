@@ -11,7 +11,7 @@ public sealed class TranscriptEntryTests
     public void KindsAreExactlyThoseOfTheSpec()
     {
         Assert.Equal(
-            ["User", "Assistant", "ToolCall", "ToolResult", "System", "MemberDispatch"],
+            ["User", "Assistant", "ToolCall", "ToolResult", "System", "MemberDispatch", "Approval"],
             Enum.GetNames<TranscriptEntryKind>());
     }
 
