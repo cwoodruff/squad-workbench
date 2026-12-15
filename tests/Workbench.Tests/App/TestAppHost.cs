@@ -6,7 +6,9 @@ using Workbench.App.Composition;
 using Workbench.App.Platform;
 using Workbench.App.Services;
 using Workbench.Core.Sessions;
+using Workbench.Core.Settings;
 using Workbench.Tests.App.Sessions;
+using Workbench.Tests.Settings;
 
 namespace Workbench.Tests.App;
 
@@ -22,6 +24,8 @@ internal sealed class TestAppHost : IDisposable
     {
         Host = AppHost.Build(HostOperatingSystem.MacOS, services =>
         {
+            // Settings, logs and journal go under a temporary root, never the real profile.
+            services.AddSingleton<IUserDirectories>(Directories);
             // Debug builds assert the UI thread in view model constructors; the test thread is it.
             services.AddSingleton<Workbench.App.Threading.IUiDispatcher, ManualUiDispatcher>();
             services.AddSingleton<ILoggerProvider>(Logs);
@@ -37,6 +41,11 @@ internal sealed class TestAppHost : IDisposable
             configure?.Invoke(services);
         });
     }
+
+    /// <summary>The temporary user directories this host uses.</summary>
+    public SettingsTestRoot Root { get; } = new();
+
+    private UserDirectories Directories => Root.Directories;
 
     /// <summary>The recorded process-wide events, used unless the host was built with the real ones.</summary>
     public RecordingProcessExceptionEvents ProcessEvents { get; } = new();
@@ -59,7 +68,11 @@ internal sealed class TestAppHost : IDisposable
     public T Get<T>()
         where T : notnull => Host.Services.GetRequiredService<T>();
 
-    public void Dispose() => Host.Dispose();
+    public void Dispose()
+    {
+        Host.Dispose();
+        Root.Dispose();
+    }
 }
 
 /// <summary>One captured log entry.</summary>

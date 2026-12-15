@@ -1,0 +1,85 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Workbench.Core.Diagnostics;
+using Workbench.Core.Journal;
+using Workbench.Core.Settings;
+
+namespace Workbench.Core;
+
+/// <summary>The Core aggregator the composition root calls (spec WB-027, WB-030, #189).</summary>
+public static class WorkbenchCoreServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers the settings store and its options plumbing, the redacting rolling file log in the
+    /// per-user logs folder, the journal, and <see cref="IWorkbenchSettingsReader"/> and
+    /// <see cref="IWorkbenchCoreStartup"/> so the host can read settings without seeing Core's
+    /// internal types. The session manager is not part of it: it needs the runtime, which the host
+    /// chooses.
+    /// </summary>
+    public static IServiceCollection AddWorkbenchCore(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddWorkbenchSettings();
+        services.AddWorkbenchFileLogging(provider => new FileLoggerOptions
+        {
+            Directory = provider.GetRequiredService<IUserDirectories>().Logs,
+        });
+        services.AddWorkbenchJournal();
+        services.TryAddSingleton<WorkbenchCoreRuntime>();
+        services.TryAddSingleton<IWorkbenchSettingsReader>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
+        services.TryAddSingleton<IWorkbenchCoreStartup>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
+        return services;
+    }
+}
+
+/// <summary>Reads the user's settings at the moment they are needed, from the real settings store.</summary>
+public interface IWorkbenchSettingsReader
+{
+    /// <summary>
+    /// <c>WorkbenchSettings.Notifications</c> as it is now. Throws when the setting cannot be read;
+    /// callers treat that as "off" (fail closed).
+    /// </summary>
+    public bool NotificationsEnabled { get; }
+}
+
+/// <summary>Start-up work for Core: load the settings, then bind them to what they drive.</summary>
+public interface IWorkbenchCoreStartup
+{
+    /// <summary>
+    /// Loads the settings store, sets the log level from <c>WorkbenchSettings.LogLevel</c>, and
+    /// keeps the level in step with later changes. Safe to call more than once.
+    /// </summary>
+    public Task StartAsync(CancellationToken cancellationToken);
+}
+
+internal sealed class WorkbenchCoreRuntime(
+    ISettingsStore store,
+    IOptionsMonitor<WorkbenchSettings> settings,
+    LogLevelSwitch levelSwitch) : IWorkbenchSettingsReader, IWorkbenchCoreStartup, IDisposable
+{
+    private readonly object _gate = new();
+    private IDisposable? _subscription;
+
+    public bool NotificationsEnabled => settings.CurrentValue.Notifications;
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await store.LoadAsync(cancellationToken).ConfigureAwait(false);
+        lock (_gate)
+        {
+            _subscription ??= settings.OnChange(current => levelSwitch.MinimumLevel = current.LogLevel);
+            levelSwitch.MinimumLevel = settings.CurrentValue.LogLevel;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _subscription?.Dispose();
+            _subscription = null;
+        }
+    }
+}

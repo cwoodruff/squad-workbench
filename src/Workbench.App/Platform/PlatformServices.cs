@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Workbench.Core.Notifications;
 
 namespace Workbench.App.Platform;
@@ -50,7 +49,6 @@ internal static class PlatformServices
                 throw new ArgumentOutOfRangeException(nameof(operatingSystem), operatingSystem, "Unknown operating system.");
         }
 
-        services.TryAddSingleton<INotificationSetting, DefaultNotificationSetting>();
         services.AddSingleton(new HostPlatform(operatingSystem));
         return services;
     }
