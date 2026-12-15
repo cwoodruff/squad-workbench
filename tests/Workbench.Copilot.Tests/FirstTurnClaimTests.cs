@@ -1,0 +1,534 @@
+using System.Diagnostics;
+using System.Globalization;
+using GitHub.Copilot;
+using GitHub.Copilot.Rpc;
+using Workbench.Core.Approvals;
+using Workbench.Core.Journal;
+using Workbench.Core.Runtime;
+using Workbench.Core.Runtime.Copilot;
+using Workbench.Core.Sessions;
+
+namespace Workbench.Copilot.Tests;
+
+/// <summary>
+/// S5 (ADR-0004 addendum): the SDK starts its runtime lazily, on the first turn, so the adapter sends
+/// the user's first prompt and then claims the one runtime process that is a child of this process.
+/// These tests run the real start sequence (<see cref="CopilotSessionRuntime"/> and
+/// <see cref="RuntimeProcessDiscovery"/>) against a fake agent that starts its process only after the
+/// first send. The two real-process tests use <c>Workbench.FakeAgent</c> and the real process table.
+/// </summary>
+public sealed class FirstTurnClaimTests
+{
+    private const int Own = 4242;
+    private static readonly TimeSpan Wait = TimeSpan.FromMilliseconds(600);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public static bool NotWindows => !OperatingSystem.IsWindows();
+
+    private sealed class Broker : IApprovalBroker
+    {
+        private readonly List<ApprovalRequest> _requests = [];
+
+        public IReadOnlyList<ApprovalRequest> Requests
+        {
+            get
+            {
+                lock (_requests)
+                {
+                    return [.. _requests];
+                }
+            }
+        }
+
+        public IReadOnlyList<ApprovalRequest> Pending => [];
+
+        public Task<ApprovalResolution> RequestAsync(ApprovalRequest request, CancellationToken ct)
+        {
+            lock (_requests)
+            {
+                _requests.Add(request);
+            }
+
+            return Task.FromResult(ApprovalResolution.Allowed);
+        }
+
+        public void Decide(ApprovalId id, ApprovalDecision decision) => throw new NotSupportedException();
+    }
+
+    /// <summary>An in-memory process table that is also the source of the snapshots.</summary>
+    private sealed class World : IProcessTable
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<int, int?> _parents = [];
+        private readonly HashSet<int> _alive = [];
+        private readonly List<string> _log = [];
+
+        public List<string> Log
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _log];
+                }
+            }
+        }
+
+        public List<int> Killed { get; } = [];
+
+        public void Record(string entry)
+        {
+            lock (_gate)
+            {
+                _log.Add(entry);
+            }
+        }
+
+        public void Spawn(int pid, int? parent)
+        {
+            lock (_gate)
+            {
+                _parents[pid] = parent;
+                _alive.Add(pid);
+                _log.Add("process " + pid.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        public bool IsRunning(int pid)
+        {
+            lock (_gate)
+            {
+                return _alive.Contains(pid);
+            }
+        }
+
+        public IReadOnlyList<RuntimeProcess> Snapshot()
+        {
+            lock (_gate)
+            {
+                return [.. _alive.Order().Select(pid => new RuntimeProcess(pid, _parents[pid]))];
+            }
+        }
+
+        public ProcessRecord? Capture(int pid) => IsRunning(pid) ? new ProcessRecord(pid, DateTimeOffset.UnixEpoch, null) : null;
+
+        public bool IsAlive(ProcessRecord record) => IsRunning(record.Pid);
+
+        public void KillTree(ProcessRecord record)
+        {
+            lock (_gate)
+            {
+                if (_alive.Remove(record.Pid))
+                {
+                    Killed.Add(record.Pid);
+                }
+            }
+        }
+    }
+
+    private sealed class Host(CopilotHostSetup setup, Func<CopilotHostSetup, Task> onTurn, Action<string> log, Func<Task>? onDispose) : ICopilotAgentHost
+    {
+        public Task CreateSessionAsync(CancellationToken ct)
+        {
+            log("create");
+            return Task.CompletedTask;
+        }
+
+        public Task RunTurnAsync(string input, CancellationToken ct)
+        {
+            log("send");
+            return onTurn(setup);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            log("dispose");
+            if (onDispose is not null)
+            {
+                await onDispose();
+            }
+        }
+    }
+
+    private sealed class Rig
+    {
+        public Rig(Func<CopilotHostSetup, Task> onTurn, World? world = null, Func<Task>? onDispose = null, IProcessTable? table = null, Func<IReadOnlyList<RuntimeProcess>>? snapshot = null, bool readable = true)
+        {
+            World = world ?? new World();
+            var current = World;
+            var created = 0;
+            Seams = new RuntimeSeams
+            {
+                ParentPidReadable = readable,
+                VerifyExecutable = () => "/verified/copilot-runtime",
+                Snapshot = _ =>
+                {
+                    return () =>
+                    {
+                        var seen = (snapshot ?? current.Snapshot)();
+                        current.Record("snapshot");
+                        return seen;
+                    };
+                },
+                Table = table ?? World,
+                OwnPid = Own,
+                ClaimWait = Wait,
+                Hosts = setup =>
+                {
+                    Interlocked.Increment(ref created);
+                    current.Record("handler-installed");
+                    return new Host(setup, onTurn, current.Record, onDispose);
+                },
+            };
+            Runtime = new CopilotSessionRuntime(new RuntimeLaunchCheck(), null, null, null, Seams);
+            HostsCreated = () => Volatile.Read(ref created);
+        }
+
+        public World World { get; }
+
+        public RuntimeSeams Seams { get; }
+
+        public CopilotSessionRuntime Runtime { get; }
+
+        public Func<int> HostsCreated { get; }
+
+        public Broker Broker { get; } = new();
+
+        public Task<IRuntimeSession> StartAsync(CancellationToken ct) => Runtime.StartAsync(
+            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = Broker, Prompt = "do the thing" },
+            ct);
+    }
+
+    private static int At(List<string> log, string entry)
+    {
+        var index = log.IndexOf(entry);
+        Assert.True(index >= 0, entry + " was never logged.");
+        return index;
+    }
+
+    private static PermissionRequestShell Shell() => new()
+    {
+        CanOfferSessionApproval = true,
+        Commands = [],
+        FullCommandText = "echo hi",
+        HasWriteFileRedirection = false,
+        Intention = "say hi",
+        PossiblePaths = [],
+        PossibleUrls = [],
+        ToolCallId = "call-1",
+    };
+
+    // 1
+    [Fact]
+    public async Task TheProcessAppearsOnlyAfterTheFirstSendAndIsClaimedThen()
+    {
+        var world = new World();
+        var rig = new Rig(async _ =>
+        {
+            await Task.Delay(150, Ct);
+            world.Spawn(77, Own);
+        }, world);
+
+        Assert.Empty(world.Snapshot());
+        await using var session = await rig.StartAsync(Ct);
+
+        Assert.Equal([77], session.ProcessIds);
+        var log = world.Log;
+        Assert.True(At(log, "send") < At(log, "process 77"), "The runtime process did not exist before the first send.");
+        Assert.DoesNotContain("dispose", log);
+    }
+
+    // 2
+    [Fact]
+    public async Task NoProcessWithinTheTimeBoxRefusesTheStartAndDisposesTheAgent()
+    {
+        var rig = new Rig(_ => Task.CompletedTask);
+
+        var error = await Assert.ThrowsAsync<RuntimeStartException>(() => rig.StartAsync(Ct));
+
+        Assert.Contains("not found", error.Message, StringComparison.Ordinal);
+        Assert.Contains("dispose", rig.World.Log);
+        Assert.Empty(rig.Broker.Requests);
+    }
+
+    // 3
+    [Fact]
+    public async Task MoreThanOneOwnedProcessRefusesAndKillsBothButAForeignParentIsIgnoredAndLeftAlone()
+    {
+        var world = new World();
+        world.Spawn(5, 1); // Another Workbench window's runtime: right path, other parent.
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(10, Own);
+            world.Spawn(11, Own);
+            return Task.CompletedTask;
+        }, world);
+
+        var error = await Assert.ThrowsAsync<RuntimeStartException>(() => rig.StartAsync(Ct));
+
+        Assert.Contains("More than one", error.Message, StringComparison.Ordinal);
+        Assert.Contains("dispose", world.Log);
+        Assert.False(world.IsRunning(10));
+        Assert.False(world.IsRunning(11));
+        Assert.True(world.IsRunning(5), "A process with another parent must never be killed.");
+        Assert.DoesNotContain(5, world.Killed);
+    }
+
+    [Fact]
+    public async Task OneOwnedProcessIsClaimedWhileAForeignParentOneIsNeitherClaimedNorKilled()
+    {
+        var world = new World();
+        world.Spawn(5, 1);
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(10, Own);
+            world.Spawn(6, 1);
+            return Task.CompletedTask;
+        }, world);
+
+        await using var session = await rig.StartAsync(Ct);
+
+        Assert.Equal([10], session.ProcessIds);
+        Assert.True(world.IsRunning(5));
+        Assert.True(world.IsRunning(6));
+        Assert.Empty(world.Killed);
+    }
+
+    [Fact]
+    public async Task AProcessThatWasRunningBeforeTheSendIsNeverClaimed()
+    {
+        var world = new World();
+        world.Spawn(5, Own); // Ours by parentage, but it predates this start.
+        var rig = new Rig(_ => Task.CompletedTask, world);
+
+        await Assert.ThrowsAsync<RuntimeStartException>(() => rig.StartAsync(Ct));
+
+        Assert.True(world.IsRunning(5));
+    }
+
+    // 4
+    [Fact]
+    public async Task APermissionRequestBeforeTheClaimIsHeldThenPutToTheBrokerOnlyAfterTheClaim()
+    {
+        var world = new World();
+        Task<PermissionDecision>? decision = null;
+        Broker? broker = null;
+        int seenByBrokerBeforeClaim = -1;
+        var rig = new Rig(async setup =>
+        {
+            decision = setup.PermissionHandler(Shell(), new PermissionInvocation());
+            await Task.Delay(250, Ct);
+            seenByBrokerBeforeClaim = broker!.Requests.Count;
+            world.Spawn(77, Own);
+        }, world);
+        broker = rig.Broker;
+
+        await using var session = await rig.StartAsync(Ct);
+        var answered = await decision!.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(0, seenByBrokerBeforeClaim);
+        Assert.Single(rig.Broker.Requests);
+        Assert.IsType<PermissionDecisionApproveOnce>(answered);
+    }
+
+    [Fact]
+    public async Task APermissionRequestHeldBeforeAFailedClaimIsRejectedAndNeverReachesTheBroker()
+    {
+        Task<PermissionDecision>? decision = null;
+        var rig = new Rig(setup =>
+        {
+            decision = setup.PermissionHandler(Shell(), new PermissionInvocation());
+            return Task.CompletedTask;
+        });
+
+        await Assert.ThrowsAsync<RuntimeStartException>(() => rig.StartAsync(Ct));
+        var answered = await decision!.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.IsType<PermissionDecisionReject>(answered);
+        Assert.Empty(rig.Broker.Requests);
+    }
+
+    // 8
+    [Fact]
+    public async Task TheDenyByDefaultHandlerIsInstalledBeforeTheFirstSend()
+    {
+        var world = new World();
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(77, Own);
+            return Task.CompletedTask;
+        }, world);
+
+        await using var session = await rig.StartAsync(Ct);
+
+        var log = world.Log;
+        Assert.True(At(log, "handler-installed") < At(log, "create"));
+        Assert.True(At(log, "create") < At(log, "send"));
+    }
+
+    // 9
+    [Fact]
+    public async Task WhereTheParentCannotBeReadProcessIdsAreUnavailableAndNothingIsStartedOrSent()
+    {
+        var rig = new Rig(_ => Task.CompletedTask, readable: false);
+
+        Assert.False(rig.Runtime.Capabilities.ProcessIds);
+        await Assert.ThrowsAsync<RuntimeStartException>(() => rig.StartAsync(Ct));
+
+        Assert.Equal(0, rig.HostsCreated());
+        Assert.DoesNotContain("send", rig.World.Log);
+    }
+
+    [Fact]
+    public async Task ANewRuntimeProcessWhoseParentCannotBeReadRefusesTheClaimAndIsNotKilled()
+    {
+        var world = new World();
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(10, null);
+            return Task.CompletedTask;
+        }, world);
+
+        var error = await Assert.ThrowsAsync<RuntimeStartException>(() => rig.StartAsync(Ct));
+
+        Assert.Contains("could not be read", error.Message, StringComparison.Ordinal);
+        Assert.True(world.IsRunning(10), "An unconfirmed process is not ours to kill.");
+    }
+
+    [Fact]
+    public void TheCapabilityFollowsThePlatform()
+    {
+        Assert.True(new Rig(_ => Task.CompletedTask).Runtime.Capabilities.ProcessIds);
+        Assert.False(new Rig(_ => Task.CompletedTask, readable: false).Runtime.Capabilities.ProcessIds);
+    }
+
+    // 5, with the real process table
+    [Fact(Skip = "Needs the real process table and the OS parent: not run on Windows (ADR-0004 addendum).", SkipUnless = nameof(NotWindows))]
+    public async Task StopBeforeTheClaimCancelsTheSendKillsAProcessTheDisposeLeftAndLeavesNoOrphan()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await using var real = new RealRuntimeProcess();
+        var started = new TaskCompletionSource();
+
+        // The process exists, but the poll has not seen it yet: it becomes visible once Stop has been asked.
+        var rig = new Rig(
+            async _ =>
+            {
+                await real.StartAsync(Ct);
+                started.TrySetResult();
+            },
+            table: new SystemProcessTable(),
+            snapshot: () => cancel.IsCancellationRequested ? real.Snapshot() : []);
+
+        var starting = rig.StartAsync(cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.True(real.IsRunning);
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting);
+
+        Assert.Contains("dispose", rig.World.Log);
+        real.AssertGone();
+    }
+
+    // 7
+    [Fact(Skip = "Needs the real process table and the OS parent: not run on Windows (ADR-0004 addendum).", SkipUnless = nameof(NotWindows))]
+    public async Task AFailedStartLeavesNoProcessEvenWhenTheDisposeDoesNotEndIt()
+    {
+        await using var real = new RealRuntimeProcess();
+
+        // No process is seen in time, so the claim fails with the process alive and the dispose does not end it.
+        // It becomes visible to the sweep once the agent has been disposed (the poll had simply not seen it).
+        var disposed = false;
+        var rig = new Rig(
+            _ => real.StartAsync(Ct),
+            onDispose: () =>
+            {
+                Volatile.Write(ref disposed, true);
+                return Task.CompletedTask;
+            },
+            table: new SystemProcessTable(),
+            snapshot: () => Volatile.Read(ref disposed) ? real.Snapshot() : []);
+
+        await Assert.ThrowsAsync<RuntimeStartException>(() => rig.StartAsync(Ct));
+
+        real.AssertGone();
+    }
+
+    // The real agent process, started by the fake agent host.
+    private sealed class RealRuntimeProcess : IAsyncDisposable
+    {
+        private Process? _agent;
+        private int _child;
+
+        public bool IsStarted => _agent is not null;
+
+        public bool IsRunning => _agent is { } agent && !agent.HasExited;
+
+        public async Task StartAsync(CancellationToken ct)
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Workbench.FakeAgent");
+            var start = new ProcessStartInfo(path) { UseShellExecute = false, RedirectStandardOutput = true };
+            start.ArgumentList.Add("agent");
+            start.ArgumentList.Add("120");
+            _agent = Process.Start(start) ?? throw new InvalidOperationException("The fake agent did not start.");
+            var line = await _agent.StandardOutput.ReadLineAsync(ct) ?? throw new InvalidOperationException("The fake agent reported nothing.");
+            _child = int.Parse(line.Split(' ')[2], CultureInfo.InvariantCulture);
+        }
+
+        public IReadOnlyList<RuntimeProcess> Snapshot() =>
+            _agent is { } agent && !agent.HasExited ? [new RuntimeProcess(agent.Id, Own)] : [];
+
+        public void AssertGone()
+        {
+            Assert.NotNull(_agent);
+            Assert.True(_agent.WaitForExit(TimeSpan.FromSeconds(10)), "The runtime process outlived the failed start.");
+            var deadline = Stopwatch.StartNew();
+            while (ChildRunning() && deadline.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(50);
+            }
+
+            Assert.False(ChildRunning(), "The runtime's child outlived the failed start.");
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            try
+            {
+                _agent?.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            _agent?.Dispose();
+            if (ChildRunning())
+            {
+                using var child = Process.GetProcessById(_child);
+                child.Kill();
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        private bool ChildRunning()
+        {
+            if (_child == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                using var child = Process.GetProcessById(_child);
+                return !child.HasExited;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+    }
+}

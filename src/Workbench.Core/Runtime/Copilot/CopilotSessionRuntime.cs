@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Squad.Agents.AI;
 using Workbench.Core.Approvals;
+using Workbench.Core.Sessions;
 
 // GHCP001: the SDK marks PermissionDecision experimental; it is the only way to answer OnPermissionRequest. 1.0.29 is pinned (ADR-0004).
 #pragma warning disable GHCP001
@@ -32,15 +33,14 @@ public sealed class CopilotSessionRuntime : ISessionRuntime
         ModelSelection = false,
         ModeSelection = false,
         MemberAttribution = MemberAttribution.Partial,
-        ProcessIds = true,
+        ProcessIds = false,
     };
-
-    private static readonly TimeSpan ProcessDiscoveryWait = TimeSpan.FromSeconds(5);
 
     private readonly ILoggerFactory _loggers;
     private readonly TimeProvider _time;
     private readonly RuntimeLaunchCheck _check;
     private readonly Func<IEnumerable<string>>? _environmentNames;
+    private readonly RuntimeSeams _seams;
 
     public CopilotSessionRuntime(ILoggerFactory? loggers = null, TimeProvider? time = null)
         : this(new RuntimeLaunchCheck(), loggers, time, null)
@@ -51,7 +51,8 @@ public sealed class CopilotSessionRuntime : ISessionRuntime
         RuntimeLaunchCheck check,
         ILoggerFactory? loggers,
         TimeProvider? time,
-        Func<IEnumerable<string>>? environmentNames)
+        Func<IEnumerable<string>>? environmentNames,
+        RuntimeSeams? seams = null)
     {
         ArgumentNullException.ThrowIfNull(check);
 
@@ -59,9 +60,11 @@ public sealed class CopilotSessionRuntime : ISessionRuntime
         _loggers = loggers ?? NullLoggerFactory.Instance;
         _time = time ?? TimeProvider.System;
         _environmentNames = environmentNames;
+        _seams = seams ?? RuntimeSeams.Real;
     }
 
-    public RuntimeCapabilities Capabilities => Supported;
+    // Process ids are claimed by parentage (S5), so they exist only where a parent can be read.
+    public RuntimeCapabilities Capabilities => Supported with { ProcessIds = _seams.ParentPidReadable };
 
     public async Task<IRuntimeSession> StartAsync(SessionStartRequest request, CancellationToken ct)
     {
@@ -72,13 +75,19 @@ public sealed class CopilotSessionRuntime : ISessionRuntime
             throw new RuntimeStartException("The Copilot adapter does not support choosing a model (ADR-0004: unsupported until proven).");
         }
 
+        // Fail closed (S5): a runtime whose process cannot be claimed could not be stopped, so it is not started.
+        if (!_seams.ParentPidReadable)
+        {
+            throw new RuntimeStartException("The Copilot runtime was not started: its process id cannot be claimed on this platform (ADR-0004: verified on macOS only; WB-036).");
+        }
+
         // ADR-0004 requirement 2: verify the folder the SDK starts from, before every start.
-        var executable = _check.Verify();
+        var executable = _seams.VerifyExecutable?.Invoke() ?? _check.Verify();
 
         var session = new CopilotRuntimeSession(request, _loggers.CreateLogger<CopilotRuntimeSession>(), _time);
         try
         {
-            await session.OpenAsync(_loggers, _environmentNames, executable, ProcessDiscoveryWait, ct).ConfigureAwait(false);
+            await session.OpenAsync(_loggers, _environmentNames, executable, _seams, ct).ConfigureAwait(false);
             return session;
         }
         catch
@@ -87,6 +96,87 @@ public sealed class CopilotSessionRuntime : ISessionRuntime
             throw;
         }
     }
+}
+
+/// <summary>
+/// What a test replaces to run the real start sequence without the real runtime: the process
+/// table, the agent, the claim time-box and the platform. Production uses <see cref="Real"/>.
+/// </summary>
+internal sealed record RuntimeSeams
+{
+    public static RuntimeSeams Real { get; } = new();
+
+    public bool ParentPidReadable { get; init; } = RuntimeProcessDiscovery.ParentPidReadable;
+
+    public Func<string>? VerifyExecutable { get; init; }
+
+    public Func<string, Func<IReadOnlyList<RuntimeProcess>>>? Snapshot { get; init; }
+
+    public IProcessTable Table { get; init; } = new SystemProcessTable();
+
+    public int OwnPid { get; init; } = Environment.ProcessId;
+
+    public TimeSpan ClaimWait { get; init; } = TimeSpan.FromSeconds(5);
+
+    public CopilotAgentHostFactory? Hosts { get; init; }
+}
+
+/// <summary>The agent the session drives. The real one is Squad.Agents.AI over the SDK; a test supplies a fake.</summary>
+internal interface ICopilotAgentHost : IAsyncDisposable
+{
+    /// <summary>Prepares the session. Does not start the runtime: the SDK starts it on the first turn (S5).</summary>
+    public Task CreateSessionAsync(CancellationToken ct);
+
+    /// <summary>Runs one turn and returns when it ends. Content arrives through the event callback.</summary>
+    public Task RunTurnAsync(string input, CancellationToken ct);
+}
+
+internal sealed record CopilotHostSetup(
+    string WorkingDirectory,
+    string? Agent,
+    Func<GitHub.Copilot.PermissionRequest, GitHub.Copilot.PermissionInvocation, Task<GitHub.Copilot.Rpc.PermissionDecision>> PermissionHandler,
+    Action<GitHub.Copilot.SessionEvent> OnEvent,
+    ILoggerFactory Loggers,
+    Func<IEnumerable<string>>? EnvironmentNames);
+
+internal delegate ICopilotAgentHost CopilotAgentHostFactory(CopilotHostSetup setup);
+
+internal sealed class SquadAgentHost : ICopilotAgentHost
+{
+    private readonly SquadAgent _agent;
+    private AgentSession? _session;
+
+    public SquadAgentHost(CopilotHostSetup setup)
+    {
+        var checkedClient = false;
+        var options = CopilotAgentOptions.Create(
+            setup.WorkingDirectory,
+            setup.Agent,
+            setup.PermissionHandler,
+            setup.OnEvent,
+            setup.EnvironmentNames,
+            () => checkedClient = true);
+
+        _agent = new SquadAgent(setup.WorkingDirectory, options, setup.Loggers);
+        if (!checkedClient)
+        {
+            throw new RuntimeStartException("The Copilot runtime was not started: the launch check did not run.");
+        }
+    }
+
+    public async Task CreateSessionAsync(CancellationToken ct) =>
+        _session = await _agent.CreateSessionAsync(ct).ConfigureAwait(false);
+
+    public async Task RunTurnAsync(string input, CancellationToken ct)
+    {
+        await foreach (var _ in _agent.RunStreamingAsync(input, _session, cancellationToken: ct).ConfigureAwait(false))
+        {
+            // Content arrives through OnEvent; the stream only drives the turn.
+        }
+    }
+
+    // Disposing the client ends the runtime and its process tree (SDK: Kill(entireProcessTree: true)).
+    public ValueTask DisposeAsync() => _agent.DisposeAsync();
 }
 
 internal sealed class CopilotRuntimeSession : IRuntimeSession
@@ -101,8 +191,9 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _turns = new(1, 1);
     private readonly object _gate = new();
-    private SquadAgent? _agent;
-    private AgentSession? _session;
+    private readonly TaskCompletionSource<bool> _claim = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private ICopilotAgentHost? _host;
+    private bool _ready;
     private IReadOnlyCollection<int> _processIds = [];
     private Task _lastTurn = Task.CompletedTask;
     private long _sequence;
@@ -125,47 +216,50 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
 
     public AgentResolution Agent => AgentResolution.From(_request.Agent, _translator.EffectiveAgent);
 
+    /// <summary>
+    /// Starts the session (S5, ADR-0004 "Process ids"). The SDK starts its runtime lazily, on the
+    /// first turn, so the order is: install the deny-by-default handler, prepare the session, send
+    /// the user's first prompt without waiting for it to end, then claim the one runtime process that
+    /// appears (verified path, parent is this process). Approvals raised before the claim are held.
+    /// </summary>
     public async Task OpenAsync(
         ILoggerFactory loggers,
         Func<IEnumerable<string>>? environmentNames,
         string executable,
-        TimeSpan discoveryWait,
+        RuntimeSeams seams,
         CancellationToken ct)
     {
-        var handler = new CopilotPermissionHandler(SessionId, _request.ApprovalBroker, Publish, _time, _lifetime.Token);
-        var checkedClient = false;
-        var options = CopilotAgentOptions.Create(
-            _request.WorkingDirectory,
-            _request.Agent,
-            handler.HandleAsync,
-            OnSdkEvent,
-            environmentNames,
-            () => checkedClient = true);
-
-        _agent = new SquadAgent(_request.WorkingDirectory, options, loggers);
-        if (!checkedClient)
-        {
-            throw new RuntimeStartException("The Copilot runtime was not started: the launch check did not run.");
-        }
+        var handler = new CopilotPermissionHandler(SessionId, _request.ApprovalBroker, Publish, _time, _lifetime.Token, _claim.Task);
+        var setup = new CopilotHostSetup(_request.WorkingDirectory, _request.Agent, handler.HandleAsync, OnSdkEvent, loggers, environmentNames);
+        _host = (seams.Hosts ?? (s => new SquadAgentHost(s)))(setup);
+        await _host.CreateSessionAsync(ct).ConfigureAwait(false);
+        _ready = true;
 
         _processIds = await RuntimeProcessDiscovery.StartAndClaimAsync(
-            () => RuntimeProcessDiscovery.Snapshot(executable),
-            async () => _session = await _agent.CreateSessionAsync(ct).ConfigureAwait(false),
-            discoveryWait,
+            (seams.Snapshot ?? (path => () => RuntimeProcessDiscovery.Snapshot(path)))(executable),
+            seams.OwnPid,
+            () => SendAsync(_request.Prompt, ct),
+            AbandonAsync,
+            seams.Table,
+            seams.ClaimWait,
             ct).ConfigureAwait(false);
-        if (_processIds.Count == 0)
-        {
-            throw new RuntimeStartException("The Copilot runtime started but its process id could not be found; refusing to run a session that could not be stopped.");
-        }
+        _claim.TrySetResult(true);
+    }
 
-        await SendAsync(_request.Prompt, ct).ConfigureAwait(false);
+    // The start failed or was stopped before the claim: held approvals are rejected, then the agent is disposed.
+    private async Task AbandonAsync()
+    {
+        _claim.TrySetResult(false);
+        Interlocked.Exchange(ref _stopped, 1);
+        await _lifetime.CancelAsync().ConfigureAwait(false);
+        await ShutDownAsync().ConfigureAwait(false);
     }
 
     public Task SendAsync(string input, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
 
-        if (Volatile.Read(ref _stopped) != 0 || _agent is null || _session is null)
+        if (Volatile.Read(ref _stopped) != 0 || _host is null || !_ready)
         {
             throw new InvalidOperationException("The session has stopped.");
         }
@@ -199,7 +293,8 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
 
     private async Task ShutDownAsync()
     {
-        if (_agent is { } agent)
+        _claim.TrySetResult(false);
+        if (Interlocked.Exchange(ref _host, null) is { } agent)
         {
             try
             {
@@ -229,10 +324,7 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         await _turns.WaitAsync(_lifetime.Token).ConfigureAwait(false);
         try
         {
-            await foreach (var _ in _agent!.RunStreamingAsync(input, _session, cancellationToken: _lifetime.Token).ConfigureAwait(false))
-            {
-                // Content arrives through OnEvent; the stream only drives the turn.
-            }
+            await _host!.RunTurnAsync(input, _lifetime.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
