@@ -190,7 +190,10 @@ internal sealed class FakeSessionManager : ISessionManager
         return Task.CompletedTask;
     }
 
-    public ApprovalOrigin? OriginOf(ApprovalRequest request) => null;
+    /// <summary>What <see cref="OriginOf"/> answers; null attributes no request.</summary>
+    public Func<ApprovalRequest, ApprovalOrigin?>? Origins { get; set; }
+
+    public ApprovalOrigin? OriginOf(ApprovalRequest request) => Origins?.Invoke(request);
 
     public List<(SessionId Id, string Input)> Sent { get; } = [];
 

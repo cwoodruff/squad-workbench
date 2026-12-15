@@ -126,12 +126,21 @@ public sealed class NeedsYouListTests : IDisposable
         Assert.Equal(_broker.Pending[0].Id, item.Approval!.Id);
         Assert.NotNull(item.Member);
 
-        var seenGoneWhenChanged = false;
-        list.Changed += (_, _) => seenGoneWhenChanged |= list.Items.All(other => other.Approval is null);
+        var seenGoneWhenChanged = 0;
+        list.Changed += (_, _) =>
+        {
+            if (list.Items.All(other => other.Approval is null))
+            {
+                Interlocked.Exchange(ref seenGoneWhenChanged, 1);
+            }
+        };
         _broker.Decide(item.Approval.Id, ApprovalDecision.Deny);
 
+        // The list is already up to date when Decide returns...
         Assert.DoesNotContain(list.Items, other => other.Approval?.Id == item.Approval.Id);
-        Assert.True(seenGoneWhenChanged);
+        // ...but Changed is raised by whichever thread first observes the change (a session or
+        // transcript notification can win the race), so it may arrive just after Decide.
+        await UntilAsync(() => Volatile.Read(ref seenGoneWhenChanged) == 1);
         await manager.WaitForEndAsync(info.Id, Ct);
     }
 

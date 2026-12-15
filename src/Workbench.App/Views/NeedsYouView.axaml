@@ -1,16 +1,55 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Workbench.App.ViewModels"
+             xmlns:ap="using:Workbench.App.Approvals"
+             xmlns:views="using:Workbench.App.Views"
              x:Class="Workbench.App.Views.NeedsYouView"
              x:DataType="vm:NeedsYouViewModel">
-  <!-- Placeholder page (WB-029): heading and empty state only. -->
-  <StackPanel Spacing="8">
-    <TextBlock Text="{Binding Title}"
+  <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="8">
+    <TextBlock Grid.Row="0"
+               Text="{Binding Title}"
                FontSize="24"
                FontWeight="SemiBold"
                AutomationProperties.HeadingLevel="1" />
     <TextBlock x:Name="EmptyState"
+               Grid.Row="1"
                Text="{Binding EmptyText}"
+               IsVisible="{Binding IsEmpty}"
                TextWrapping="Wrap" />
-  </StackPanel>
+    <TextBlock x:Name="LastOutcome"
+               Grid.Row="2"
+               Text="{Binding LastOutcome}"
+               IsVisible="{Binding LastOutcome, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+               AutomationProperties.LiveSetting="Polite" />
+    <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl x:Name="Entries" ItemsSource="{Binding Entries}" AutomationProperties.Name="Things that need you">
+        <ItemsControl.DataTemplates>
+          <DataTemplate x:DataType="ap:ApprovalCardViewModel">
+            <views:ApprovalCardView />
+          </DataTemplate>
+          <DataTemplate x:DataType="ap:AwaitingInputViewModel">
+            <Border x:Name="InputRow"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                    CornerRadius="4"
+                    Padding="12"
+                    Margin="0,0,0,12"
+                    AutomationProperties.Name="{Binding AccessibleName}">
+              <StackPanel Spacing="6">
+                <TextBlock Text="Waiting for your reply" FontWeight="SemiBold" />
+                <SelectableTextBlock TextWrapping="Wrap">
+                  <Run Text="Session: " FontWeight="SemiBold" /><Run Text="{Binding Project}" /><Run Text="  Folder: " FontWeight="SemiBold" /><Run Text="{Binding ProjectPath}" />
+                </SelectableTextBlock>
+                <SelectableTextBlock Text="{Binding PromptSummary}" TextWrapping="Wrap" />
+                <Button Content="Open session"
+                        Command="{Binding OpenSessionCommand}"
+                        HorizontalAlignment="Left"
+                        AutomationProperties.Name="{Binding OpenName}" />
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.DataTemplates>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
 </UserControl>

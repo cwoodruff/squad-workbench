@@ -1,11 +1,13 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Workbench.App.Approvals;
 using Workbench.App.Platform;
 using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
 using Workbench.App.ViewModels;
+using Workbench.Core.Approvals;
 using Workbench.Core.Runtime.Copilot;
 using Workbench.Core.Sessions;
 
@@ -73,10 +75,16 @@ internal static class AppHost
         services.AddSingleton<LogFolderOpener>();
 
         // Sessions (WB-030): the manager, and the one layer that moves its events to the UI thread.
-        // The approval broker is left null, so every approval is denied until WB-036 adds the UI.
+        // The one approval broker (WB-035) serves every session; the manager hands it to the runtime,
+        // and the Needs you screen decides through it (WB-040). No deny-after timeout is set: the
+        // Settings screen does not carry the setting yet, so approvals wait until answered.
         services.AddSingleton<IUiDispatcher, AvaloniaUiDispatcher>();
+        services.AddSingleton<IApprovalBroker>(provider => new ApprovalBroker(provider.GetRequiredService<TimeProvider>(), static () => null));
         services.AddSingleton<ISessionManager>(provider => SessionManagerFactory.Create(
-            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>())));
+            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>()),
+            new SessionManagerSettings { ApprovalBroker = provider.GetRequiredService<IApprovalBroker>() }));
+        services.AddSingleton(provider => new NeedsYouList(provider.GetRequiredService<ISessionManager>(), provider.GetRequiredService<IApprovalBroker>()));
+        services.AddSingleton<NeedsYouFeed>();
         services.AddSingleton<SessionFeed>();
         services.AddSingleton<SessionDetailViewModelFactory>();
         services.AddSingleton<NewSessionViewModelFactory>();

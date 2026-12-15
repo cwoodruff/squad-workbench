@@ -25,6 +25,104 @@ public sealed class ApprovalTextTests
     public void ControlAndInvisibleCharactersBecomeVisibleEscapes(string input, string expected) =>
         Assert.Equal(expected, ApprovalText.MakeVisible(input));
 
+    // The invisible classes that survive a UTF-16 char-by-char scan (Bishop's #174 review): each is shown as one code point.
+    [Theory]
+    [InlineData("ls\U000E0001", "ls\\u{E0001}")] // language tag
+    [InlineData("ls\U000E0041\U000E0042", "ls\\u{E0041}\\u{E0042}")] // tag letters: hidden ASCII
+    [InlineData("ls\U000E007F", "ls\\u{E007F}")] // cancel tag
+    [InlineData("a\uFE0Fb", "a\\u{FE0F}b")] // variation selector
+    [InlineData("a\uFE00b", "a\\u{FE00}b")]
+    [InlineData("a\U000E0100b", "a\\u{E0100}b")] // variation selector supplement
+    [InlineData("a\U000E01EFb", "a\\u{E01EF}b")]
+    [InlineData("a\u034Fb", "a\\u{034F}b")] // combining grapheme joiner
+    [InlineData("a\u3164b", "a\\u{3164}b")] // Hangul fillers
+    [InlineData("a\u115Fb", "a\\u{115F}b")]
+    [InlineData("a\u1160b", "a\\u{1160}b")]
+    [InlineData("a\uFFA0b", "a\\u{FFA0}b")]
+    [InlineData("a\u2800b", "a\\u{2800}b")] // braille blank
+    [InlineData("a\u180Bb", "a\\u{180B}b")] // Mongolian free variation selector
+    public void InvisibleCharactersOutsideTheBasicSetAreShownAsOneCodePoint(string input, string expected) =>
+        Assert.Equal(expected, ApprovalText.MakeVisible(input));
+
+    [Fact]
+    public void UnpairedSurrogatesAreShownAsEscapesAndAPairIsOneCodePoint()
+    {
+        // Built at run time: a lone surrogate does not survive test-case serialization.
+        Assert.Equal("a\\u{D800}b\\u{DC00}c", ApprovalText.MakeVisible("a" + '\uD800' + "b" + '\uDC00' + "c"));
+        Assert.Equal("\\u{DC00}\\u{D800}", ApprovalText.MakeVisible("\uDC00\uD800"));
+        Assert.Equal("x\\u{E0041}", ApprovalText.MakeVisible("x\uDB40\uDC41"));
+    }
+
+    [Fact]
+    public void VisibleCharactersOutsideTheBasicMultilingualPlaneAreNotChanged()
+    {
+        const string Text = "echo \U0001F600 \U00020BB7 e\u0301";
+        Assert.Same(Text, ApprovalText.MakeVisible(Text));
+    }
+
+    [Theory]
+    [InlineData("C:\\Temp\\file.txt", "C:\\Temp\\file.txt")] // a path reads as it is
+    [InlineData("grep a\\.b", "grep a\\.b")]
+    [InlineData("a\\nb", "a\\\\nb")] // backslash, n: not a line feed
+    [InlineData("a\nb", "a\\nb")] // a line feed
+    [InlineData("a\\u{202E}b", "a\\\\u{202E}b")] // the text of an escape, not the character
+    [InlineData("a\u202Eb", "a\\u{202E}b")]
+    [InlineData("a\\\nb", "a\\\\\\nb")] // backslash then a line feed
+    [InlineData("a\\\\b", "a\\\\\\b")] // two backslashes: the first is doubled
+    [InlineData("a\\", "a\\")] // trailing backslash
+    [InlineData("a\\\u200B", "a\\\\\\u{200B}")] // backslash then a hidden character
+    public void ALiteralBackslashIsToldApartFromAnEscape(string input, string expected) =>
+        Assert.Equal(expected, ApprovalText.MakeVisible(input));
+
+    [Fact]
+    public void TheDisplayFormCanAlwaysBeReadBackToTheExactText()
+    {
+        var random = new Random(44);
+        const string Alphabet = "ab\\nrtu{}0 \n\r\t\u202E\u200B\u034F\u3164\uFE0F\uD800\u00E9";
+        for (var round = 0; round < 5_000; round++)
+        {
+            var chars = Enumerable.Range(0, random.Next(0, 12)).Select(_ => Alphabet[random.Next(Alphabet.Length)]).ToArray();
+            var text = new string(chars);
+            if (random.Next(4) == 0)
+            {
+                text += "\U000E0041x";
+            }
+
+            Assert.Equal(text, Decode(ApprovalText.MakeVisible(text)));
+        }
+    }
+
+    /// <summary>Reads a display form back: <c>\\</c> a backslash, <c>\n \r \t</c> controls, <c>\u{X}</c> a code point, a lone backslash itself.</summary>
+    private static string Decode(string display)
+    {
+        var text = new System.Text.StringBuilder();
+        for (var i = 0; i < display.Length; i++)
+        {
+            if (display[i] != '\\' || i + 1 >= display.Length)
+            {
+                text.Append(display[i]);
+                continue;
+            }
+
+            switch (display[i + 1])
+            {
+                case '\\': text.Append('\\'); i++; break;
+                case 'n': text.Append('\n'); i++; break;
+                case 'r': text.Append('\r'); i++; break;
+                case 't': text.Append('\t'); i++; break;
+                case 'u' when i + 2 < display.Length && display[i + 2] == '{':
+                    var end = display.IndexOf('}', i);
+                    var value = Convert.ToInt32(display[(i + 3)..end], 16);
+                    text.Append(value is >= 0xD800 and <= 0xDFFF ? ((char)value).ToString() : char.ConvertFromUtf32(value));
+                    i = end;
+                    break;
+                default: text.Append('\\'); break;
+            }
+        }
+
+        return text.ToString();
+    }
+
     [Fact]
     public void DisplayIsNullWhenTheRuntimeSentNoCommand()
     {

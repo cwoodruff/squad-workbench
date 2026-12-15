@@ -4,9 +4,11 @@
              xmlns:beh="using:Workbench.App.Behaviors"
              xmlns:conv="using:Workbench.App.Converters"
              xmlns:core="using:Workbench.Core.Sessions"
+             xmlns:views="using:Workbench.App.Views"
+             xmlns:ap="using:Workbench.App.Approvals"
              x:Class="Workbench.App.Views.SessionDetailView"
              x:DataType="vm:SessionDetailViewModel">
-  <Grid RowDefinitions="Auto,*" RowSpacing="8">
+  <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
     <StackPanel Grid.Row="0" Spacing="6">
       <Button x:Name="Back"
               Content="Back to sessions"
@@ -68,7 +70,29 @@
       </Border>
     </StackPanel>
 
-    <TabControl Grid.Row="1" x:Name="Tabs">
+    <!--
+      Pending approvals for this session, above the transcript (WB-040). The block is bounded and
+      scrolls, so a very long command or several cards never push the transcript or the Allow and
+      Deny buttons out of the window. Nothing is cut: scrolling reaches all of the command.
+    -->
+    <ScrollViewer x:Name="ApprovalsScroll"
+                  Grid.Row="1"
+                  MaxHeight="320"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  IsVisible="{Binding HasApprovals}">
+      <ItemsControl x:Name="Approvals"
+                    ItemsSource="{Binding Approvals}"
+                    AutomationProperties.Name="Pending approvals">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="ap:ApprovalCardViewModel">
+            <views:ApprovalCardView />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+
+    <TabControl Grid.Row="2" x:Name="Tabs">
       <TabItem Header="Transcript" x:Name="TranscriptTab">
         <Grid RowDefinitions="*,Auto">
           <!-- ListBox virtualizes its rows, so a very long transcript stays responsive. Text is plain: no markup is ever parsed. -->

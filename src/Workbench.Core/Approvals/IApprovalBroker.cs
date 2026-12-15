@@ -128,4 +128,19 @@ public interface IApprovalBroker
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="decision"/> is null.</exception>
     public void Decide(ApprovalId id, ApprovalDecision decision);
+
+    /// <summary>
+    /// <see cref="Decide"/> that says whether the decision was applied: true when the request was
+    /// pending and this call ended it, false when it had already ended (decided, cancelled, expired)
+    /// or is unknown. <see cref="ApprovalBroker"/> answers atomically. The default reads
+    /// <see cref="Pending"/> first, so it can be wrong in a race with another ending; a broker used by
+    /// a human-facing screen implements it.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="decision"/> is null.</exception>
+    public bool TryDecide(ApprovalId id, ApprovalDecision decision)
+    {
+        var wasPending = Pending.Any(request => request.Id == id);
+        Decide(id, decision);
+        return wasPending;
+    }
 }
