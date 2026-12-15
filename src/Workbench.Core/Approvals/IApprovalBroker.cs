@@ -112,6 +112,16 @@ public interface IApprovalBroker
     public IReadOnlyList<ApprovalRequest> Pending { get; }
 
     /// <summary>
+    /// Raised, outside any lock of the broker, after <see cref="Pending"/> changed: a request was
+    /// added, or one left it. A handler may read <see cref="Pending"/> but must return quickly. A broker that never changes its list need not implement it.
+    /// </summary>
+    public event EventHandler? PendingChanged
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>
     /// Records a human's decision on a pending request and completes its
     /// <see cref="RequestAsync"/>. Ignored when the request is no longer pending (already decided,
     /// cancelled or expired) or unknown, so a decision racing a cancellation is harmless.

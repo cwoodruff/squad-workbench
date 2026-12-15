@@ -255,7 +255,7 @@ public sealed class ApprovalBrokerTests : IDisposable
             .Select(method => method.Name)
             .Order(StringComparer.Ordinal);
 
-        Assert.Equal(["Decide", "RequestAsync", "get_Pending"], methods);
+        Assert.Equal(["Decide", "RequestAsync", "add_PendingChanged", "get_Pending", "remove_PendingChanged"], methods);
     }
 
     // --- Under a session manager ---

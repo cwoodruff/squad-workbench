@@ -33,6 +33,8 @@ internal sealed class FakeApprovalBroker : IApprovalBroker
     private readonly Dictionary<ApprovalId, ApprovalState> _outcomes = [];
     private readonly HashSet<ApprovalId> _used = [];
 
+    public event EventHandler? PendingChanged;
+
     public IReadOnlyList<ApprovalRequest> Pending
     {
         get
@@ -80,6 +82,11 @@ internal sealed class FakeApprovalBroker : IApprovalBroker
         // Registered after the request is pending: a token cancelled in between runs the callback
         // here, synchronously, and the request is cancelled before the task is returned.
         entry.Registration = ct.Register(() => Complete(request.Id, ApprovalState.Cancelled));
+        if (!entry.Completion.Task.IsCompleted)
+        {
+            PendingChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         return entry.Completion.Task;
     }
 
@@ -127,6 +134,7 @@ internal sealed class FakeApprovalBroker : IApprovalBroker
             ApprovalState.Cancelled => ApprovalResolution.Cancelled,
             _ => ApprovalResolution.Denied,
         });
+        PendingChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class Entry(ApprovalRequest request)

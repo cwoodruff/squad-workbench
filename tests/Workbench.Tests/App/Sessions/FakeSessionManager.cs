@@ -1,3 +1,4 @@
+using Workbench.Core.Approvals;
 using Workbench.Core.Runtime;
 using Workbench.Core.Sessions;
 
@@ -188,6 +189,8 @@ internal sealed class FakeSessionManager : ISessionManager
         Raise(SessionNotificationKind.Changed, info with { Status = SessionStatus.Stopped, ExitReason = ExitReason.StoppedByUser, LastActivityAt = info.LastActivityAt.AddSeconds(1), EndedAt = info.LastActivityAt.AddSeconds(1) });
         return Task.CompletedTask;
     }
+
+    public ApprovalOrigin? OriginOf(ApprovalRequest request) => null;
 
     public List<(SessionId Id, string Input)> Sent { get; } = [];
 

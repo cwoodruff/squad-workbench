@@ -60,6 +60,9 @@ public sealed class ApprovalBroker : IApprovalBroker
     }
 
     /// <inheritdoc />
+    public event EventHandler? PendingChanged;
+
+    /// <inheritdoc />
     public IReadOnlyList<ApprovalRequest> Pending
     {
         get
@@ -116,6 +119,11 @@ public sealed class ApprovalBroker : IApprovalBroker
         // Registered after the request is pending: a token cancelled in between runs the callback
         // here, synchronously, and the request is cancelled before the task is returned.
         entry.Registration = ct.Register(() => Complete(request.Id, ApprovalState.Cancelled));
+        if (!entry.Completion.Task.IsCompleted)
+        {
+            PendingChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         return entry.Completion.Task;
     }
 
@@ -156,6 +164,7 @@ public sealed class ApprovalBroker : IApprovalBroker
             ApprovalState.Cancelled => ApprovalResolution.Cancelled,
             _ => ApprovalResolution.Denied,
         });
+        PendingChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private TimeSpan? Timeout()
