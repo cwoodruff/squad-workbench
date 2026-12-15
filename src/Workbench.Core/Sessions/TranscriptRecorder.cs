@@ -52,6 +52,9 @@ internal sealed class TranscriptRecorder
     /// <summary>Raised for each entry as it is made, and again for a streamed entry whose text grew. Called under the recorder's lock: keep handlers short.</summary>
     public event EventHandler<TranscriptEntry>? EntryRecorded;
 
+    /// <summary>Attributes approvals to team members from the events this recorder has applied (WB-036).</summary>
+    public MemberAttributor Members { get; } = new();
+
     /// <summary>How many entries have been made.</summary>
     public long EntryCount
     {
@@ -134,6 +137,8 @@ internal sealed class TranscriptRecorder
 
         lock (_gate)
         {
+            Members.Observe(runtimeEvent);
+
             if (!RuntimeEventMap.Effects.ContainsKey(runtimeEvent.GetType()))
             {
                 return [Add(TranscriptEntryKind.System, runtimeEvent, $"The runtime sent an event this version does not show ({runtimeEvent.GetType().Name}).")];

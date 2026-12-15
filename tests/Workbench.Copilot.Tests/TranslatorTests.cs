@@ -26,7 +26,7 @@ public sealed class TranslatorTests
     private static string FixturePath => Path.Combine(AppContext.BaseDirectory, "fixtures", "dispatch-two.events.jsonl");
 
     /// <summary>Rebuilds each recorded event as the SDK's own JSON, so it deserializes to the typed event.</summary>
-    private static List<SessionEvent> RecordedEvents()
+    internal static List<SessionEvent> RecordedEvents()
     {
         var events = new List<SessionEvent>();
         foreach (var line in File.ReadLines(FixturePath))
