@@ -269,6 +269,270 @@
       "overrides": [],
       "updatedAt": "2026-12-13T12:02:08.087Z",
       "successor": "parker"
+    },
+    {
+      "subject": "pr-134",
+      "paths": [
+        "docs/spec/**",
+        "docs/adr/0004-agent-runtime.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley"
+      ],
+      "reviewer": "kane",
+      "reason": "WB-090 deps/attribution still WB-024; ADR-0004 line 41 PackageReference owner; section 3.3 counts stale (M1 18, total 110); 1.7 footer template cannot regenerate Related/Reviewer/Blocks/custom Specification lines",
+      "overrides": [],
+      "updatedAt": "2026-12-13T12:44:19.290Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-131",
+      "paths": [
+        "src/Workbench.Core/Sessions/**",
+        "tests/Workbench.Tests/Sessions/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "kane",
+      "reason": "EndedAt/ExitReason not asserted per transition (null for non-terminal, equal to transition values for terminal); S3 comments say pending",
+      "overrides": [],
+      "updatedAt": "2026-12-13T13:16:07.540Z",
+      "successor": "bishop"
+    },
+    {
+      "subject": "pr-141",
+      "paths": [
+        "docs/spec/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley"
+      ],
+      "reviewer": "kane",
+      "reason": "WB-015b block does not regenerate #119 (footer 'follow-up to WB-015' vs 'issue WB-015b'; no title prefix) and block doesn't state it",
+      "overrides": [],
+      "updatedAt": "2026-12-13T13:20:41.049Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-136",
+      "paths": [
+        "src/Workbench.Core/Settings/**",
+        "tests/Workbench.Tests/Settings/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "kane",
+      "reason": "Windows skip without linked issue; isolation scan misses relative-path reads (SEC-14) - needs a failing test for hostile ./settings.json",
+      "overrides": [],
+      "updatedAt": "2026-12-13T13:25:51.167Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-143",
+      "paths": [
+        "docs/spec/**",
+        "docs/adr/0004-agent-runtime.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley",
+        "parker",
+        "brett"
+      ],
+      "reviewer": "bishop",
+      "reason": "Path separator/case comparison for launch check unspecified; backslash collision risk",
+      "overrides": [],
+      "updatedAt": "2026-12-13T17:44:20.532Z",
+      "successor": "kane"
+    },
+    {
+      "subject": "pr-142",
+      "paths": [
+        "src/Workbench.Core/SquadContext/**",
+        "tests/Workbench.Tests/SquadContext/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker",
+        "brett"
+      ],
+      "reviewer": "bishop",
+      "reason": "fstat binding fails on glibc<2.33/non-glibc; EntryPointNotFound/DllNotFound escapes DetectAsync",
+      "overrides": [],
+      "updatedAt": "2026-12-13T17:46:44.955Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-144",
+      "paths": [
+        "tests/Workbench.Tests/Architecture/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "bishop",
+      "reason": "JournalWriter boundary rule forbids SDK prefixes transitively; breaks once #138 lands",
+      "overrides": [],
+      "updatedAt": "2026-12-13T17:52:33.862Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-135",
+      "paths": [
+        "src/Workbench.Core/Diagnostics/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker",
+        "brett",
+        "lambert"
+      ],
+      "reviewer": "kane",
+      "reason": "R6: exception/name redaction does not trigger all-values *** rule",
+      "overrides": [],
+      "updatedAt": "2026-12-13T18:03:46.120Z",
+      "successor": "ripley"
+    },
+    {
+      "subject": "pr-139",
+      "paths": [
+        "src/Workbench.App/**",
+        "tests/Workbench.Tests/App/**",
+        "tests/Workbench.Tests/Architecture/NoListenerTests.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "lambert"
+      ],
+      "reviewer": "kane",
+      "reason": "Flaky banner test (process-wide UnobservedTaskException); ViewsHaveNoLogic misses ctor bodies/lambdas; UDP/QUIC not scanned; handler subscriptions and Install() call untested; SEC-15 trait",
+      "overrides": [],
+      "updatedAt": "2026-12-13T18:51:02.597Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-150",
+      "paths": [
+        "docs/spec/squad-workbench-spec.md",
+        "docs/adr/0004-agent-runtime.md",
+        "docs/security/checklist.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley"
+      ],
+      "reviewer": "bishop",
+      "reason": "Hostile-char test lacks Windows backslash cases/windows-latest native recorder/exact arg set/file-type check; SEC-04 needs bounded clause; checklist rows still say argument list",
+      "overrides": [],
+      "updatedAt": "2026-12-13T19:20:58.846Z",
+      "successor": "kane"
+    },
+    {
+      "subject": "pr-148",
+      "paths": [
+        "tests/Workbench.Tests/Journal/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "kane",
+      "reason": "Fake fstat opens FIFO with code-under-test flags; removing O_NONBLOCK hangs the test instead of failing",
+      "overrides": [],
+      "updatedAt": "2026-12-13T19:23:02.380Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-138",
+      "paths": [
+        "docs/adr/0004-agent-runtime.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "brett",
+        "parker",
+        "kane",
+        "lambert",
+        "bishop"
+      ],
+      "reviewer": "ripley",
+      "reason": "Says Closes #132 but runtime-folder move AC unmet; change to Part of #132, ADR note, JournalWriter in req 2 list, post on #132",
+      "overrides": [
+        {
+          "author": "bishop",
+          "by": "user",
+          "reason": "PO (Chris Woodruff) override 2026-12-13 via AskUserQuestion: deadlock; Bishop revises, Ripley re-reviews",
+          "at": "2026-12-13T19:15:48.842Z"
+        }
+      ],
+      "updatedAt": "2026-12-13T19:42:38.026Z",
+      "successor": "bishop"
+    },
+    {
+      "subject": "pr-145",
+      "paths": [
+        "docs/dev/setup.md",
+        "scripts/check-prerequisites.*"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "kane",
+        "parker",
+        "lambert",
+        "brett",
+        "bishop"
+      ],
+      "reviewer": "ripley",
+      "reason": "setup.md line 158/191 and script comments wrongly say DOTNET_ROOT changes which SDKs dotnet sees",
+      "overrides": [
+        {
+          "author": "bishop",
+          "by": "user",
+          "reason": "PO (Chris Woodruff) override 2026-12-13 round 2: wording fix; Bishop revises, Ripley re-reviews",
+          "at": "2026-12-13T19:43:52.929Z"
+        }
+      ],
+      "updatedAt": "2026-12-13T19:55:59.785Z",
+      "successor": "bishop"
+    },
+    {
+      "subject": "pr-152",
+      "paths": [
+        "tests/Workbench.Tests/Journal/JournalCrashTests.cs",
+        "tests/Workbench.JournalWriter/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "lambert",
+      "reason": "Under host stall 10/20 64KB runs kill an idle writer (budget exhausted) and pass silently; needs retry-until-mid-write and visible kill point",
+      "overrides": [],
+      "updatedAt": "2026-12-13T20:22:47.529Z",
+      "successor": "kane"
+    },
+    {
+      "subject": "pr-151",
+      "paths": [
+        "docs/spikes/wb024b-rid-build.md",
+        "spikes/wb024b-rid-build/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "brett"
+      ],
+      "reviewer": "ripley",
+      "reason": "Spike doc misses test-project strictness conflict (Workbench.Tests stays mixed) and 3-vs-5 RID conflict with WB-090",
+      "overrides": [],
+      "updatedAt": "2026-12-13T21:41:59.468Z",
+      "successor": "kane"
     }
   ]
 }
