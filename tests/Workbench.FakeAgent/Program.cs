@@ -13,8 +13,22 @@ using System.Globalization;
 //
 // The child is started from the absolute path of this executable, with an argument list and no
 // shell (SEC-04).
+//
+// A third mode stands in for the agent's tool call after an approval (WB-046):
+//
+//   act <decision> append <path> <line>   appends <line> to <path> only when <decision> is "approved".
+//   act <decision> fetch <url>            requests <url> over HTTP only when <decision> is "approved".
+//
+// Any other decision value, including a missing or misspelled one, does nothing: it fails closed,
+// as the SDK does when the answer is anything but approve-once. It exits at once. The tests judge
+// the side effect on the file system or at the listener, not what this process prints.
 
 const int UsageError = 2;
+
+if (args is ["act", ..])
+{
+    return await ActAsync(args);
+}
 
 if (args.Length != 2
     || !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
@@ -64,3 +78,35 @@ switch (args[0])
 
 await Task.Delay(lifetime);
 return 0;
+
+static async Task<int> ActAsync(string[] args)
+{
+    var approved = args.Length > 1 && args[1] == "approved";
+
+    switch (args)
+    {
+        case [_, _, "append", var path, var line]:
+            if (approved)
+            {
+                await File.AppendAllTextAsync(path, line + "\n");
+            }
+
+            break;
+
+        case [_, _, "fetch", var url]:
+            if (approved)
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+                using var response = await http.GetAsync(new Uri(url));
+                response.EnsureSuccessStatusCode();
+            }
+
+            break;
+
+        default:
+            await Console.Error.WriteLineAsync("usage: Workbench.FakeAgent act <decision> append <path> <line> | fetch <url>");
+            return UsageError;
+    }
+
+    return 0;
+}
