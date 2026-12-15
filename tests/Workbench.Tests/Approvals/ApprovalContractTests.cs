@@ -18,6 +18,7 @@ public sealed class ApprovalContractTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public void ApprovalDecisionHasExactlyAllowOnceAndDeny()
     {
         var type = typeof(ApprovalDecision);
@@ -108,6 +109,7 @@ public sealed class ApprovalContractTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-01")]
     public async Task RequestAsyncReturnsAllowedOnlyAfterAllowOnceWhileTheRequestIsPending()
     {
         var broker = new FakeApprovalBroker();
@@ -212,6 +214,7 @@ public sealed class ApprovalContractTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-03")]
     public async Task AnExpiredRequestIsDenyExpired()
     {
         var broker = new FakeApprovalBroker();

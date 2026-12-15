@@ -75,6 +75,7 @@ public sealed class ApprovalTextTests
         Assert.Equal(expected, ApprovalText.MakeVisible(input));
 
     [Fact]
+    [Trait("Security", "SEC-10")]
     public void TheDisplayFormCanAlwaysBeReadBackToTheExactText()
     {
         var random = new Random(44);

@@ -184,6 +184,7 @@ public sealed partial class ApprovalJournalTests : IDisposable
     }
 
     [Fact]
+    [Trait("Security", "SEC-10")]
     public void TheEntryShowsControlCharactersVisiblyAndAnUnsuppliedCommandAsSuch()
     {
         var (recorder, session, writer) = NewRecorder();

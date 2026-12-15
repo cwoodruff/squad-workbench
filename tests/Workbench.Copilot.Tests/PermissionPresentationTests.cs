@@ -100,6 +100,7 @@ public sealed class PermissionPresentationTests
     }
 
     [Fact]
+    [Trait("Security", "SEC-10")]
     public async Task WhitespaceAndControlCharactersAreKeptLiterallyAndShownVisibly()
     {
         const string Command = "  echo a\tb\r\nrm -rf x\u001b[2J\u202Etxt.exe  ";
