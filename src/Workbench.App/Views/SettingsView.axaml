@@ -3,7 +3,7 @@
              xmlns:vm="using:Workbench.App.ViewModels"
              x:Class="Workbench.App.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
-  <!-- Placeholder page (WB-029): heading and empty state only. -->
+  <!-- Placeholder page (WB-029): heading, empty state and the notification status (WB-043). -->
   <StackPanel Spacing="8">
     <TextBlock Text="{Binding Title}"
                FontSize="24"
@@ -11,6 +11,9 @@
                AutomationProperties.HeadingLevel="1" />
     <TextBlock x:Name="EmptyState"
                Text="{Binding EmptyText}"
+               TextWrapping="Wrap" />
+    <TextBlock x:Name="NotificationStatus"
+               Text="{Binding NotificationStatus}"
                TextWrapping="Wrap" />
   </StackPanel>
 </UserControl>

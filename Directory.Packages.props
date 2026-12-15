@@ -14,6 +14,8 @@
     <PackageVersion Include="Avalonia" Version="[12.2.1]" />
     <PackageVersion Include="Avalonia.Desktop" Version="[12.2.1]" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="[12.2.1]" />
+    <!-- Spec 2.17 (spec-change #185): OS notifications on macOS, referenced only by Workbench.App, behind INotificationService (WB-043). -->
+    <PackageVersion Include="Avalonia.Labs.Notifications" Version="[12.2.0]" />
   </ItemGroup>
 
   <!-- MVVM (spec 2.17). Source generators for observable properties and relay commands (WB-029). -->

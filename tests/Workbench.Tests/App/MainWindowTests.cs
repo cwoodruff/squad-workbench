@@ -67,8 +67,17 @@ public sealed class MainWindowTests(HeadlessSetup headless)
             Assert.IsType(viewType, page);
             var texts = page.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && !block.GetVisualAncestors().OfType<Button>().Any()).Select(block => block.Text).ToList();
             Assert.Equal(title, texts[0]);
-            var empty = Assert.Single(texts.Skip(1));
+            // Settings and Doctor also show the notification status line (WB-043).
+            var hasNotificationStatus = index is 2 or 3;
+            var rest = texts.Skip(1).ToList();
+            Assert.Equal(hasNotificationStatus ? 2 : 1, rest.Count);
+            var empty = rest[0];
             Assert.False(string.IsNullOrWhiteSpace(empty));
+            if (hasNotificationStatus)
+            {
+                Assert.StartsWith("Notifications are unsupported: ", rest[1], StringComparison.Ordinal);
+            }
+
             Assert.Equal(app.Get<INavigator>().Current, ((PageViewModel)page.DataContext!).Page);
         }
         finally

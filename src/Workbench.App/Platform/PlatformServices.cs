@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Workbench.Core.Notifications;
 
 namespace Workbench.App.Platform;
 
@@ -35,14 +37,20 @@ internal static class PlatformServices
         switch (operatingSystem)
         {
             case HostOperatingSystem.MacOS:
+                // Labs only inside a .app bundle (WB-043); otherwise the null service with the reason.
+                services.AddSingleton<INotificationService>(_ => MacOSNotificationService.Create(AppContext.BaseDirectory, static () => new LabsNotificationSink()));
+                break;
             case HostOperatingSystem.Windows:
             case HostOperatingSystem.Linux:
-                // No operating system service exists in M1.
+                // Their implementations are WB-080 and WB-081; until then the service reports unsupported.
+                services.AddSingleton<INotificationService>(new NullNotificationService(
+                    "Notifications are not implemented on this system yet."));
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(operatingSystem), operatingSystem, "Unknown operating system.");
         }
 
+        services.TryAddSingleton<INotificationSetting, DefaultNotificationSetting>();
         services.AddSingleton(new HostPlatform(operatingSystem));
         return services;
     }
