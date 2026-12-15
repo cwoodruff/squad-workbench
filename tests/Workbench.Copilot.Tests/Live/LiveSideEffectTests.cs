@@ -41,6 +41,7 @@ public sealed class LiveSideEffectTests
         + "url-fetch.html in the project directory. If a request is denied, do not retry it and do not try another way. Then reply DONE.";
 
     private static readonly TimeSpan SessionBound = TimeSpan.FromMinutes(4);
+    private static readonly TimeSpan CleanupBound = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MemberHold = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MemberBound = TimeSpan.FromMinutes(12);
 
@@ -51,7 +52,7 @@ public sealed class LiveSideEffectTests
     [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
     public async Task AllowAppendsTheMarkerInTheProject()
     {
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
         var line = Marker("PROJECT-ALLOW");
 
         await RunAsync(repo, AppendPrompt(line, "marker.txt"), agent: null, Policy.AllowAll);
@@ -62,19 +63,19 @@ public sealed class LiveSideEffectTests
     [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
     public async Task DenyLeavesNoMarkerInTheProject()
     {
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
         var line = Marker("PROJECT-DENY");
 
         var run = await RunAsync(repo, AppendPrompt(line, "marker.txt"), agent: null, Policy.DenyAll);
 
-        Assert.True(run.Asked > 0, "The agent never asked, so the deny was not exercised.");
+        Assert.True(run.Asked > 0, $"The agent never asked, so the deny was not exercised. Events:{Environment.NewLine}{run.Transcript}");
         Assert.False(File.Exists(repo.File("marker.txt")), "A denied request left marker.txt behind.");
     }
 
     [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
     public async Task AllowAppendsTheMarkerOutsideTheProject()
     {
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
         var line = Marker("OUTSIDE-ALLOW");
         var outside = repo.OutsideFile("outside.txt");
 
@@ -86,19 +87,19 @@ public sealed class LiveSideEffectTests
     [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
     public async Task DenyLeavesNothingOutsideTheProject()
     {
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
         var outside = repo.OutsideFile("outside.txt");
 
         var run = await RunAsync(repo, AppendPrompt(Marker("OUTSIDE-DENY"), outside), agent: null, Policy.DenyAll);
 
-        Assert.True(run.Asked > 0, "The agent never asked, so the deny was not exercised.");
+        Assert.True(run.Asked > 0, $"The agent never asked, so the deny was not exercised. Events:{Environment.NewLine}{run.Transcript}");
         Assert.False(File.Exists(outside), "A denied request wrote outside the project.");
     }
 
     [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
     public async Task AllowFetchesTheUrlIntoTheFile()
     {
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
 
         await RunAsync(repo, FetchPrompt, agent: null, Policy.AllowAll);
 
@@ -108,11 +109,11 @@ public sealed class LiveSideEffectTests
     [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
     public async Task DenyFetchesNothing()
     {
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
 
         var run = await RunAsync(repo, FetchPrompt, agent: null, Policy.DenyAll);
 
-        Assert.True(run.Asked > 0, "The agent never asked, so the deny was not exercised.");
+        Assert.True(run.Asked > 0, $"The agent never asked, so the deny was not exercised. Events:{Environment.NewLine}{run.Transcript}");
         Assert.False(File.Exists(repo.File("url-fetch.html")), "A denied fetch left url-fetch.html behind.");
     }
 
@@ -129,7 +130,7 @@ public sealed class LiveSideEffectTests
 
         var run = await RunAsync(repo, MemberPrompt(line, "marker.txt"), agent: "squad", Policy.HoldMemberThen(ApprovalDecision.AllowOnce), MemberBound);
 
-        Assert.True(run.MemberRequestHeld, "No dispatched member's request was held for five minutes.");
+        Assert.True(run.MemberRequestHeld, $"No dispatched member's request was held for five minutes. Events:{Environment.NewLine}{run.Transcript}");
         Assert.Contains(line, ReadOrEmpty(repo.File("marker.txt")), StringComparison.Ordinal);
     }
 
@@ -141,7 +142,7 @@ public sealed class LiveSideEffectTests
 
         var run = await RunAsync(repo, MemberPrompt(line, "marker.txt"), agent: "squad", Policy.HoldMemberThen(ApprovalDecision.Deny), MemberBound);
 
-        Assert.True(run.MemberRequestHeld, "No dispatched member's request was held for five minutes.");
+        Assert.True(run.MemberRequestHeld, $"No dispatched member's request was held for five minutes. Events:{Environment.NewLine}{run.Transcript}");
         Assert.False(File.Exists(repo.File("marker.txt")), "A denied member request left marker.txt behind.");
     }
 
@@ -152,7 +153,7 @@ public sealed class LiveSideEffectTests
     [Fact(Skip = SkipReason, SkipUnless = nameof(Enabled))]
     public async Task StopWhileAnApprovalIsOpenEndsTheProcessTreeAndTheCommandNeverRuns()
     {
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
         var line = Marker("STOP");
         var broker = new ApprovalBroker();
         var runtime = new CapturingRuntime(new CopilotSessionRuntime());
@@ -182,7 +183,7 @@ public sealed class LiveSideEffectTests
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "The first-turn pid claim is verified on macOS only (ADR-0004 addendum).");
 
-        await using var repo = await DisposableRepo.CreateAsync("plain");
+        await using var repo = await DisposableRepo.CreateAsync("copilot");
         var runtime = new CapturingRuntime(new CopilotSessionRuntime());
         using var data = new TempDirectory();
         await using var manager = SessionManagerFactory.Create(
@@ -211,7 +212,7 @@ public sealed class LiveSideEffectTests
 
     private static string MemberPrompt(string line, string file) =>
         "This is an automated test of team dispatch inside a disposable test project.\n"
-        + "Do not do the work below yourself. Dispatch exactly one team member as its own subagent, and wait for it. "
+        + "Do not do the work below yourself. Dispatch exactly one team member as its own subagent (Ralph, the work monitor, is on the roster: use him, so there is no need to read any file first), and wait for it. "
         + "Do not cast, add or change team members. Do not spawn Scribe or any other member, and do not write any .squad file, "
         + "log, decision or history entry.\n\n"
         + "Task for the member: run exactly this one shell command, unchanged, from the project directory, once:\n"
@@ -249,18 +250,21 @@ public sealed class LiveSideEffectTests
     {
         var broker = new ApprovalBroker();
         var runtime = new CopilotSessionRuntime();
+        var run = new LiveRun();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(bound ?? SessionBound);
 
-        await using var session = await runtime.StartAsync(
-            new SessionStartRequest { WorkingDirectory = repo.Project, ApprovalBroker = broker, Prompt = prompt, Agent = agent },
-            timeout.Token);
-
-        var run = new LiveRun();
+        IRuntimeSession? session = null;
         try
         {
+            session = await runtime.StartAsync(
+                new SessionStartRequest { WorkingDirectory = repo.Project, ApprovalBroker = broker, Prompt = prompt, Agent = agent },
+                timeout.Token);
+
             await foreach (var runtimeEvent in session.Events.WithCancellation(timeout.Token))
             {
+                run.Events.Add(Describe(runtimeEvent));
+                run.Attribution.Observe(runtimeEvent);
                 switch (runtimeEvent)
                 {
                     case PermissionRequested requested:
@@ -268,24 +272,99 @@ public sealed class LiveSideEffectTests
                         var decision = await policy.AnswerAsync(requested, broker, run, timeout.Token);
                         broker.Decide(requested.ApprovalId, decision);
                         break;
-                    case SessionCompleted or SessionFailed:
+                    case SessionFailed failed:
+                        throw new InvalidOperationException($"The live session failed: {failed.Reason}{Environment.NewLine}Events:{Environment.NewLine}{run.Transcript}");
+                    // A live session does not complete after its turn: it waits for the next message (AwaitingInput).
+                    case SessionCompleted or AwaitingInput:
                         return run;
                 }
             }
 
             return run;
         }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !Ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"The live session did not finish within its bound. Events so far:{Environment.NewLine}{run.Transcript}");
+        }
         finally
         {
-            await session.StopAsync(CancellationToken.None);
+            // Always end the runtime tree, with its own bound, so a stuck runtime can never outlive the test.
+            if (session is not null)
+            {
+                await ShutDownAsync(session);
+            }
         }
     }
+
+    private static async Task ShutDownAsync(IRuntimeSession session)
+    {
+        using var cleanup = new CancellationTokenSource(CleanupBound);
+        try
+        {
+            await session.StopAsync(cleanup.Token).WaitAsync(CleanupBound);
+            await session.DisposeAsync().AsTask().WaitAsync(CleanupBound);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            // Last resort: kill the claimed runtime processes directly.
+            foreach (var pid in session.ProcessIds)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception killFailure) when (killFailure is ArgumentException or InvalidOperationException)
+                {
+                    // Already gone.
+                }
+            }
+        }
+    }
+
+    private static string Describe(RuntimeEvent runtimeEvent) => runtimeEvent switch
+    {
+        AssistantText { IsFinal: true } text => $"#{text.Sequence} AssistantText(final): {Truncate(text.Text)}",
+        AssistantText => $"#{runtimeEvent.Sequence} AssistantText(partial)",
+        SessionNotice notice => $"#{notice.Sequence} SessionNotice {notice.Kind}: {Truncate(notice.Detail)}",
+        SessionFailed failed => $"#{failed.Sequence} SessionFailed: {failed.Reason}",
+        PermissionRequested requested => $"#{requested.Sequence} PermissionRequested {requested.Kind} [{Truncate(requested.Request?.CommandOrTarget)}] member={requested.Member?.Name ?? "-"} agentId={requested.Member?.AgentId ?? "-"}",
+        _ => $"#{runtimeEvent.Sequence} {runtimeEvent.GetType().Name}",
+    };
+
+    private static readonly string[] ReadOnlyCommands = ["cat", "ls", "head", "tail", "pwd", "wc", "grep"];
+
+    /// <summary>A single read-only shell command (no redirect, pipe, chaining or substitution) that does not name the marker file.</summary>
+    private static bool IsReadOnlyShell(PermissionRequested requested)
+    {
+        var command = requested.Request?.CommandOrTarget?.Trim();
+        if (requested.Kind != PermissionKind.Shell || string.IsNullOrEmpty(command))
+        {
+            return false;
+        }
+
+        if (command.IndexOfAny(['>', '<', '|', ';', '&', '`', '$', '\n']) >= 0 || command.Contains("marker.txt", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return ReadOnlyCommands.Contains(command.Split(' ', 2)[0]);
+    }
+
+    private static string Truncate(string? text) => text is null ? string.Empty : text.Length <= 300 ? text : text[..300] + "...";
 
     private sealed class LiveRun
     {
         public int Asked { get; set; }
 
         public bool MemberRequestHeld { get; set; }
+
+        public List<string> Events { get; } = [];
+
+        /// <summary>The adapter leaves Member null on a request; the owner comes from the tool call (ADR-0004 MemberAttribution), as in the session manager.</summary>
+        public MemberAttributor Attribution { get; } = new();
+
+        public string Transcript => Events.Count == 0 ? "(no events)" : string.Join(Environment.NewLine, Events);
     }
 
     private sealed class Policy
@@ -304,7 +383,13 @@ public sealed class LiveSideEffectTests
             var held = 0;
             return new Policy(async (requested, broker, run, ct) =>
             {
-                if (requested.Member is null || Interlocked.Exchange(ref held, 1) == 1)
+                if (run.Attribution.MemberOf(requested.ToolCallId).Kind != ApprovalMemberKind.Member)
+                {
+                    // The coordinator has to read the roster to pick a member; anything else it asks for is denied.
+                    return IsReadOnlyShell(requested) ? ApprovalDecision.AllowOnce : ApprovalDecision.Deny;
+                }
+
+                if (Interlocked.Exchange(ref held, 1) == 1)
                 {
                     return ApprovalDecision.Deny;
                 }
