@@ -3,7 +3,7 @@ using Avalonia.Threading;
 namespace SpikeC;
 
 // Polls a plain text file for new lines and runs each as a command on the UI thread.
-// Commands: close, show, state idle|running|needs, count N, notify all|labs|dn-apple|un|ns|osascript,
+// Commands: close, show, state idle|running|needs, count N, notify all|labs|dn-apple|un|ns|osascript, labscheck (H6 labs-only),
 // status, menu <header>, quit.
 internal static class Control
 {

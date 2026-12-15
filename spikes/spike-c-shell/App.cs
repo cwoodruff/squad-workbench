@@ -242,6 +242,9 @@ internal sealed class App : Application
             case "count":
                 SetPending(int.Parse(parts[1], CultureInfo.InvariantCulture));
                 break;
+            case "labscheck":
+                Notifiers.LabsOnlyCheck();
+                break;
             case "notify":
                 Notifiers.Notify(parts.Length > 1 ? parts[1] : "all", "Spike C", "Something needs you");
                 break;

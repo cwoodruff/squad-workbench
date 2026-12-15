@@ -135,6 +135,25 @@ internal static unsafe class MacInterop
         SendNint(center, Sel("requestAuthorizationWithOptions:completionHandler:"), 7, AuthBlock.Value);
     }
 
+    // Read-only (used by the H6 labs-only check): asks for the notification settings and the delivered
+    // list. It never calls requestAuthorization and never adds a request, so it cannot send or prompt.
+    public static void UNReadState(string label)
+    {
+        if (MainBundleIdentifier() is null)
+        {
+            Log.Write($"check: {label}: no main bundle identifier, the app is not inside a .app bundle");
+            return;
+        }
+
+        dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", 1);
+        _stateLabel = label;
+        var center = Center();
+        Send(center, Sel("getNotificationSettingsWithCompletionHandler:"), SettingsBlock.Value);
+        Send(center, Sel("getDeliveredNotificationsWithCompletionHandler:"), DeliveredBlock.Value);
+    }
+
+    private static string _stateLabel = "";
+
     private static IntPtr Center() =>
         Send(objc_getClass("UNUserNotificationCenter"), Sel("currentNotificationCenter"));
 
@@ -166,6 +185,8 @@ internal static unsafe class MacInterop
         var alertStyle = SendRetNint(settings, Sel("alertStyle"));
         var badge = SendRetNint(settings, Sel("badgeSetting"));
         var center = SendRetNint(settings, Sel("notificationCenterSetting"));
+        var meaning = status switch { 0 => "NOT DETERMINED (never allowed or denied)", 1 => "DENIED", 2 => "ALLOWED", 3 => "PROVISIONAL", _ => "unknown" };
+        Log.Write($"check: {_stateLabel} permission = {meaning}");
         Log.Write($"un: settings authorizationStatus={status} alertStyle={alertStyle} badgeSetting={badge} notificationCenterSetting={center}");
     }
 
@@ -179,6 +200,7 @@ internal static unsafe class MacInterop
     [UnmanagedCallersOnly]
     private static void OnDelivered(IntPtr block, IntPtr array)
     {
+        Log.Write($"check: {_stateLabel} delivered notifications in Notification Center = {SendRetNint(array, Sel("count"))}");
         Log.Write($"un: delivered notifications now in Notification Center = {SendRetNint(array, Sel("count"))}");
     }
 
