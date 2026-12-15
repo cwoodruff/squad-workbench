@@ -40,6 +40,19 @@
   </ItemGroup>
 
   <!--
+    MSB4011 fix: Microsoft.Agents.AI.GitHub.Copilot's buildTransitive targets import
+    GitHub.Copilot.SDK.targets to bridge transitive consumers, but this project references the SDK
+    directly, so NuGet already imports it and MSBuild warned "cannot be imported again". That bridge
+    only imports when the file at $(_MicrosoftAgentsAICopilotSdkVersion) exists; pointing the version
+    at a path that does not exist turns the duplicate import into a no-op. The direct import (and so
+    the SDK's runtime download targets that CopilotRuntime.targets and the WBRT checks hook onto) is
+    unchanged. No warning is suppressed.
+  -->
+  <PropertyGroup>
+    <_MicrosoftAgentsAICopilotSdkVersion>direct-reference-already-imports-sdk-targets</_MicrosoftAgentsAICopilotSdkVersion>
+  </PropertyGroup>
+
+  <!--
     Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,
     so no environment variable or global property can remove it. Every project file outside spikes/
     must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
