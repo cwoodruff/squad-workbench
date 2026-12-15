@@ -202,3 +202,16 @@ Run it from a normal terminal: the Claude Code sandbox blocks both the GUI and `
 2. **Notifications (FR-12): `Avalonia.Labs.Notifications` on all three systems**, behind `INotificationService`, after a `spec-change` pull request adds it to 2.17. On macOS it requires a `.app` bundle. Its delivery on macOS is **unproven**: check H6 passed, but both the native `UNUserNotificationCenter` and Labs commands were sent, so it is unknown which delivered the banners. A test that sends only `notify labs` must confirm Labs before it is relied on. H6 does show that notifications do not need Developer ID signing; signing is still required for distribution (2.12 "Trust").
 3. **Not viable:** `DesktopNotifications.Apple` 1.3.1 and its forks (no native library shipped, hard-coded content, archived upstream), and `NSUserNotificationCenter` (deprecated, nothing seen).
 4. **Spec follow-ups for Ripley** (agreement 8, not changed here): 2.12 should say macOS notifications need a `.app` bundle and that development runs have none; 2.12's Windows and Linux rows say "third-party library", while the recommended package is AvaloniaUI's own Labs package; the tray icon can be hidden behind the notch on MacBooks, which weakens "the tray is the primary signal".
+
+## H6 labs-only result (issue #43)
+
+The check script and procedure are in pull request #177 (`spikes/spike-c-shell/labs-only-check.sh`), not yet merged when this was written. The result below is the Product Owner's observation on macOS; the permission and delivered-count log lines have not been reported yet.
+
+| Observation | Result |
+|---|---|
+| A. Banner "Spike C" shown from the Labs-only send | YES (Product Owner's observation) |
+| B. Permission BEFORE and AFTER | pending |
+| C. Delivered count AFTER | pending |
+| D. Banner click (H7) | not reported |
+
+Reading: a banner from a send that made no native authorization request means `Avalonia.Labs.Notifications` delivers on macOS, which clears the 2.17 `spec-change`. B and C are still wanted to confirm the check was valid (permission ALLOWED). Until they arrive, the spec treats the result as an observation, not a log-backed proof.
