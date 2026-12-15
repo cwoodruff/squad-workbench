@@ -61,7 +61,7 @@ public sealed partial class ApprovalJournalTests : IDisposable
         var broker = new ApprovalBroker();
         var manager = Create("one-approval", broker);
         var info = await manager.StartAsync(StartRequest(), Ct);
-        var held = await WaitForPendingAsync(broker, 1);
+        var held = await WaitForPendingAsync(broker, manager, info.Id, 1);
 
         broker.Decide(held[0].Id, ApprovalDecision.AllowOnce);
         await manager.WaitForEndAsync(info.Id, Ct);
@@ -84,7 +84,7 @@ public sealed partial class ApprovalJournalTests : IDisposable
         var broker = new ApprovalBroker();
         var manager = Create("concurrent-approvals", broker);
         var info = await manager.StartAsync(StartRequest(), Ct);
-        var held = await WaitForPendingAsync(broker, 3);
+        var held = await WaitForPendingAsync(broker, manager, info.Id, 3);
 
         broker.Decide(held[1].Id, ApprovalDecision.Deny);
         broker.Decide(held[2].Id, ApprovalDecision.AllowOnce);
@@ -112,7 +112,7 @@ public sealed partial class ApprovalJournalTests : IDisposable
         var broker = new ApprovalBroker();
         var manager = Create("one-approval", broker);
         var info = await manager.StartAsync(StartRequest(), Ct);
-        var held = await WaitForPendingAsync(broker, 1);
+        var held = await WaitForPendingAsync(broker, manager, info.Id, 1);
 
         broker.Expire(held[0].Id);
         await manager.WaitForEndAsync(info.Id, Ct);
@@ -127,7 +127,7 @@ public sealed partial class ApprovalJournalTests : IDisposable
         var broker = new ApprovalBroker();
         var manager = Create("stop-with-pending-approvals", broker);
         var info = await manager.StartAsync(StartRequest(), Ct);
-        await WaitForPendingAsync(broker, 2);
+        await WaitForPendingAsync(broker, manager, info.Id, 2);
 
         await manager.StopAsync(info.Id, Ct);
 
@@ -201,6 +201,42 @@ public sealed partial class ApprovalJournalTests : IDisposable
     }
 
     [Fact]
+    public void ALongestAllowedCommandIsJournaledWholeNeverCut()
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var _ = writer;
+        var id = ApprovalId.New();
+
+        // 2000 characters, the most an approval can carry, each a control character that is shown as a
+        // multi-character escape: the entry is several times longer than the command and still whole.
+        var command = "rm -rf /tmp/x" + new string('\t', 1987);
+        Assert.Equal(2000, command.Length);
+        recorder.Apply(Requested(id, Card(id, command, Enumerable.Range(0, 50).Select(i => $"/p/{i}").ToArray())));
+
+        var text = Approvals(_root.Journal.Read(session.Id)).Single().Text;
+        Assert.Contains("Command: rm -rf /tmp/x" + string.Concat(Enumerable.Repeat("\\t", 1987)), text, StringComparison.Ordinal);
+        Assert.DoesNotContain("[truncated]", text, StringComparison.Ordinal);
+        Assert.Contains("/p/49", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARefusedOversizeRequestIsJournaledAsRequestThenDenialWithoutItsContent()
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var _ = writer;
+        var id = ApprovalId.New();
+        var refused = Card(id, null) with { Title = "Refused unseen: a field is longer than 2000 characters (field lengths: command=4007)" };
+
+        recorder.Apply(Requested(id, refused));
+        recorder.Apply(Resolved(id, ApprovalState.Denied));
+
+        var entries = Approvals(_root.Journal.Read(session.Id));
+        Assert.Equal(["requested", "denied"], entries.Select(entry => Parse(entry).What));
+        Assert.Contains("command=4007", entries[0].Text, StringComparison.Ordinal);
+        Assert.Equal("c1", entries[0].ToolCallId);
+    }
+
+    [Fact]
     public void ARequestFromARuntimeThatSuppliesNoDetailsStillNamesTheKind()
     {
         var (recorder, session, writer) = NewRecorder();
@@ -229,17 +265,27 @@ public sealed partial class ApprovalJournalTests : IDisposable
     private static StartSessionRequest StartRequest() =>
         new() { WorkingDirectory = Path.GetTempPath(), Prompt = "do it" };
 
-    private static async Task<IReadOnlyList<ApprovalRequest>> WaitForPendingAsync(ApprovalBroker broker, int count)
+    /// <summary>
+    /// Waits until the broker holds <paramref name="count"/> requests AND the transcript has recorded
+    /// each one's request entry. The broker registers a request before the adapter announces it, so
+    /// waiting on the broker alone lets a decision or a stop overtake the announcement, and an outcome
+    /// whose request was never recorded is (rightly) never journaled.
+    /// </summary>
+    private static async Task<IReadOnlyList<ApprovalRequest>> WaitForPendingAsync(ApprovalBroker broker, SessionManager manager, SessionId id, int count)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        while (broker.Pending.Count != count)
+        while (broker.Pending.Count != count || RecordedRequests(manager, id) != count)
         {
             await Task.Delay(10, timeout.Token);
         }
 
         return broker.Pending;
     }
+
+    private static int RecordedRequests(SessionManager manager, SessionId id) =>
+        manager.Transcript(id)?.Count(entry => entry.Kind == TranscriptEntryKind.Approval
+            && entry.Text.Contains(" requested", StringComparison.Ordinal)) ?? 0;
 
     private void PlayThrough() =>
         _ = Task.Run(async () =>

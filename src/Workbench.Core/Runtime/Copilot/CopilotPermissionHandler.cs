@@ -70,14 +70,18 @@ internal sealed class CopilotPermissionHandler
 
         // The user must approve the whole action: a field that decides what runs is never cut.
         // An over-long one is rejected without asking (SEC-01/SEC-02).
-        if (ExceedsLimit(request))
-        {
-            return PermissionDecision.Reject(RejectFeedback);
-        }
-
         var kind = PermissionKinds.FromWireName(request.Kind);
         var id = ApprovalId.New();
         var toolCallId = ToolCallIdOf(request);
+        if (ExceedsLimit(request))
+        {
+            // The refusal is itself journaled (FR-23, WB-044): an over-long request may be an
+            // injection attempt, so the audit trail records kind, tool call id and field lengths,
+            // never the content.
+            PublishRefusal(request, kind, id, toolCallId);
+            return PermissionDecision.Reject(RejectFeedback);
+        }
+
         var approval = new ApprovalRequest
         {
             Id = id,
@@ -199,22 +203,66 @@ internal sealed class CopilotPermissionHandler
     };
 
     /// <summary>Every field that decides what the user is shown. Over-long ones are rejected, not cut.</summary>
-    private static bool ExceedsLimit(PermissionRequest request) => request switch
+    private static bool ExceedsLimit(PermissionRequest request) => LimitedFields(request).Any(field => Over(field.Value));
+
+    /// <summary>The fields subject to the limit, named for the journal. Names are fixed text, never request content.</summary>
+    private static IEnumerable<(string Name, string? Value)> LimitedFields(PermissionRequest request)
     {
-        PermissionRequestShell s => Over(s.FullCommandText) || s.PossiblePaths.Any(Over) || s.PossibleUrls.Any(u => Over(u.Url)),
-        PermissionRequestUrl u => Over(u.Url),
-        PermissionRequestRead r => Over(r.Path),
-        PermissionRequestWrite w => Over(w.FileName),
-        PermissionRequestMcp m => Over(m.ServerName) || Over(m.ToolName),
-        PermissionRequestCustomTool c => Over(c.ToolName),
-        PermissionRequestHook h => Over(h.ToolName) || Over(h.HookMessage),
-        PermissionRequestMemory m => Over(m.Fact),
-        PermissionRequestWorkflow w => Over(w.Name) || Over(w.Operation.ToString()),
-        PermissionRequestExtensionEnvAccess e => Over(e.ExtensionName) || e.EnvironmentVariables.Any(Over),
-        PermissionRequestExtensionManagement e => Over(e.Operation) || Over(e.ExtensionName),
-        PermissionRequestExtensionPermissionAccess e => Over(e.ExtensionName) || e.Capabilities.Any(Over),
-        _ => false,
-    };
+        static IEnumerable<(string, string?)> List(string name, IEnumerable<string?> values) =>
+            values.Select((value, index) => ($"{name}[{index}]", value));
+
+        return request switch
+        {
+            PermissionRequestShell s => [("command", s.FullCommandText), .. List("path", s.PossiblePaths), .. List("url", s.PossibleUrls.Select(u => u.Url))],
+            PermissionRequestUrl u => [("url", u.Url)],
+            PermissionRequestRead r => [("path", r.Path)],
+            PermissionRequestWrite w => [("file", w.FileName)],
+            PermissionRequestMcp m => [("server", m.ServerName), ("tool", m.ToolName)],
+            PermissionRequestCustomTool c => [("tool", c.ToolName)],
+            PermissionRequestHook h => [("tool", h.ToolName), ("message", h.HookMessage)],
+            PermissionRequestMemory m => [("fact", m.Fact)],
+            PermissionRequestWorkflow w => [("name", w.Name), ("operation", w.Operation.ToString())],
+            PermissionRequestExtensionEnvAccess e => [("extension", e.ExtensionName), .. List("variable", e.EnvironmentVariables)],
+            PermissionRequestExtensionManagement e => [("operation", e.Operation), ("extension", e.ExtensionName)],
+            PermissionRequestExtensionPermissionAccess e => [("extension", e.ExtensionName), .. List("capability", e.Capabilities)],
+            _ => [],
+        };
+    }
+
+    private void PublishRefusal(PermissionRequest request, PermissionKind kind, ApprovalId id, string? toolCallId)
+    {
+        var lengths = string.Join(", ", LimitedFields(request).Select(field => $"{field.Name}={field.Value?.Length ?? 0}"));
+        var refused = new ApprovalRequest
+        {
+            Id = id,
+            SessionId = _sessionId,
+            ToolCallId = toolCallId,
+            Kind = kind,
+            RuntimeKind = Bound(request.Kind),
+            Title = $"Refused unseen: a field is longer than {MaxTextLength} characters (field lengths: {lengths})",
+            CommandOrTarget = null,
+            RequestedAt = _time.GetUtcNow(),
+        };
+
+        if (_publishFactory(seq => new PermissionRequested
+        {
+            Sequence = seq,
+            Timestamp = _time.GetUtcNow(),
+            ApprovalId = id,
+            ToolCallId = toolCallId,
+            Kind = kind,
+            Request = refused,
+        }))
+        {
+            _ = _publishFactory(seq => new PermissionResolved
+            {
+                Sequence = seq,
+                Timestamp = _time.GetUtcNow(),
+                ApprovalId = id,
+                Outcome = ApprovalState.Denied,
+            });
+        }
+    }
 
     private static bool Over(string? text) => text is not null && text.Length > MaxTextLength;
 
