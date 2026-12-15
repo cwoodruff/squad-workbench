@@ -15,7 +15,7 @@
 | Does the process stay alive with the window hidden, and does Quit end it? | **Yes on macOS** (observed, more than 2 minutes hidden, exit code 0 on Quit). |
 | Can the tray icon change between three states at run time? | **Yes on macOS** (observed on screen, see the images below). |
 | Can a pending count be shown on the tray icon? | **macOS: yes**, drawn into the icon bitmap (observed). **Windows and Linux: probably, the same way, not tested.** Avalonia's `TrayIcon` has no badge or text property on any system. |
-| macOS notification approach | **Recommended: `Avalonia.Labs.Notifications` 12.2.0 inside a `.app` bundle**, but its delivery on macOS is **unproven** until a test isolates it. Check H6 passed on 2026-12-13: a registered ad-hoc bundle delivered banners once notifications were allowed, but both `notify un` and `notify labs` were sent, so it is unknown which backend delivered them. Labs does nothing outside a bundle. The DesktopNotifications Apple packages are not viable. The `osascript` stopgap (for the case where H6 failed) is superseded: H6 passed. |
+| macOS notification approach | **Recommended (option B, #43): app-owned native `UNUserNotificationCenter` interop inside a `.app` bundle.** `Avalonia.Labs.Notifications` is **refuted** for macOS: the #177 Labs-only run showed status 0, no prompt, delivered 0. Check H6 passed on 2026-12-13: a registered ad-hoc bundle delivered banners once notifications were allowed, but both `notify un` and `notify labs` were sent, so it is unknown which backend delivered them. Labs does nothing outside a bundle. The DesktopNotifications Apple packages are not viable. The `osascript` stopgap (for the case where H6 failed) is superseded: H6 passed. |
 | Windows notification approach | **`Avalonia.Labs.Notifications` 12.2.0**, not tested. Read from source only. |
 | Is a signed bundle needed on macOS? | **A bundle is required. Developer ID signing is required for distribution (2.12 "Trust"), not for notifications.** A registered ad-hoc bundle delivered banners once notifications were allowed (check H6 passed). Developer ID signing was not tried (it needs the Product Owner's sign-off, agreement 6). |
 
@@ -95,7 +95,7 @@ What this shows:
 
 ### macOS recommendation
 
-1. Use `Avalonia.Labs.Notifications` behind `INotificationService`, on macOS only when the app runs from a `.app` bundle. Its delivery on macOS is unproven: H6 does not show which backend delivered the banners, so a test that sends only `notify labs` (after permission is granted) must confirm it. This needs a `spec-change` pull request to add it to 2.17 (agreement 9). It is a "Labs" package, with no stability promise, so pin it exactly and keep it behind the interface.
+1. On macOS use app-owned native `UNUserNotificationCenter` interop in `Workbench.App` behind `INotificationService`, only when the app runs from a `.app` bundle (option B, #43). Labs alone did not authorize or deliver in the #177 run. Labs stays for Windows and Linux, pinned exactly and behind the interface.
 2. Report `IsSupported=false`, and say why, when there is no bundle identifier or authorization is denied. Read the status with `getNotificationSettingsWithCompletionHandler`, because Labs does not expose it.
 3. Keep the tray icon as the primary "needs you" signal (as 2.12 already says). Add a fallback for when the tray icon is hidden behind the notch, for example a Dock badge or bringing the window forward.
 4. Check H6 passed: a registered ad-hoc bundle delivered banners once notifications were allowed (backend unknown), so macOS notifications do not wait for Developer ID signing. Developer ID signing is needed only for distribution (2.12 "Trust", Product Owner sign-off, agreement 6), not for notifications.
@@ -199,7 +199,7 @@ Run it from a normal terminal: the Claude Code sandbox blocks both the GUI and `
 ## Recommendation
 
 1. **Tray and hide to tray: proceed with Avalonia's built-in `TrayIcon`** for FR-10 and FR-11. The pattern is `ShutdownMode.OnExplicitShutdown`, a cancelled `Window.Closing` that calls `Hide()`, and Quit through `IClassicDesktopStyleApplicationLifetime.Shutdown()`. Draw state and count into the icon at run time.
-2. **Notifications (FR-12): `Avalonia.Labs.Notifications` on all three systems**, behind `INotificationService`, after a `spec-change` pull request adds it to 2.17. On macOS it requires a `.app` bundle. Its delivery on macOS is **unproven**: check H6 passed, but both the native `UNUserNotificationCenter` and Labs commands were sent, so it is unknown which delivered the banners. A test that sends only `notify labs` must confirm Labs before it is relied on. H6 does show that notifications do not need Developer ID signing; signing is still required for distribution (2.12 "Trust").
+2. **Notifications (FR-12): native `UNUserNotificationCenter` interop on macOS, `Avalonia.Labs.Notifications` on Windows and Linux**, behind `INotificationService` (2.17, option B, #43). On macOS it requires a `.app` bundle. Labs on macOS is **refuted** (#177: status 0, no prompt, delivered 0); H6 proved delivery only after a native authorization request. H6 does show that notifications do not need Developer ID signing; signing is still required for distribution (2.12 "Trust").
 3. **Not viable:** `DesktopNotifications.Apple` 1.3.1 and its forks (no native library shipped, hard-coded content, archived upstream), and `NSUserNotificationCenter` (deprecated, nothing seen).
 4. **Spec follow-ups for Ripley** (agreement 8, not changed here): 2.12 should say macOS notifications need a `.app` bundle and that development runs have none; 2.12's Windows and Linux rows say "third-party library", while the recommended package is AvaloniaUI's own Labs package; the tray icon can be hidden behind the notch on MacBooks, which weakens "the tray is the primary signal".
 
@@ -207,11 +207,13 @@ Run it from a normal terminal: the Claude Code sandbox blocks both the GUI and `
 
 The check script and procedure are in pull request #177 (`spikes/spike-c-shell/labs-only-check.sh`), not yet merged when this was written. The result below is the Product Owner's observation on macOS; the permission and delivered-count log lines have not been reported yet.
 
+**Superseded: the earlier "banner from a Labs-only send" statement is refuted** by the #177 run on a clean install (log evidence below).
+
 | Observation | Result |
 |---|---|
-| A. Banner "Spike C" shown from the Labs-only send | YES (Product Owner's observation) |
-| B. Permission BEFORE and AFTER | pending |
-| C. Delivered count AFTER | pending |
-| D. Banner click (H7) | not reported |
+| A. Banner "Spike C" shown from the Labs-only send | **NO.** The earlier observation is refuted: no prompt, no banner, no Settings entry |
+| B. Permission BEFORE and AFTER | `authorizationStatus=0` (not determined) before and after; no prompt |
+| C. Delivered count AFTER | 0 |
+| D. Banner click (H7) | not applicable; nothing was delivered |
 
-Reading: a banner from a send that made no native authorization request means `Avalonia.Labs.Notifications` delivers on macOS, which clears the 2.17 `spec-change`. B and C are still wanted to confirm the check was valid (permission ALLOWED). Until they arrive, the spec treats the result as an observation, not a log-backed proof.
+Reading: Labs creates its manager (`AppleNativeNotificationManager`) and `Show()` returns id 1, but it never requests authorization on this path, so nothing is delivered on a clean install. H6 proved delivery only after a native `UNUserNotificationCenter` authorization request. Product Owner decision (option B, #43): macOS notifications are native only, with authorization, post and delegate handling in app-owned interop in `Workbench.App`; Labs stays for Windows and Linux only (unverified there).
