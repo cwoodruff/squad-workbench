@@ -311,7 +311,7 @@ public sealed class ViewsHaveNoLogicTests
         {
             InitializeComponent();
             Loaded += (_, _) => Tag = "loaded";
-            DataContext = new SettingsViewModel();
+            DataContext = new SettingsViewModel(new Workbench.Core.Notifications.NullNotificationService("test"), new Workbench.App.Platform.DefaultNotificationSetting());
         }
 
         [GeneratedCode("Avalonia.Generators.NameGenerator.InitializeComponentCodeGenerator", "test")]

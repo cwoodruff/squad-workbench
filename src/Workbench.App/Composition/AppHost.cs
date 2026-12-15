@@ -8,6 +8,7 @@ using Workbench.App.Sessions;
 using Workbench.App.Threading;
 using Workbench.App.ViewModels;
 using Workbench.Core.Approvals;
+using Workbench.Core.Notifications;
 using Workbench.Core.Runtime.Copilot;
 using Workbench.Core.Sessions;
 
@@ -85,6 +86,12 @@ internal static class AppHost
             new SessionManagerSettings { ApprovalBroker = provider.GetRequiredService<IApprovalBroker>() }));
         services.AddSingleton(provider => new NeedsYouList(provider.GetRequiredService<ISessionManager>(), provider.GetRequiredService<IApprovalBroker>()));
         services.AddSingleton<NeedsYouFeed>();
+        services.AddSingleton(static p => new NeedsYouNotifier(
+            p.GetRequiredService<NeedsYouList>(),
+            p.GetRequiredService<ISessionManager>(),
+            p.GetRequiredService<INotificationService>(),
+            () => p.GetRequiredService<INotificationSetting>().IsOn,
+            p.GetRequiredService<ILogger<NeedsYouNotifier>>()));
         services.AddSingleton<AppShell>();
         services.AddSingleton<IAppShell>(static p => p.GetRequiredService<AppShell>());
         services.AddSingleton<Workbench.App.Tray.ITrayPresenter, Workbench.App.Tray.AvaloniaTrayPresenter>();

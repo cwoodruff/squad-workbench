@@ -73,6 +73,8 @@ internal sealed partial class App : Application
         {
             // After the window exists: the tray's Open needs it. It never throws; no tray is fine.
             services.GetRequiredService<Workbench.App.Tray.TrayController>().Start();
+            // Notifications are a bonus on top of the tray (WB-043); creating it starts it following the Needs you list.
+            _ = services.GetRequiredService<Workbench.Core.Notifications.NeedsYouNotifier>();
         }
 
         base.OnFrameworkInitializationCompleted();
