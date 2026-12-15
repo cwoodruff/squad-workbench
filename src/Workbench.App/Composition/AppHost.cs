@@ -85,6 +85,10 @@ internal static class AppHost
             new SessionManagerSettings { ApprovalBroker = provider.GetRequiredService<IApprovalBroker>() }));
         services.AddSingleton(provider => new NeedsYouList(provider.GetRequiredService<ISessionManager>(), provider.GetRequiredService<IApprovalBroker>()));
         services.AddSingleton<NeedsYouFeed>();
+        services.AddSingleton<AppShell>();
+        services.AddSingleton<IAppShell>(static p => p.GetRequiredService<AppShell>());
+        services.AddSingleton<Workbench.App.Tray.ITrayPresenter, Workbench.App.Tray.AvaloniaTrayPresenter>();
+        services.AddSingleton<Workbench.App.Tray.TrayController>();
         services.AddSingleton<SessionFeed>();
         services.AddSingleton<SessionDetailViewModelFactory>();
         services.AddSingleton<NewSessionViewModelFactory>();
