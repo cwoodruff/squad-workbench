@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Adapter tests (WB-024). The only test assembly allowed to name the runtime SDK types
+    (ADR-0004, NFR-08): it reaches them through Workbench.Core, which takes the packages.
+    tests/Workbench.Tests/Architecture holds it to an allow-list with a positive control.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- GHCP001: the SDK marks its permission types experimental; 1.0.29 is pinned (ADR-0004). -->
+    <NoWarn>$(NoWarn);GHCP001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Workbench.Core\Workbench.Core.csproj" />
+    <!-- Built and copied next to the tests, executable included. Its code is not used from here. -->
+    <ProjectReference Include="..\Workbench.Recorder\Workbench.Recorder.csproj" />
+  </ItemGroup>
+
+  <!-- Recorded SDK event JSON (spike B) for the translator tests. -->
+  <ItemGroup>
+    <None Include="..\fixtures\runtime\copilot-sdk\events\*.jsonl" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- RID-specific build, so runtimes/<rid>/native/ holds only the Copilot runtime (WB-024b, ADR-0004). -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/RidSpecific.props" />
+
+  <!--
+    Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,
+    so no environment variable or global property can remove it. Every project file outside spikes/
+    must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />
+
+</Project>

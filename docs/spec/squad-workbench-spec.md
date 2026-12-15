@@ -24,7 +24,7 @@ Confidence tags used in this file: [Certain] means it was read in source or docu
 - Git and the GitHub CLI (`gh`), signed in with `gh auth login`.
 - Node.js 22.5 or later and Squad 2.0 or later: `npm install -g @bradygaster/squad-cli`, then `squad --version`.
 - Claude Code, signed in.
-- .NET 10 SDK. Not needed for the bootstrap, needed from milestone M0 onward.
+- .NET SDK 10.0.405 exactly (section 2.17). Not needed for the bootstrap, needed from milestone M0 onward.
 - GitHub Copilot CLI with a Copilot entitlement. The product supervises Copilot sessions, so the spikes and all live tests need it. Not needed for the bootstrap.
 
 ## 0.2 One-time repository setup
@@ -188,9 +188,14 @@ Create the issues in Part 4 in the order they appear. For each issue block:
 Specification: docs/spec/squad-workbench-spec.md, issue WB-nnn
 Spec references: <the block's "Spec refs" value>
 Owner role: <the block's "Owner role" value>
+Reviewer: <the block's "Reviewer" value>
 Depends on: <the block's "Depends on" value, or "none">
+Related: <the block's "Related" value>
+Blocks: <the block's "Blocks" value>
 Definition of done: specification section 2.19
 ```
+
+   The "Reviewer", "Related" and "Blocks" lines are optional: emit each one only when the block has that line, copying its value verbatim, and leave it out otherwise. A block's "Issue" line is not a footer line; it records the issue number an issue added after the bootstrap already has, for the map in Step 6.
 
 3. **Labels:** `squad`, plus every label on the block's "Labels" line, plus the `squad:{member}` label for the block's owner role from your role map. For owner role `human`, use the `human` label and no `squad:{member}` label.
 4. **Milestone:** the block's "Milestone" value.
@@ -201,7 +206,7 @@ Write each body to a temporary file and use `gh issue create --title "<title>" -
 ## 1.8 Step 6: link dependencies and write the map
 
 1. Build a table of `WB-nnn` to GitHub issue number.
-2. For every issue with dependencies, edit its body so the footer's "Depends on" line lists issue numbers, for example `Depends on: #12 (WB-003), #19 (WB-010)`.
+2. For every issue with dependencies, edit its body so the footer's "Depends on" line lists issue numbers, for example `Depends on: #12 (WB-003), #19 (WB-010)`. Do the same in the "Related" and "Blocks" lines: replace each `WB-nnn` with `#n (WB-nnn)` and keep the rest of the text, for example `Blocks: #24 (WB-024) must not merge before this issue`.
 3. Write `docs/spec/backlog-map.md` containing a table with columns: ID, issue number, title, milestone, owner role, team member. Commit it to the default branch with the message `docs: add backlog map` and push. If Squad's tooling changed files under `.squad/` in Step 2, commit those separately with the message `chore: record working agreements`.
 
 ## 1.9 Step 7: verify
@@ -300,16 +305,16 @@ Each decision has a default so work is never blocked. Issue WB-002 asks the Prod
 |---|---|---|---|
 | D1 | UI framework | Avalonia 12.2.x, MIT core packages only, no paid components | Decided by owner |
 | D2 | Target framework | .NET 10 | Decided in this spec |
-| D3 | Platforms and tiers | macOS tier 1 (used daily, every release verified by hand). Windows tier 2 (CI plus a manual smoke run per release from v0.2.0). Linux tier 3 (CI plus best-effort smoke run on one mainstream distribution) | Assumed |
+| D3 | Platforms and tiers | macOS tier 1 (used daily, every release verified by hand). Windows tier 2 (CI plus a manual smoke run per release from v0.2.0). Linux tier 3 (CI plus best-effort smoke run on one mainstream distribution) | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
 | D4 | Agent runtime | GitHub Copilot SDK for .NET through `Squad.Agents.AI` if Spike A passes. Otherwise a C# client for the Agent Client Protocol against `copilot --acp` | Decided by WB-011: Option 1, the Copilot SDK through `Squad.Agents.AI` on the SDK's bundled runtime only, see 2.13 |
-| D5 | Hosts | GitHub Copilot only, behind the `ISessionRuntime` adapter | Assumed |
-| D6 | Distribution | Personal use first. Signing and notarization happen only if the owner decides to distribute | Assumed |
-| D7 | License | MIT | Assumed |
-| D8 | App identity | Display name "Squad Workbench", repository `squad-workbench`, application id `dev.squadworkbench.app`, root namespace `Workbench` | Assumed |
+| D5 | Hosts | GitHub Copilot only, behind the `ISessionRuntime` adapter | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
+| D6 | Distribution | Personal use first. Signing and notarization happen only if the owner decides to distribute | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
+| D7 | License | MIT | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
+| D8 | App identity | Display name "Squad Workbench", repository `squad-workbench`, application id `dev.squadworkbench.app`, root namespace `Workbench` | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
 | D9 | Journal storage | JSON Lines files, one per session, no database | Decided in this spec |
 | D10 | MVVM library | CommunityToolkit.Mvvm with compiled bindings | Decided in this spec |
 | D11 | Approval choices in v1 | "Allow once" and "Deny" only. Pending approvals never time out into an allow | Decided in this spec |
-| D12 | Relationship to squad-hub | Independent project. Ideas are reused. Any ported code keeps the original MIT copyright notice in a `NOTICE` file. The maintainer is told about the project and about the Squad 2.0 health bug | Assumed |
+| D12 | Relationship to squad-hub | Independent project. Ideas are reused. Any ported code keeps the original MIT copyright notice in a `NOTICE` file. The maintainer is told about the project and about the Squad 2.0 health bug | Decided by owner: confirmed by the Product Owner, Chris Woodruff, on 2026-12-13 (WB-002) |
 
 ## 2.5 Functional requirements
 
@@ -370,7 +375,7 @@ The app starts agents that can run commands on the user's machine. These rules a
 | SEC-01 | The app never approves a permission request on its own. There is no "allow all" mode, no "always allow", and no default that approves |
 | SEC-02 | The runtime adapter never passes `--allow-all`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` or `--yolo` to the Copilot runtime. It never sets `CliPath`, and refuses to start if any of these flags is in the runtime connection arguments, if a runtime connection other than the SDK default is configured, or if `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is set. It refuses these variables rather than overriding them, because the SDK falls back to the process environment |
 | SEC-03 | A pending approval that is never answered stays pending or is denied. It is never allowed by timeout |
-| SEC-04 | Child processes are started without a shell, with arguments passed as a list, from an executable path resolved to an absolute path |
+| SEC-04 | Child processes are started without a shell, with arguments passed as a list, from an executable path resolved to an absolute path. One bounded exception: the Copilot runtime start that the SDK owns (WB-024), and only while the adapter refuses a non-null `Connection`, may pass its arguments as one string escaped by the SDK instead of a list. No shell and an absolute path still apply to it. The compensating controls are WB-024's launch-inspection test, which asserts the arguments equal the SDK's fixed set exactly with no element from repository, model or user input, and WB-024's hostile-character test, which proves the SDK's escaping on every CI OS, including `windows-latest` with a native recorder. Any other launch, or that launch with a `Connection` allowed, gets no exception |
 | SEC-05 | On Windows the app does not execute `.cmd` or `.bat` shims through `cmd.exe` with untrusted text in the command line. If a safe invocation cannot be proven, the feature reports itself unavailable and says why |
 | SEC-06 | The UI and core name Squad documents from a fixed list. No part of a request is used as a file path |
 | SEC-07 | Every file read for the Squad tab is resolved with realpath and must stay inside the accepted root. Links that leave it are refused |
@@ -488,6 +493,8 @@ public interface IAutostartService { bool IsSupported { get; } Task<bool> IsEnab
 ```
 
 `RuntimeCapabilities` reports what the adapter can do: approvals, steering, model selection, member attribution. The UI hides or disables what the runtime cannot do and says why.
+
+Two M1 changes to these shapes are specified in their issues rather than above: WB-012b changes `IApprovalBroker.RequestAsync` to return `Task<ApprovalResolution>` (`Decision` and `State`), and WB-024 adds `SessionStartRequest.Prompt` and `IRuntimeSession.Agent` (`AgentResolution`).
 
 ## 2.11 User experience
 
@@ -636,6 +643,7 @@ Rules:
 | Item | Choice |
 |---|---|
 | Language and runtime | C# on .NET 10 |
+| SDK | .NET SDK 10.0.405 exactly, pinned in `global.json` with roll-forward disabled (`"rollForward": "disable"`). The analyzer hash guard (WB-012c, #140) pins the source generators each accepted SDK build ships, so adopting a new SDK is a deliberate pull request that adds that SDK's reviewed pins |
 | UI | Avalonia 12.2.x, Fluent theme, compiled bindings |
 | MVVM | CommunityToolkit.Mvvm |
 | Hosting | Microsoft.Extensions.Hosting, DependencyInjection, Logging, Options |
@@ -758,15 +766,17 @@ Eight milestones. Each ends with an exit review issue owned by the Product Owner
 
 | Milestone | Release | Issues | Human-owned | Conditional |
 |---|---|---|---|---|
-| M0 Foundations and spikes | v0.1.0 | 18 | 3 | 2 |
-| M1 Walking skeleton | v0.1.0 | 16 | 1 | 0 |
+| M0 Foundations and spikes | v0.1.0 | 18 | 2 | 2 |
+| M1 Walking skeleton | v0.1.0 | 21 | 2 | 0 |
 | M2 Approvals | v0.1.0 | 14 | 1 | 1 |
 | M3 Squad tab and health | v0.1.0 | 14 | 1 | 1 |
 | M4 Daily-driver hardening on macOS | v0.1.0 | 15 | 2 | 1 |
 | M5 Windows and Linux pass | v0.2.0 | 12 | 1 | 0 |
 | M6 Packaging and distribution | v0.3.0 | 11 | 1 | 2 |
 | M7 Optional | backlog | 8 | 0 | 0 |
-| Total | | 108 | 10 | 7 |
+| Total | | 113 | 10 | 7 |
+
+The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap: WB-012b and WB-024b in M1 (the Product Owner's rulings of 2026-12-13), WB-012c and WB-022b in M1 (the Product Owner's decisions of 2026-12-13), and WB-015b in M0, the checklist fix opened as #119 during M0. WB-017 is counted in M1, where the Product Owner moved it on 2026-12-13. The check in section 1.9 compares it with every issue in each milestone, whenever it was created, with no exclusions.
 
 ## 3.4 Dependency rules
 
@@ -1178,6 +1188,33 @@ The app starts agents that run commands and reads files chosen by repository con
 - [ ] The threat model names what is out of scope and why
 - [ ] The Lead and the Product Owner have read it
 
+### [WB-015b] Fix SEC-05 and SEC-07 rows in the security checklist
+
+- Milestone: M0 Foundations and spikes
+- Issue: #119 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:docs`, `priority:p2`, `release:v0.1.0`, `area:security`, `area:docs`
+- Owner role: security
+- Depends on: WB-015
+- Spec refs: 2.7, SEC-05, SEC-07
+
+**Context**
+
+Bishop's triage of four automated review comments on PR #111 (WB-015) found real gaps in `docs/security/checklist.md` and one wording issue in `docs/security/threat-model.md`. The Product Owner approved fixing them on 2026-12-12 (see `.squad/decisions.md`).
+
+**Tasks**
+
+- [ ] SEC-05: make WB-049 the M3 owning issue with `Sec05_OnlyShimPresent_ReportsUnavailable` as the owning test, move WB-078's `Sec05_PathDirectoryWithCommandSeparators_NoSideEffect` to "Also covered by" as the M5 follow-up, and update the SEC-05 detail header, so WB-061's review no longer depends on an M5 test
+- [ ] SEC-05: add a control run to the WB-078 attack test that proves the fixture really triggers the injection when executed directly through `cmd.exe`
+- [ ] SEC-07: add proposed rows for symlinked `config.json` (WB-051) and symlinked `squad.agent.md` / `team.md` (WB-052) refused before open, add WB-051 and WB-052 to "Also covered by", and update the gaps section to point at the spec-change that adds the criteria
+- [ ] threat-model.md: reword the batch-file injection sentence so it states the unquoted-command-line prerequisite, keeping the `[Inferred]` label
+
+**Acceptance criteria**
+
+- [ ] WB-061's SEC-05 row can pass at M3 without any M5 issue
+- [ ] Every Squad-tab file read has a SEC-07 test row
+- [ ] The SEC-05 attack test is shown to be a real attack by its control run
+- [ ] No other checklist row changes meaning
+
 ### [WB-016] Add license, notice, contribution and security files
 
 - Milestone: M0 Foundations and spikes
@@ -1203,29 +1240,6 @@ The repository needs its legal and process files before code lands.
 - [ ] All five files exist and agree with the specification
 - [ ] The pull request template is applied to new pull requests
 - [ ] The README does not claim any feature that does not exist yet
-
-### [WB-017] Product Owner: tell the squad-hub maintainer and report the health bug
-
-- Milestone: M0 Foundations and spikes
-- Labels: `type:chore`, `priority:p2`, `release:v0.1.0`, `area:docs`, `human`
-- Owner role: human
-- Depends on: none
-- Spec refs: 2.2, 2.4
-
-**Context**
-
-Squad-Workbench reuses squad-hub ideas. Decision D12 says the maintainer is told, and squad-hub has a confirmed bug with Squad 2.0 health output that is worth reporting either way.
-
-**Tasks**
-
-- [ ] Open an issue on `swigerb/squad-hub` describing that its health parser rejects reports containing `info` or `warn` statuses from Squad 2.0
-- [ ] Tell the maintainer about Squad-Workbench and that it is an independent project
-- [ ] Record the link to the upstream issue in the D12 record
-
-**Acceptance criteria**
-
-- [ ] The upstream issue exists and is linked from the D12 record
-- [ ] The maintainer has been told about the project
 
 ### [WB-018] Milestone M0 exit review
 
@@ -1381,17 +1395,143 @@ Starting a session needs to know whether the folder is a Squad project and which
 - [ ] A project file containing anything other than agent and model is rejected for those extra keys
 - [ ] An invalid agent name never reaches the runtime, proven by test
 
+### [WB-022b] Shared safe file open: move RegularFile to a shared namespace and use it for journal and process-record reads
+
+- Milestone: M1 Walking skeleton
+- Issue: #146 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:chore`, `priority:p1`, `release:v0.1.0`, `area:core`, `area:security`
+- Owner role: core
+- Reviewer: Ripley (lead) and Bishop (security)
+- Depends on: WB-022, WB-023
+- Spec refs: 2.8, FR-24, SEC-14
+
+**Context**
+
+Opened by the Product Owner's decision of 2026-12-13, following the review of PR #144 (WB-022). Core has two ways to open a file for reading only when it is a regular file:
+
+- `RegularFile.OpenForRead` in `Workbench.Core.SquadContext` (WB-023, PR #142). On macOS and Linux it opens with `O_NOFOLLOW | O_NONBLOCK` and checks the open handle with `fstat`, so a FIFO never blocks and nothing can be swapped in between the check and the read. On Windows it opens with `FileShare.Read` only.
+- `JournalFiles.OpenRegularForRead` (WB-022, PR #144). It checks the path (lstat), then refuses an empty file, which is what keeps it from opening a FIFO or device, and checks the stream again. It opens with `FileShare.ReadWrite | FileShare.Delete`, because a journal is read while its session still writes it.
+
+The path-based check leaves a window between check and open. That window needs a process already running as the user, which threat model section 8 puts out of scope, so this is hardening, not a gap in WB-022's acceptance criteria. One safe-open primitive is still easier to review and to keep right than two.
+
+**Tasks**
+
+- [ ] Move `RegularFile` from `Workbench.Core.SquadContext` to a shared internal namespace, for example `Workbench.Core.IO`, keeping it `internal`
+- [ ] Add a share-mode parameter to `RegularFile.OpenForRead`, so a caller can ask for `FileShare.ReadWrite | FileShare.Delete`. `ProjectFile` keeps `FileShare.Read`
+- [ ] Use it in `JournalFiles.OpenRegularForRead`, which `JournalReader` and the process-record reads in `ProcessRecordStore` both call, with `FileShare.ReadWrite | FileShare.Delete`
+- [ ] On macOS and Linux, make the journal's regular-file check on the open handle (`O_NOFOLLOW | O_NONBLOCK` and `fstat`) instead of on the path and the zero-size rule. Keep the size limit and the existing exceptions: `JournalFormatException` with `NotAJournal` or `TooLarge`, and `FileNotFoundException` for a missing file
+- [ ] Keep the WB-023 tests (PR #142) passing unchanged in what they assert, including the FIFO and socket tests in `ProjectFileTests`
+
+**Acceptance criteria**
+
+- [ ] `RegularFile` no longer lives in `Workbench.Core.SquadContext`, and `ProjectFile`, `JournalReader` and `ProcessRecordStore` all read through it
+- [ ] On macOS and Linux, a FIFO named as a journal file and a FIFO named as a process record are refused as `NotAJournal` without blocking, with no writer attached, proven by tests that finish within a time limit. The refusal comes from the handle check (`O_NONBLOCK` and `fstat`), not from the file's size
+- [ ] A journal can still be read while another handle has it open for writing, on every operating system in CI
+- [ ] Every WB-022 and WB-023 test passes unchanged in what it asserts
+
+### [WB-012b] Approval broker: RequestAsync returns ApprovalResolution(Decision, State)
+
+- Milestone: M1 Walking skeleton
+- Issue: #133 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:core`, `area:security`
+- Owner role: core
+- Depends on: WB-012
+- Blocks: WB-024 must not merge before this issue
+- Spec refs: 2.10, SEC-01, SEC-03
+
+**Context**
+
+Opened by the Product Owner's ruling S4 on the M1 design review (2026-12-13). WB-012's `PermissionResolved` can report `ApprovalState.Expired`, but `IApprovalBroker.RequestAsync` returns only an `ApprovalDecision` (`AllowOnce` or `Deny`). An adapter therefore cannot tell a request that expired (the deny-after timeout, WB-045) from one a human denied, and the WB-013 fake reports every deny that did not come from the end of the session as `Denied`. This gap was recorded during the review of PR #128 (WB-013).
+
+The ruling: `RequestAsync` returns an `ApprovalResolution(Decision, State)`, so the adapter learns the decision and the final `ApprovalState` from one atomic result instead of reading the outcome back from the broker. The change must land before WB-024 (#24) merges, so the Copilot adapter's permission handler is written once against the new contract, and before WB-035 implements the real broker.
+
+The fail-closed rules do not change. The only path to allow is still a non-null `AllowOnce` decision from `RequestAsync` followed by a successfully yielded `PermissionResolved`; every other exit from the handler is deny (SEC-01, SEC-03).
+
+**Tasks**
+
+- [ ] Add `ApprovalResolution` in `src/Workbench.Core/Approvals/` with `Decision` (`ApprovalDecision`) and `State` (`ApprovalState`), and document the valid pairs: `AllowOnce` only with `Allowed`; `Deny` with `Denied`, `Expired` or `Cancelled`; never `Pending`
+- [ ] Change `IApprovalBroker.RequestAsync` to return `Task<ApprovalResolution>`, and update its documentation: an always-denied kind completes at once as `Deny`/`Denied`; a cancelled token completes as `Deny`/`Cancelled` without throwing; the deny-after timeout completes as `Deny`/`Expired`
+- [ ] Update the adapter guarantees in the `IApprovalBroker` remarks: `PermissionResolved.Outcome` is taken from `State`, and allow is still decided only by `Decision == ApprovalDecision.AllowOnce` on a non-null result, never from `State` alone and never by `!= Deny`
+- [ ] Update `FakeApprovalBroker`, `FakeRuntimeSession` and `FakeSessionRuntime` (and the scenario driver where it reads the decision) so the fake reports the state the broker recorded, and so a fake broker that can expire a request reports `Expired`
+- [ ] Update the WB-012 contract tests (`tests/Workbench.Tests/Approvals/ApprovalContractTests.cs`) and the WB-013 fake tests to the new return type
+- [ ] Keep every existing fail-closed test passing unchanged in what it asserts
+
+**Acceptance criteria**
+
+- [ ] A contract test shows `RequestAsync` returns `AllowOnce`/`Allowed` only after `Decide(id, AllowOnce)` while the request is pending
+- [ ] Contract tests show `Deny`/`Denied` for a human deny and for an always-denied kind, `Deny`/`Cancelled` for a cancelled token (no exception), and `Deny`/`Expired` for an expired request in a fake that can expire one
+- [ ] A test shows the fake runtime's `PermissionResolved.Outcome` equals the resolution's `State` for each of the four outcomes
+- [ ] A test shows a result with `State` `Allowed` but `Decision` `Deny`, a null result, and a null `Decision` are each treated as deny by the fake adapter path
+- [ ] No other behaviour of `IApprovalBroker` changes: `Pending`, `Decide` and the ordering guarantees keep their existing tests
+- [ ] Kane and Bishop have reviewed the change
+
+### [WB-012c] Allow named BCL source generators in Core's compile-set guard
+
+- Milestone: M1 Walking skeleton
+- Issue: #140 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:chore`, `priority:p2`, `release:v0.1.0`, `area:core`, `area:security`
+- Owner role: tester
+- Reviewer: Ripley (lead) and Bishop (security)
+- Depends on: WB-012
+- Related: WB-020, WB-021, WB-090 must not decide on trimming before this issue lands
+- Spec refs: 2.15, 2.17
+
+**Context**
+
+Opened by the Product Owner's decision of 2026-12-13, following the Lead's rulings on PR #135 (WB-021, Q3) and PR #136 (WB-020, Q1). Core's compile-set guard (`CompileSetViolations` in `tests/Workbench.Tests/Architecture/ProjectDependencyTests.CompiledOutput.cs`, added by WB-012) reads the source documents in Core's portable PDB and allows a document under `obj/` only when it is one of the build's generated files named in `GeneratedBuildFileSuffixes`. A Roslyn source generator's output is therefore a violation, so Core cannot use `[GeneratedRegex]`, a source-generated `JsonSerializerContext` or `[LoggerMessage]`.
+
+This issue allow-lists exactly three first-party generators. None of them is a new dependency under the 2.17 package rules (team working agreement WA9): the Regex and System.Text.Json generators ship in the targeting pack, and the logging generator ships in `Microsoft.Extensions.Logging.Abstractions`, which WB-020 and WB-021 add to Core (both allowed by the 2.17 Hosting row).
+
+| Generator assembly | Used by |
+|---|---|
+| `System.Text.RegularExpressions.Generator` | `[GeneratedRegex]` |
+| `System.Text.Json.SourceGeneration` | `JsonSerializerContext` subclasses |
+| `Microsoft.Extensions.Logging.Generators` | `[LoggerMessage]` |
+
+Allow-listing a generator does not exempt its output from the guard's other rules. Generated documents still go through the SDK-namespace scan and the checksum check, so a generator cannot be used to bring SDK text into Core outside `src/Workbench.Core/Runtime/Copilot`.
+
+Until this lands, the workarounds already merged or in review stay: run-time `Regex` in WB-021 and the reflection-based System.Text.Json serializer in WB-020. Moving `SettingsJsonContext` (WB-020) and the WB-021 regexes to the generators is optional later work and is **not** in this issue. The issue does not block M1, but it must land before WB-090 decides on trimming.
+
+**Tasks**
+
+- [ ] In `CompileSetViolations`, admit a document under Core's `obj/` when its path in Core's PDB contains the generator path the compiler gives generated documents (`<generator assembly>/<generator type>/<hint name>`) for one of the three generators above, and for no other. Match on the whole path segments, not on a substring of the file name
+- [ ] Keep the checksum check and the SDK-namespace scan applied to every admitted generated document, exactly as for hand-written files
+- [ ] Record the allow-list in one place in the test file, with a comment naming the package or targeting pack each generator ships in
+- [ ] Add compile-set test cases (in the style of `CompileSetCheckFlagsOutsideFilesAndSdkTextOutsideTheAdapter`) for an allowed generator's document, an unknown generator's document, an allowed generator's document whose text names an SDK namespace, and an allowed generator's document whose text no longer matches its hash
+- [ ] Update the guard's remarks to describe the allow-list
+
+**Acceptance criteria**
+
+- [ ] A document from each of the three allowed generators passes the compile-set check, proven by a test case per generator
+- [ ] Positive control: a generated document from a generator not on the list still fails, and the violation names its path
+- [ ] A document from an allowed generator whose text names an SDK namespace still fails the SDK-namespace scan
+- [ ] A document from an allowed generator whose text does not match its recorded SHA-256 still fails the checksum check
+- [ ] A file in `obj/` that only imitates a generator path in its file name, without the generator path segments, still fails
+- [ ] `CoreCompilesOnlyItsOwnSourcesAndOnlyTheAdapterNamesTheSdk` still passes on the real build, and no other rule of the guard changes meaning
+- [ ] No production code changes in this issue
+- [ ] Ripley and Bishop have reviewed the change
+
 ### [WB-024] Copilot adapter: start a session with a prompt
 
 - Milestone: M1 Walking skeleton
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:runtime`
 - Owner role: core
-- Depends on: WB-011, WB-012, WB-019, WB-023
-- Spec refs: 2.13, FR-01, FR-02, SEC-02, SEC-04, NFR-08
+- Depends on: WB-011, WB-012, WB-019, WB-023, WB-012b
+- Related: WB-024b holds the runtime-binary tasks split from this issue, and must merge before this issue
+- Spec refs: 2.13, FR-01, FR-02, SEC-02, SEC-04, NFR-08, ADR-0004
 
 **Context**
 
 The first real adapter behind `ISessionRuntime`, built on the runtime chosen in the D4 record.
+
+Scope changes by the Product Owner's rulings on the M1 design review (2026-12-13):
+
+- **S1.** The runtime-binary work (ADR-0004 requirements 1 to 6: binary source, per-RID manifest, copy-time and final-output checks, refused build inputs, release exception and their CI build tests) moved to #132 (WB-024b, Brett, Bishop reviewing).
+- **S2.** This issue also covers the adapter's own permission handler on every session, SDK event translation to `RuntimeEvent`, the contract additions `SessionStartRequest.Prompt` and `IRuntimeSession.Agent`, and the test projects `tests/Workbench.Copilot.Tests` and `tests/Workbench.Recorder`. SEC-01 and ADR-0004 already require these, so there is no spec change.
+- **S4.** The permission handler is written against `IApprovalBroker.RequestAsync` returning `ApprovalResolution(Decision, State)`, from #133 (WB-012b). This issue does not merge before #133.
+- **Runtime integrity (Product Owner decisions, 2026-12-13).** This issue adds the launch-time check in ADR-0004 requirement 2, the authoritative integrity control for changes to runtime files after the build: before every start of the runtime, the adapter verifies the runtime's own folder strictly against the per-RID manifest compiled into the adapter assembly, and refuses to start if the folder is missing, the RID has no embedded manifest, or a file is missing, extra or changed. The build-time checks in #132 (WB-024b) remain as defence in depth. Anyone who can run commands during the build is out of scope for both. The manifests are the ones #132 commits under `build/copilot-runtime/manifests/`, and #132 makes the build change that places the runtime in its own folder, so this issue does not merge before #132 (a merge-order rule, the same as S4 for #133), and #132 adds the `PackageReference` (S1). This issue does not depend on #132 to start: its spike comes first and needs nothing from #132.
+- **Runtime folder hypothesis (working agreement 7).** [Guessing] SDK 1.0.29 can start its bundled runtime from a folder other than `runtimes/<rid>/native/` without `CliPath`, `COPILOT_CLI_PATH` or a non-null `Connection`. This issue verifies it first, in a short spike, and records the result on this issue and in ADR-0004. If the SDK cannot, stop and ask the Product Owner on this issue. #132 moves the runtime only after that result is recorded. The order is: this issue's spike, then #132, then this issue merges. The spike also records every location the SDK searches for the runtime executable, in order, so the check can be tied to the executable that is actually started (ADR-0004 requirement 2).
+- **S5 (stop and ask).** If the SDK does not expose the runtime's process ids (`HostStartResult.Pid` or a time-boxed child-process discovery both fail), report `ProcessIds` as unavailable, stop, and ask the Product Owner on this issue before WB-026 (#26) is closed. Do not invent a value.
 
 **Tasks**
 
@@ -1401,13 +1541,17 @@ The first real adapter behind `ISessionRuntime`, built on the runtime chosen in 
 - [ ] In the `ConfigureCopilotClient` hook, after `Squad.Agents.AI` has applied its values, refuse to start if `CopilotClientOptions.Connection` is not null or carries any permission-opening flag. Check `CopilotClientOptions`, not `SquadAgentOptions.CliArgs`
 - [ ] Refuse to start when `COPILOT_CLI_PATH` or `COPILOT_SDK_DEFAULT_CONNECTION` is present, even with an empty value, in the process environment or in `CopilotClientOptions.Environment` (a connection's own environment is covered by refusing a non-null `Connection`). Check names only, ignoring case on every platform because Windows environment names are case-insensitive, and never read or log a value
 - [ ] Check whether other environment variables the runtime or Node reads, such as `NODE_OPTIONS`, can open permissions or redirect the runtime. Refuse each one that can, and record the result in the D4 record
+- [ ] First, in a short spike, verify that the SDK can start its bundled runtime from a folder used only by the runtime, without `CliPath`, `COPILOT_CLI_PATH` or a non-null `Connection`. Record the result on this issue and in ADR-0004 ("How the executable path is resolved"), with every location the SDK searches for the runtime executable, in order, including RID fallbacks and `prebuilds` folders. Record each location as full paths that include every file name the SDK tries there, with `.exe` on Windows, and how the SDK compares those names. If it cannot, stop and ask the Product Owner on this issue
+- [ ] Compile the manifest for each RID into the adapter assembly, as an embedded resource or generated code, from the committed `build/copilot-runtime/manifests/<rid>.txt` (lines `<algorithm> <hex> <path>`, paths relative to the runtime folder; `<algorithm>` is `sha256` or `sha256-sorted-lines`, with the canonical form ADR-0004 requirement 2 defines exactly, and the check supports both; any other algorithm, or a malformed line, refuses the start). Never read a manifest from the file system at run time
+- [ ] Before every start of the runtime, not once per process, verify the runtime folder, derived the same way the SDK resolves the executable it starts, against the embedded manifest for the current RID. Refuse to start, naming the cause, and start no child process if the folder is missing, the RID has no embedded manifest, any file is missing, extra or changed, or an entry in the folder is a symbolic link, junction or other reparse point (do not follow it). The check is recursive, and a directory that no manifest path needs, including an empty one, counts as extra (ADR-0004 requirement 2)
+- [ ] Compare paths as ADR-0004 requirement 2 ("Path comparison") defines: manifest paths use `/`; a relative path found on disk is converted only from the platform's own directory separator, so on macOS and Linux a `\` stays a literal character in a file name; comparison is ordinal and case-sensitive on every platform; two entries on disk that map to one manifest path count as an extra entry. The `\` to `/` replacement applies only to the content of a `sha256-sorted-lines` file, never to paths
+- [ ] Make sure the runtime is never started from any other location the SDK searches: if the spike shows the SDK would start an executable from another location before the verified folder, refuse to start whenever a runtime executable is present there. A runtime executable is present when any entry, whether a file, a link or a directory, exists under any of the file names the SDK tries at that location, with names compared the way the SDK compares them (ADR-0004 requirement 2)
 - [ ] Disable GitHub's built-in MCP server by default by adding `github-mcp-server` to `SessionConfig.DisabledMcpServers`, rather than excluding its tools by name, until WB-036 proves that MCP tool calls reach the permission handler
-- [ ] Decide the runtime binary source (build-time download or a pre-fetched runtime). For either source, commit a SHA-256 manifest per runtime identifier listing every file the SDK places under `runtimes/<rid>/native/`: `copilot[.exe]` (copied from `_CopilotCliBinaryPath`), the `copilot-runtime` wrapper, `runtime.node` under its platform library name, and every root and prebuild asset
-- [ ] Check the files the SDK is about to copy against the manifest in a target that runs after `_DownloadCopilotCli` and is wired `BeforeTargets` on both `_CopyCopilotCliToOutput` and `_RegisterCopilotCliForCopy`. Fail on any extra, missing or changed file, so a skipped download that copies nothing fails
-- [ ] Verify the final `runtimes/<rid>/native/` contents against the manifest in the build output of this project and of every referencing project, because `PreserveNewest` leaves a tampered file in place, and in publish output (WB-090). Alternatively the adapter verifies the manifest before each launch
-- [ ] Fail the build when any `Copilot*` or `_Copilot*` property, or `COPILOT_CLI_DOWNLOAD_BASE_URL`, is set in the environment or as a global property (an environment `_CopilotCliBinaryPath` survives the SDK's own assignments and is copied to output), when `CopilotCliVersion` is not 1.0.107, or when `IntermediateOutputPath` or `BaseIntermediateOutputPath` comes from the environment
-- [ ] Release exception: the repository's release target may set `CopilotCliBinaryPath` only when it is not a global property and equals the path that target computed. The release target fills the `obj/` cache from the verified archive, and the full manifest check still runs on release builds
-- [ ] Start the agent without a shell and record every process id the session owns
+- [ ] Install the adapter's own permission handler through `ConfigureSession` on every session, including resumed sessions (Squad's default is `ApproveAll`). It mints an `ApprovalId` per invocation, calls `IApprovalBroker.RequestAsync` (returning `ApprovalResolution`, #133), and follows the broker's "only path to allow" rule: every other exit is deny, and a per-request linked cancellation is cancelled on any handler failure
+- [ ] Translate SDK session events into `RuntimeEvent` for at least `AssistantText`, `SessionNotice` (started), `AwaitingInput`, `SessionCompleted` and `SessionFailed`. Unknown or unmapped SDK events are logged (type, `agentId`, `id`) and never yielded (ADR-0004 `EventStream`). WB-025 completes the mapping
+- [ ] Add `SessionStartRequest.Prompt` (required) and `IRuntimeSession.Agent` (`AgentResolution` with requested, effective and fell-back) to the WB-012 contracts, and update `FakeSessionRuntime` and `FakeRuntimeSession` to match
+- [ ] Add `tests/Workbench.Copilot.Tests`, the only test assembly allowed to reference SDK types, with an explicit allow-list entry and a positive control in the architecture guard, and `tests/Workbench.Recorder`, a test-only executable with no references, for the `CliPath` recorder test
+- [ ] Start the agent without a shell and record every process id the session owns (if the SDK does not expose them, see S5 above: stop and ask)
 - [ ] Keep all SDK or protocol types inside the adapter namespace
 - [ ] Report `RuntimeCapabilities` truthfully
 
@@ -1418,11 +1562,74 @@ The first real adapter behind `ISessionRuntime`, built on the runtime chosen in 
 - [ ] A CI core-integration test sets `CliPath` to a recorder executable (an `.exe` on Windows) inside the test only, and uses the production `ConfigureCopilotClient` hook. `Squad.Agents.AI` injects `--allow-all`, and the adapter refuses to start naming the flag. The recorder never writes its argument file and no child process is started
 - [ ] A CI unit test of the same hook refuses a non-null `Connection`, and a `Connection` carrying each permission-opening flag, alone and with `=value`, with the same observables: refusal reason recorded, no child process started
 - [ ] A CI core-integration test per variable (`COPILOT_CLI_PATH`, `COPILOT_SDK_DEFAULT_CONNECTION`) and per place (process environment, `CopilotClientOptions.Environment`, a connection's environment), with a set value, an empty value and a lower-case name, shows the adapter refusing before any child process starts. The value is a sentinel string that appears in no log line, exception message or diagnostics output. Tests that change the process environment run in a non-parallel collection or in a child process; empty-value cases run in a child process started with `ProcessStartInfo.Environment`, because an empty string passed to `Environment.SetEnvironmentVariable` deletes the variable in .NET
+- [ ] The spike result on whether the SDK can start the runtime from its own folder, with every location the SDK searches for the runtime executable, in order, including RID fallbacks and `prebuilds` folders, is recorded on this issue and in ADR-0004 before the launch-time check is built
+- [ ] A CI unit test of the launch-time manifest check shows that a missing, an extra and a changed runtime file, each against the manifest, a missing runtime folder, a RID with no embedded manifest, a manifest line with an unknown algorithm, an extra directory (including an empty one, at any depth), a symbolic link in the folder and, on Windows, a directory junction in the folder each refuse the start, name the cause in the refusal reason and start no child process. A positive control, a runtime folder that matches the manifest, passes the check, including when a `sha256-sorted-lines` file such as `.copilot-runtime-assets` has its lines reordered or duplicated or has CRLF line endings
+- [ ] On macOS and Linux, a CI unit test places a file whose name contains `\` (for example `copilot-sdk\index.js`) next to the real file it would collapse onto (`copilot-sdk/index.js`), and the launch-time check refuses the start, naming the file as extra, and starts no child process
+- [ ] On Linux, a CI unit test places a file whose name differs from a manifest path only in case, and the launch-time check refuses the start, naming the cause, and starts no child process
+- [ ] A CI test places a runtime executable at each location the spike recorded other than the verified folder, at minimum the old `runtimes/<rid>/native/`, with the verified folder intact, and shows that the placed executable is never started or that the adapter refuses to start, naming the cause. The placed executable is a recorder that leaves a marker file when it starts, and "never started" means the marker is absent
+- [ ] A CI test shows that changing a manifest file next to the runtime, or placing a new one there, has no effect on the check
+- [ ] A CI build test shows the embedded manifest for each RID equals the committed `build/copilot-runtime/manifests/<rid>.txt` byte for byte
+- [ ] A CI test on macOS, Windows and Linux runs the production launch-time check, with the embedded manifest, against the real build output of `Workbench.Core`, `Workbench.App` and `Workbench.Cli`, and it passes
 - [ ] A CI unit test asserts that the session configuration the adapter builds lists `github-mcp-server` in `DisabledMcpServers`. A live local test (`Category=Live`) in a disposable repository shows no `session.mcp_servers_loaded` or `session.mcp_server_status_changed` event reporting `github-mcp-server` as connected
-- [ ] CI build tests fail the build, naming the cause, for each of: an extra, missing or changed runtime file against the manifest; `CopilotSkipCliDownload=true` with nothing copied; a tampered runtime in the `obj/` cache with its completion marker intact; a tampered file under `runtimes/<rid>/native/` in a referencing project's `bin/`; an environment `_CopilotCliBinaryPath`; `CopilotCliBinaryPath` passed as a global property on a release build; each other forbidden property, environment variable and `CopilotCliVersion` value named in the tasks. The cache and download cases fail before the SDK's copy targets run. They hold for both binary sources
-- [ ] The agent process is started without a shell, with arguments passed as a list, from an executable path resolved to an absolute path, proven by a test that inspects the launch
+- [ ] A CI test shows the session configuration the adapter builds, for a new and a resumed session, installs the adapter's permission handler and not Squad's `ApproveAll`
+- [ ] CI tests of the permission handler show allow is returned to the runtime only for an `AllowOnce` resolution whose `PermissionResolved` was yielded, and deny for a `Deny` resolution, a null result, an exception at each step, a faulted or cancelled task and a cancelled session token. `PermissionResolved.Outcome` equals the resolution's `State`. The handler never returns a session, location or permanent approval
+- [ ] CI tests feed recorded SDK event JSON through the translator and get the expected `RuntimeEvent`s; an unknown event type is logged and not yielded, and does not fail the session
+- [ ] The fake runtime and its tests compile and pass with `SessionStartRequest.Prompt` and `IRuntimeSession.Agent`, and a test shows the adapter reports the requested and effective agent and `FellBack` when the requested agent was not available
+- [ ] The architecture guard allows SDK references only in `Workbench.Core/Runtime/Copilot` and `tests/Workbench.Copilot.Tests`, has a positive control for the allow-list, and covers the `Microsoft.Agents.*` and `Microsoft.Extensions.AI*` namespaces
+- [ ] The agent process is started without a shell, from an executable path resolved to an absolute path, with its arguments escaped by the SDK (SDK 1.0.29 joins them into one `ProcessStartInfo.Arguments` string with its own escaper, not `ArgumentList`), proven by a test that inspects the launch. The test also asserts that the started executable's path is inside the runtime folder the launch-time check verified for that start
+- [ ] The launch-inspection test asserts that the started file is `copilot-runtime` or `copilot` (`copilot-runtime.exe` or `copilot.exe` on Windows, where it is also a PE executable), and never a `.cmd`, `.bat` or `.js` file. Windows runs a `.cmd` or `.bat` file through `cmd.exe`, and a `.js` file would mean `node` was resolved from `PATH`
+- [ ] The launch-inspection test asserts that the recorded arguments equal SDK 1.0.29's fixed set exactly, in order: `--headless --no-auto-update [--log-level <level>] --stdio [--auth-token-env COPILOT_SDK_AUTH_TOKEN] [--no-auto-login] [--session-idle-timeout <n>]`, with each optional element present or absent exactly as the adapter configures it and nothing before or after the set (the adapter refuses a non-null `Connection`, so there are no `Connection.Args`). No element comes from repository, model or user input: each optional value is a constant of the adapter. An SDK update that changes the set fails this test until this criterion, SEC-04 and ADR-0004 are updated
+- [ ] A CI test on `windows-latest`, macOS and Linux passes arguments containing hostile characters through the SDK's escaping to a recorder executable, and shows that the recorder receives each argument exactly, as one argument, with nothing split, merged or added. On Windows the recorder is a native `.exe` whose `argv` comes from the standard Windows C runtime (MSVC/UCRT) command-line parser, because there the child parses the `Arguments` string itself; on macOS and Linux .NET splits the string again with its own parser, so a pass there proves nothing about Windows. The inputs are: double and single quotes, spaces, newlines, a tab, values shaped like `--` flags, backslashes before a quote (`a\"b`, `a\\"b`), a trailing backslash (`C:\dir\`), runs of two, three and four backslashes before the closing quote, an empty-string argument, a lone `"`, and each of `^ % ! & | < >`, alone and inside a longer argument. The last group matters only under `cmd.exe`, so their exact arrival also shows that no shell is involved
 - [ ] If the runtime library owns the executable path, the D4 record from WB-011 states how the path is resolved
 - [ ] The architecture test confirms no SDK type leaks outside the adapter
+
+### [WB-024b] Runtime binary integrity: per-RID manifest, refused build inputs and CI build tests
+
+- Milestone: M1 Walking skeleton
+- Issue: #132 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:platform`, `area:security`
+- Owner role: platform
+- Reviewer: Bishop (security)
+- Depends on: WB-004, WB-011, WB-012
+- Related: WB-024, WB-090
+- Blocks: WB-024 must not merge before this issue
+- Spec refs: 2.13, 2.17, ADR-0004
+
+**Context**
+
+Split from WB-024 (#24) by the Product Owner's ruling S1 on the M1 design review (2026-12-13). #24 keeps the Copilot adapter; this issue covers the runtime binary that the SDK places under `runtimes/<rid>/native/`. It implements requirements 1 to 6 in [ADR-0004, "Requirements for WB-024 and WB-090"](https://github.com/cwoodruff/squad-workbench/blob/main/docs/adr/0004-agent-runtime.md#requirements-for-wb-024-and-wb-090), except the launch-time check in requirement 2, which belongs to #24, and their CI build tests, for development and CI builds (M1 to M5). ADR-0004 calls this Platform and Security work: Brett owns it and Bishop reviews it.
+
+**Defence in depth (Product Owner decisions, 2026-12-13).** The authoritative integrity control for changes to runtime files after the build is the adapter's launch-time manifest check in #24 (WB-024, ADR-0004 requirement 2). The build-time checks in this issue remain as defence in depth. Threat model: anyone who can run commands during the build, including anyone who controls the build environment (environment variables or global properties), is out of scope for both these checks and the launch-time check. The refusals in requirement 3 still apply, but a route that needs one of those is not a defect in this issue's checks; record it where it is known. Release builds run on CI from a clean checkout.
+
+**Runtime folder (Product Owner decision, 2026-12-13).** This issue owns the build change that places the Copilot runtime in a folder used only by the runtime, from which the SDK starts it, because the build targets are here. The adapter's launch-time check verifies that folder strictly. The move waits for WB-024's spike result, recorded on #24, to show the SDK can start the runtime from there (a hypothesis under working agreement 7); if it cannot, the team stops and asks the Product Owner. It waits for that recorded result, not for #24 to merge: #24 must not merge before this issue, so the order is #24's spike, then this issue, then #24 merges.
+
+SDK 1.0.29's build targets download the runtime bundle at build time and check it only against `SHA256SUMS.txt` from the same release. Nothing pins the expected hash in this repository, the download source, version and cache location can be changed from the environment or a global property, and a cached or copied file is never re-checked ([ADR-0004, "What SDK 1.0.29's build targets do"](https://github.com/cwoodruff/squad-workbench/blob/main/docs/adr/0004-agent-runtime.md#what-sdk-1029s-build-targets-do)). Until this issue lands, only the SDK's own checksum runs, and live runs need a clean environment (no `Copilot*` or `_Copilot*` property or variable set).
+
+WB-090 (#90) inherits requirements 3 to 5 from the build targets this issue adds, and adds requirements 1 and 2 on publish output in M6.
+
+The `GitHub.Copilot.SDK` and `Squad.Agents.AI` `PackageReference` in `Workbench.Core` is added by whichever of #24 and this issue merges first; the other rebases onto it. Adding it starts a runtime download in every build on all three systems, so CI caches it.
+
+**Tasks**
+
+- [ ] Decide the runtime binary source (build-time download or a pre-fetched runtime) and record the choice and its reason in ADR-0004
+- [ ] For either source, commit a SHA-256 manifest per runtime identifier, for at least `osx-arm64`, `win-x64` and `linux-x64`, listing every file the SDK places under `runtimes/<rid>/native/`: `copilot[.exe]` (copied from `_CopilotCliBinaryPath`), the `copilot-runtime` wrapper, `runtime.node` under its platform library name, every root and prebuild asset, and the SDK's `.copilot-runtime-assets` and `.copilot-explicit-cli` files where present (requirement 1)
+- [ ] Check the files the SDK is about to copy against the manifest in a target that runs after `_DownloadCopilotCli` and is wired `BeforeTargets` on both `_CopyCopilotCliToOutput` and `_RegisterCopilotCliForCopy`. Fail on any extra, missing or changed file, so a skipped download that copies nothing fails (requirements 1 and 5)
+- [ ] Verify the final `runtimes/<rid>/native/` contents against the manifest, in a check separate from the one above, in the build output of `Workbench.Core` and of every referencing project (`Workbench.App`, `Workbench.Cli` and each test project), because `PreserveNewest` leaves a tampered file in place. The adapter's launch-time check in #24 compiles the same manifests into the adapter assembly and does not replace this check (requirement 2)
+- [ ] Once WB-024's spike on #24 shows the SDK can start the runtime from it, place the runtime in a folder used only by the runtime, in the output of `Workbench.Core` and of every referencing project, so that the SDK starts it from there. From then on the output check verifies that folder strictly, with no allowance for other packages' files. If the spike shows the SDK cannot, stop and ask the Product Owner on this issue
+- [ ] Fail the build when any `Copilot*` or `_Copilot*` property, or `COPILOT_CLI_DOWNLOAD_BASE_URL`, is set in the environment or as a global property (an environment `_CopilotCliBinaryPath` survives the SDK's own assignments and is copied to output), when `CopilotCliVersion` is not 1.0.107, or when `IntermediateOutputPath` or `BaseIntermediateOutputPath` comes from the environment. Property names are compared without regard to case (requirement 3)
+- [ ] Release exception: the repository's release target may set `CopilotCliBinaryPath` only when it is not a global property and equals the path that target computed. The release target fills the `obj/` cache from the pre-fetched archive after verifying it against its committed hash, and the full manifest check still runs on release builds (requirement 4)
+- [ ] Add CI build tests for every refusal and tampering case in the acceptance criteria, run on all three systems (requirement 6)
+- [ ] Make sure no CI workflow sets a `COPILOT_*` variable or a `Copilot*` property, and cache the runtime download in CI
+- [ ] Record in the PR any route that can still bypass the checks (for example an environment-driven MSBuild import), and say whether it is out of scope (it needs commands run during the build) or a change to runtime files after the build, for which the launch-time check in #24 is the backstop, with the WB-090 publish check as a further build-time check for published outputs
+
+**Acceptance criteria**
+
+- [ ] A committed manifest per runtime identifier lists the path and SHA-256 of every file under `runtimes/<rid>/native/`, and a clean build on each CI system passes both checks
+- [ ] CI build tests fail the build, naming the cause, for each of: an extra, missing or changed runtime file against the manifest; `CopilotSkipCliDownload=true` with nothing copied; a tampered runtime in the `obj/` cache with its completion marker intact; a tampered file under `runtimes/<rid>/native/` in a referencing project's `bin/`; an environment `_CopilotCliBinaryPath`; `CopilotCliBinaryPath` passed as a global property on a release build; each other forbidden property, environment variable and `CopilotCliVersion` value named in the tasks. The cache and download cases fail before the SDK's copy targets run. They hold for both binary sources
+- [ ] Each build test has a positive control: the same build without the injected fault passes
+- [ ] A clean build of `Workbench.Core` and `Workbench.App` on each CI system places the runtime in its own folder, which holds only the files in the manifest
+- [ ] ADR-0004 records the chosen binary source, and its "Runtime binary source: open item" section names this issue as the owner for development and CI builds
+- [ ] Bishop has reviewed the targets and the build tests
 
 ### [WB-025] Map runtime events to transcript entries with a bounded buffer
 
@@ -1462,6 +1669,8 @@ Runtime events must become ordered transcript entries that the UI, the journal a
 
 An agent that keeps running after the user stopped it is the worst failure this app can have.
 
+Product Owner ruling S3 on the M1 design review (2026-12-13): a stop while the session is `Starting` cancels `StartAsync` and ends the session as `Failed` with exit reason `StoppedBeforeStart`. If `StartAsync` returns anyway, the stop goes through `Stopping` to `Stopped`. The state machine in section 2.9 is unchanged: `Starting -> Failed` is already allowed.
+
 **Tasks**
 
 - [ ] Implement stop: ask the runtime to cancel, wait a short grace period, then kill the entire process tree
@@ -1494,12 +1703,14 @@ One service owns all live sessions, enforces the limit and is what the app and t
 - [ ] Enforce the configured session limit with a clear refusal
 - [ ] Dispose sessions and runtimes cleanly on shutdown
 - [ ] Make every operation safe under concurrent calls
+- [ ] Write the session's process record (WB-022) once the runtime reports its processes, update it when that set changes, and clear it only after WB-026's stop confirms every recorded process is gone. This applies to stop, stop-all and shutdown
 
 **Acceptance criteria**
 
 - [ ] Core integration tests cover start, complete, fail and stop using the fake runtime
 - [ ] Starting one more session than the limit is refused with a reason
 - [ ] Shutdown with running sessions leaves no process behind
+- [ ] With the fake runtime, the session's process record exists while the session runs and is absent after a clean stop and after shutdown
 
 ### [WB-028] Build the command-line harness
 
@@ -1655,6 +1866,29 @@ Where the user watches a session work.
 - [ ] Text containing markup characters is shown literally, proven by a headless test
 - [ ] Stop ends the session and the screen shows the final state
 
+### [WB-017] Product Owner: tell the squad-hub maintainer and report the health bug
+
+- Milestone: M1 Walking skeleton
+- Labels: `type:chore`, `priority:p2`, `release:v0.1.0`, `area:docs`, `human`
+- Owner role: human
+- Depends on: none
+- Spec refs: 2.2, 2.4
+
+**Context**
+
+Squad-Workbench reuses squad-hub ideas. Decision D12 says the maintainer is told, and squad-hub has a confirmed bug with Squad 2.0 health output that is worth reporting either way.
+
+**Tasks**
+
+- [ ] Open an issue on `swigerb/squad-hub` describing that its health parser rejects reports containing `info` or `warn` statuses from Squad 2.0
+- [ ] Tell the maintainer about Squad-Workbench and that it is an independent project
+- [ ] Record the link to the upstream issue in the D12 record
+
+**Acceptance criteria**
+
+- [ ] The upstream issue exists and is linked from the D12 record
+- [ ] The maintainer has been told about the project
+
 ### [WB-034] Milestone M1 exit review
 
 - Milestone: M1 Walking skeleton
@@ -1687,7 +1921,7 @@ The Product Owner confirms the walking skeleton works end to end on macOS.
 - Milestone: M2 Approvals
 - Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `area:core`, `area:security`
 - Owner role: core
-- Depends on: WB-019, WB-027
+- Depends on: WB-019, WB-027, WB-012b
 - Spec refs: 2.9, 2.10, FR-07, FR-08, SEC-01, SEC-03
 
 **Context**
@@ -3115,7 +3349,7 @@ The Product Owner decides which systems are called supported and signs off the t
 - Milestone: M6 Packaging and distribution
 - Labels: `type:chore`, `priority:p0`, `release:v0.3.0`, `area:packaging`, `area:ci`
 - Owner role: platform
-- Depends on: WB-003, WB-024
+- Depends on: WB-003, WB-024, WB-024b
 - Spec refs: 2.16, 2.13
 
 **Context**
@@ -3127,13 +3361,13 @@ Each target needs its own self-contained build, because the agent runtime is tie
 - [ ] Add publish profiles for `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64` and `linux-x64`
 - [ ] Publish self-contained and decide on trimming after testing that nothing breaks
 - [ ] Stamp the version from the git tag into the app and the About text
-- [ ] Verify the agent runtime the adapter needs is present in each output and matches the per-file SHA-256 manifest committed for its runtime identifier (D4, WB-024)
+- [ ] Verify the agent runtime the adapter needs is present in each output and matches the per-file SHA-256 manifest committed for its runtime identifier (D4, WB-024b)
 
 **Acceptance criteria**
 
 - [ ] Each profile produces a runnable folder on its system
 - [ ] The CI publish job checks `runtimes/<rid>/native/` in each published output against the committed manifest for its runtime identifier, and fails on any extra, missing or changed file
-- [ ] A CI build test proves the publish-output check works: for each runtime identifier the job publishes, the publish-output check step (the command or MSBuild target the publish job runs) is run against a published `runtimes/<rid>/native/` with a changed file, an extra file and a missing file, and each case makes the check step exit non-zero, naming the cause, which fails the publish job. One publish-mode case proves the inheritance: a forbidden property or environment variable from WB-024 makes `dotnet publish` fail, naming the cause. The refused properties and environment, the release exception and the check placement are inherited from WB-024's build targets, which also run on publish
+- [ ] A CI build test proves the publish-output check works: for each runtime identifier the job publishes, the publish-output check step (the command or MSBuild target the publish job runs) is run against a published `runtimes/<rid>/native/` with a changed file, an extra file and a missing file, and each case makes the check step exit non-zero, naming the cause, which fails the publish job. One publish-mode case proves the inheritance: a forbidden property or environment variable from WB-024b makes `dotnet publish` fail, naming the cause. The refused properties and environment, the release exception and the check placement are inherited from WB-024b's build targets, which also run on publish
 - [ ] The app reports the tagged version
 - [ ] A session can start from each published output that was tested
 

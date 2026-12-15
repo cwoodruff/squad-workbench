@@ -32,7 +32,7 @@ internal static class ScenarioDriver
         var announcedNotPending = new List<string>();
 
         await using var session = await runtime.StartAsync(
-            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker },
+            new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker, Prompt = "p" },
             ct);
         var processIds = session.ProcessIds.ToArray();
 
@@ -82,7 +82,14 @@ internal static class ScenarioDriver
                     decisions.Dequeue();
                     deciding = true;
                     awaitingResolution = id;
-                    broker.Decide(id, next.Decision == HumanDecision.Allow ? ApprovalDecision.AllowOnce : ApprovalDecision.Deny);
+                    if (next.Decision == HumanDecision.Expire)
+                    {
+                        broker.Expire(id);
+                    }
+                    else
+                    {
+                        broker.Decide(id, next.Decision == HumanDecision.Allow ? ApprovalDecision.AllowOnce : ApprovalDecision.Deny);
+                    }
                 }
             }
 

@@ -1,0 +1,269 @@
+<Project>
+
+  <!--
+    Copilot runtime binary integrity (WB-024b, #132; ADR-0004 "Requirements for WB-024 and WB-090").
+
+    GitHub.Copilot.SDK 1.0.29's build targets place the bundled runtime (copilot-runtime 1.0.107)
+    under runtimes/<rid>/native/ in Workbench.Core and, through Microsoft.Agents.AI.GitHub.Copilot's
+    buildTransitive bridge, in every project that references Core. These targets:
+
+      1. refuse build inputs that change which runtime is downloaded or copied (requirement 3) and
+         CopilotCliBinaryPath from any source (requirement 4, strictest form: never accepted);
+      2. fill each project's obj/ runtime cache from a pre-fetched archive that matches its committed
+         SHA-256 (the binary source, WorkbenchCopilotRuntimeSource=Prefetched, the default), so the
+         SDK skips its own download; WorkbenchCopilotRuntimeSource=SdkDownload lets the SDK download
+         instead, through the same checks below;
+      3. check the files the SDK is about to copy against the committed per-RID manifest
+         (manifests/<rid>.txt), after
+         _DownloadCopilotCli and before _CopyCopilotCliToOutput and _RegisterCopilotCliForCopy
+         (requirements 1 and 5);
+      4. check the final runtimes/<rid>/native/ contents of every project's output against the same
+         manifest, separately from 3 (requirement 2).
+
+    Imported from the root Directory.Build.targets, which MSBuild imports after the NuGet package
+    targets, so the SDK's properties are visible here and these AfterTargets run after the SDK's.
+    Every property this file defines starts with WorkbenchCopilot or _WorkbenchCopilot; both
+    prefixes are refused in the environment and as global properties, except the source switch.
+  -->
+
+  <PropertyGroup>
+    <WorkbenchCopilotRuntimeSource Condition="'$(WorkbenchCopilotRuntimeSource)' == ''">Prefetched</WorkbenchCopilotRuntimeSource>
+    <_WorkbenchCopilotExpectedVersion>1.0.107</_WorkbenchCopilotExpectedVersion>
+    <_WorkbenchCopilotDirectory>$(MSBuildThisFileDirectory)</_WorkbenchCopilotDirectory>
+    <_WorkbenchCopilotRepositoryRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</_WorkbenchCopilotRepositoryRoot>
+    <_WorkbenchCopilotArchiveHashes>$(MSBuildThisFileDirectory)archives.sha256</_WorkbenchCopilotArchiveHashes>
+    <_WorkbenchCopilotManifestDirectory>$(MSBuildThisFileDirectory)manifests/</_WorkbenchCopilotManifestDirectory>
+    <_WorkbenchCopilotArchiveCache>$(_WorkbenchCopilotRepositoryRoot).cache/copilot-runtime/</_WorkbenchCopilotArchiveCache>
+    <!-- Fixed, never taken from a property a caller can set: the official release of the pinned version. -->
+    <_WorkbenchCopilotReleaseUrl>https://github.com/github/copilot-cli/releases/download/v$(_WorkbenchCopilotExpectedVersion)</_WorkbenchCopilotReleaseUrl>
+    <!-- The whole download, headers and body, must finish within this time (WBRT022). -->
+    <_WorkbenchCopilotDownloadTimeoutSeconds>600</_WorkbenchCopilotDownloadTimeoutSeconds>
+    <_WorkbenchCopilotTasks>$(MSBuildThisFileDirectory)CopilotRuntimeTasks.cs</_WorkbenchCopilotTasks>
+  </PropertyGroup>
+
+  <!-- Read by CopilotRuntimeGuard.targets (WBRT009). An item, because no caller can set one. -->
+  <ItemGroup>
+    <_WorkbenchCopilotRuntimeTargetsImported Include="$(MSBuildThisFileFullPath)" />
+  </ItemGroup>
+
+  <UsingTask TaskName="WorkbenchCheckCopilotBuildInputs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(_WorkbenchCopilotTasks)" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="WorkbenchFetchCopilotArchive" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(_WorkbenchCopilotTasks)" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="WorkbenchVerifyCopilotRuntime" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(_WorkbenchCopilotTasks)" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="WorkbenchWriteCopilotRuntimeManifest" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(_WorkbenchCopilotTasks)" /></Task>
+  </UsingTask>
+
+  <!--
+    Requirement 3 (and 4). Runs before the SDK's download target, whether or not that target runs, so a
+    refused input stops the build before anything is downloaded, extracted or copied.
+  -->
+  <Target Name="_WorkbenchCopilotCheckInputs" BeforeTargets="BeforeBuild;_DownloadCopilotCli">
+    <WorkbenchCheckCopilotBuildInputs
+      RefusedPrefixes="Copilot;_Copilot;_MicrosoftAgentsAICopilot;WorkbenchCopilot;_WorkbenchCopilot"
+      RefusedNames="ImportDirectoryBuildProps;DirectoryBuildPropsPath;ImportDirectoryBuildTargets;DirectoryBuildTargetsPath;_DirectoryBuildTargetsFile;_DirectoryBuildTargetsBasePath;CustomBeforeDirectoryBuildTargets;CustomAfterDirectoryBuildTargets;CustomAfterMicrosoftCSharpTargets;AfterMicrosoftNETSdkTargets"
+      RefusedEnvironmentNames="IntermediateOutputPath;BaseIntermediateOutputPath"
+      AllowedGlobalNames="WorkbenchCopilotRuntimeSource" />
+
+    <Error Code="WBRT004" Condition="'$(WorkbenchCopilotRuntimeSource)' != 'Prefetched' And '$(WorkbenchCopilotRuntimeSource)' != 'SdkDownload'"
+           Text="Copilot runtime check: WorkbenchCopilotRuntimeSource must be Prefetched or SdkDownload (WB-024b)." />
+    <Error Code="WBRT005" Condition="'$(CopilotCliVersion)' != '' And '$(CopilotCliVersion)' != '$(_WorkbenchCopilotExpectedVersion)'"
+           Text="Copilot runtime check: CopilotCliVersion is $(CopilotCliVersion), but this repository pins $(_WorkbenchCopilotExpectedVersion) (ADR-0004 requirement 3, WB-024b)." />
+    <Error Code="WBRT006" Condition="'$(CopilotCliBinaryPath)' != ''"
+           Text="Copilot runtime check: CopilotCliBinaryPath is set. No build of this repository accepts it: the pre-fetched archive fills the obj/ cache instead (ADR-0004 requirement 4, WB-024b)." />
+    <Error Code="WBRT007" Condition="'$(_CopilotCliBinaryPath)' != ''"
+           Text="Copilot runtime check: _CopilotCliBinaryPath is set before the SDK assigns it, so the SDK would copy that file as its runtime (ADR-0004 requirement 3, WB-024b)." />
+  </Target>
+
+  <!--
+    The guard import is required (WBRT019) in Workbench.Core and in every project that references it
+    directly, whichever folder the project is in: CopilotRuntimeGuard.targets adds the item checked
+    here. A project that reaches Core only through another project is checked after Build, in
+    _WorkbenchCopilotVerifyOutput, from its resolved references.
+  -->
+  <Target Name="_WorkbenchCopilotRequireGuard"
+          BeforeTargets="BeforeBuild;_DownloadCopilotCli;_CopyCopilotCliToOutput;_RegisterCopilotCliForCopy">
+    <PropertyGroup>
+      <_WorkbenchCopilotIsCoreOrDirectReference Condition="'$(MSBuildProjectName)' == 'Workbench.Core'">true</_WorkbenchCopilotIsCoreOrDirectReference>
+      <_WorkbenchCopilotIsCoreOrDirectReference Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Workbench.Core'))' != ''">true</_WorkbenchCopilotIsCoreOrDirectReference>
+    </PropertyGroup>
+    <Error Code="WBRT019" Condition="'$(_WorkbenchCopilotIsCoreOrDirectReference)' == 'true' And '@(_WorkbenchCopilotRuntimeGuardImported)' == ''"
+           Text="Copilot runtime check: $(MSBuildProjectName) is Workbench.Core or references it, but its project file does not import build/copilot-runtime/CopilotRuntimeGuard.targets. Add the import with no condition (ADR-0004, WB-024b)." />
+  </Target>
+
+  <!--
+    RID-specific build (WBRT031): a project that references Workbench.Core directly must import
+    build/copilot-runtime/RidSpecific.props, which sets the four supported RuntimeIdentifiers and a
+    RuntimeIdentifier, so the runtime-only folder holds. The item is checked, not the properties, as
+    for the guard import. A project that reaches Core through another project is checked in
+    _WorkbenchCopilotVerifyOutput.
+  -->
+  <Target Name="_WorkbenchCopilotRequireRid" BeforeTargets="BeforeBuild;_DownloadCopilotCli">
+    <Error Code="WBRT031" Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Workbench.Core'))' != '' And ('@(_WorkbenchCopilotRidSpecificImported)' == '' Or '$(RuntimeIdentifier)' == '')"
+           Text="Copilot runtime check: $(MSBuildProjectName) references Workbench.Core, but its project file does not import build/copilot-runtime/RidSpecific.props, or has no RuntimeIdentifier. Without one, other packages' native files share runtimes/&lt;rid&gt;/native/ with the runtime (ADR-0004 requirement 2, WB-024b)." />
+  </Target>
+
+  <!-- The cache paths, computed the way SDK 1.0.29's targets compute them (lines 96-101). -->
+  <Target Name="_WorkbenchCopilotCachePaths" Condition="'$(_CopilotPlatform)' != ''">
+    <PropertyGroup>
+      <_WorkbenchCopilotCacheDir>$(IntermediateOutputPath)copilot-cli\$(CopilotCliVersion)\$(_CopilotPlatform)</_WorkbenchCopilotCacheDir>
+      <_WorkbenchCopilotPrebuildDir>$(_WorkbenchCopilotCacheDir)\prebuilds\$(_CopilotPlatform)</_WorkbenchCopilotPrebuildDir>
+      <_WorkbenchCopilotWrapperPath>$(_WorkbenchCopilotPrebuildDir)\$(_CopilotRuntimeWrapper)</_WorkbenchCopilotWrapperPath>
+      <_WorkbenchCopilotRuntimeNodePath>$(_WorkbenchCopilotPrebuildDir)\runtime.node</_WorkbenchCopilotRuntimeNodePath>
+      <_WorkbenchCopilotCompleteMarker>$(_WorkbenchCopilotCacheDir)\.copilot-runtime-complete</_WorkbenchCopilotCompleteMarker>
+      <_WorkbenchCopilotArchiveName>github-copilot-$(_WorkbenchCopilotExpectedVersion)-$(_CopilotPlatform).tgz</_WorkbenchCopilotArchiveName>
+      <_WorkbenchCopilotManifest>$(_WorkbenchCopilotManifestDirectory)$(_CopilotRid).txt</_WorkbenchCopilotManifest>
+    </PropertyGroup>
+  </Target>
+
+  <!--
+    Binary source "Prefetched" (the default, and the release path of requirement 4): the archive is
+    fetched once into .cache/copilot-runtime/ and must match build/copilot-runtime/archives.sha256.
+    An incomplete project cache is emptied and extracted from it, and the completion marker written,
+    so the SDK's _DownloadCopilotCli finds a complete cache and downloads nothing. A complete cache is
+    left alone: the check before copy decides whether its contents are acceptable.
+  -->
+  <Target Name="_WorkbenchCopilotFillCache"
+          BeforeTargets="_DownloadCopilotCli"
+          DependsOnTargets="_WorkbenchCopilotCheckInputs;_WorkbenchCopilotCachePaths"
+          Condition="'$(WorkbenchCopilotRuntimeSource)' == 'Prefetched' And '$(TargetFramework)' != '' And '$(_CopilotPlatform)' != ''">
+    <PropertyGroup>
+      <_WorkbenchCopilotCacheComplete Condition="Exists('$(_WorkbenchCopilotWrapperPath)') And Exists('$(_WorkbenchCopilotRuntimeNodePath)') And Exists('$(_WorkbenchCopilotCompleteMarker)')">true</_WorkbenchCopilotCacheComplete>
+    </PropertyGroup>
+
+    <ReadLinesFromFile File="$(_WorkbenchCopilotArchiveHashes)" Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'">
+      <Output TaskParameter="Lines" ItemName="_WorkbenchCopilotArchiveHashLine" />
+    </ReadLinesFromFile>
+    <ItemGroup Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'">
+      <_WorkbenchCopilotArchiveHashMatch Include="@(_WorkbenchCopilotArchiveHashLine)"
+                                         Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '^[0-9a-f]{64}  $([System.Text.RegularExpressions.Regex]::Escape('$(_WorkbenchCopilotArchiveName)'))$'))" />
+    </ItemGroup>
+    <Error Code="WBRT023" Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true' And '@(_WorkbenchCopilotArchiveHashMatch->Count())' != '1'"
+           Text="Copilot runtime check: build/copilot-runtime/archives.sha256 must hold exactly one hash for $(_WorkbenchCopilotArchiveName) (WB-024b)." />
+    <PropertyGroup Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'">
+      <_WorkbenchCopilotArchiveHashLineValue>@(_WorkbenchCopilotArchiveHashMatch)</_WorkbenchCopilotArchiveHashLineValue>
+      <_WorkbenchCopilotArchiveExpectedHash>$(_WorkbenchCopilotArchiveHashLineValue.Substring(0, 64))</_WorkbenchCopilotArchiveExpectedHash>
+      <_WorkbenchCopilotArchivePath>$(_WorkbenchCopilotArchiveCache)$(_WorkbenchCopilotArchiveName)</_WorkbenchCopilotArchivePath>
+      <_WorkbenchCopilotTar Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(SystemRoot)\System32\tar.exe</_WorkbenchCopilotTar>
+      <_WorkbenchCopilotTar Condition="'$(_WorkbenchCopilotTar)' == ''">tar</_WorkbenchCopilotTar>
+    </PropertyGroup>
+
+    <WorkbenchFetchCopilotArchive Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'"
+                                  Url="$(_WorkbenchCopilotReleaseUrl)/$(_WorkbenchCopilotArchiveName)"
+                                  ArchivePath="$(_WorkbenchCopilotArchivePath)"
+                                  ExpectedSha256="$(_WorkbenchCopilotArchiveExpectedHash)"
+                                  TimeoutSeconds="$(_WorkbenchCopilotDownloadTimeoutSeconds)" />
+    <RemoveDir Directories="$(_WorkbenchCopilotCacheDir)" Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'" />
+    <MakeDir Directories="$(_WorkbenchCopilotCacheDir)" Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'" />
+    <Exec Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'"
+          Command="&quot;$(_WorkbenchCopilotTar)&quot; -xzf &quot;$(_WorkbenchCopilotArchivePath)&quot; --strip-components=1 -C &quot;$(_WorkbenchCopilotCacheDir)&quot;" />
+    <WriteLinesToFile Condition="'$(_WorkbenchCopilotCacheComplete)' != 'true'"
+                      File="$(_WorkbenchCopilotCompleteMarker)" Lines="$(_WorkbenchCopilotExpectedVersion)" Overwrite="true" />
+  </Target>
+
+  <!--
+    The files the SDK copies into runtimes/<rid>/native/, collected with the include and exclude
+    lists of SDK 1.0.29's _CopyCopilotCliToOutput (lines 201-205, 211-212). If a later SDK copies
+    something this list misses, the output check still sees it.
+  -->
+  <Target Name="_WorkbenchCopilotCollectCacheFiles" DependsOnTargets="_WorkbenchCopilotCachePaths" Condition="'$(_CopilotPlatform)' != ''">
+    <ItemGroup>
+      <_WorkbenchCopilotCacheFile Remove="@(_WorkbenchCopilotCacheFile)" />
+      <_WorkbenchCopilotAssetListEntry Remove="@(_WorkbenchCopilotAssetListEntry)" />
+      <_WorkbenchCopilotRootAsset Remove="@(_WorkbenchCopilotRootAsset)" />
+      <_WorkbenchCopilotPrebuildAsset Remove="@(_WorkbenchCopilotPrebuildAsset)" />
+    </ItemGroup>
+    <ItemGroup Condition="Exists('$(_WorkbenchCopilotWrapperPath)') And Exists('$(_WorkbenchCopilotRuntimeNodePath)')">
+      <_WorkbenchCopilotRootAsset Include="$(_WorkbenchCopilotCacheDir)\**\*"
+                                  Exclude="$(_WorkbenchCopilotCacheDir)\.copilot-runtime-complete;$(_WorkbenchCopilotCacheDir)\app.js;$(_WorkbenchCopilotCacheDir)\assets\**\*;$(_WorkbenchCopilotCacheDir)\changelog.json;$(_WorkbenchCopilotCacheDir)\cli-main.js;$(_WorkbenchCopilotCacheDir)\copilot;$(_WorkbenchCopilotCacheDir)\copilot.exe;$(_WorkbenchCopilotCacheDir)\copilot.tgz;$(_WorkbenchCopilotCacheDir)\foundry-local-sdk\**\*;$(_WorkbenchCopilotCacheDir)\index.js;$(_WorkbenchCopilotCacheDir)\LICENSE.md;$(_WorkbenchCopilotCacheDir)\napi-oop-runtime\**\*;$(_WorkbenchCopilotCacheDir)\npm-loader.js;$(_WorkbenchCopilotCacheDir)\package.json;$(_WorkbenchCopilotCacheDir)\prebuilds\**\*;$(_WorkbenchCopilotCacheDir)\pvrecorder\**\*;$(_WorkbenchCopilotCacheDir)\queries\**\*;$(_WorkbenchCopilotCacheDir)\README.md;$(_WorkbenchCopilotCacheDir)\sea-loader.js;$(_WorkbenchCopilotCacheDir)\SHA256SUMS.txt;$(_WorkbenchCopilotCacheDir)\tree-sitter*.wasm;$(_WorkbenchCopilotCacheDir)\voice-*.js;$(_WorkbenchCopilotCacheDir)\webview\**\*" />
+      <_WorkbenchCopilotPrebuildAsset Include="$(_WorkbenchCopilotPrebuildDir)\**\*"
+                                      Exclude="$(_WorkbenchCopilotPrebuildDir)\cli-native.node;$(_WorkbenchCopilotPrebuildDir)\mediaremote-adapter\**\*;$(_WorkbenchCopilotPrebuildDir)\copilot-runtime-bin*" />
+    </ItemGroup>
+    <ItemGroup>
+      <!-- Copy order of the SDK: the entry point, the runtime library, root assets, prebuild assets. -->
+      <_WorkbenchCopilotCacheFile Include="$(_WorkbenchCopilotWrapperPath)" TargetPath="$(_CopilotBinary)" />
+      <_WorkbenchCopilotCacheFile Include="$(_WorkbenchCopilotRuntimeNodePath)" TargetPath="$(_CopilotRuntimeLib)" Condition="Exists('$(_WorkbenchCopilotRuntimeNodePath)')" />
+      <_WorkbenchCopilotCacheFile Include="@(_WorkbenchCopilotRootAsset)" TargetPath="%(RecursiveDir)%(Filename)%(Extension)" />
+      <_WorkbenchCopilotCacheFile Include="@(_WorkbenchCopilotPrebuildAsset)" TargetPath="%(RecursiveDir)%(Filename)%(Extension)" />
+      <_WorkbenchCopilotAssetListEntry Include="@(_WorkbenchCopilotRootAsset->'%(RecursiveDir)%(Filename)%(Extension)');@(_WorkbenchCopilotPrebuildAsset->'%(RecursiveDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    Check 1 (requirements 1 and 5): the files the SDK is about to copy. DependsOnTargets runs it after
+    _DownloadCopilotCli; BeforeTargets runs it before both copy targets even when the SDK skips them,
+    so a build that would copy nothing (CopilotSkipCliDownload, from any source) fails here.
+  -->
+  <Target Name="_WorkbenchCopilotVerifyBeforeCopy"
+          BeforeTargets="_CopyCopilotCliToOutput;_RegisterCopilotCliForCopy"
+          DependsOnTargets="_WorkbenchCopilotCheckInputs;_DownloadCopilotCli;_WorkbenchCopilotCollectCacheFiles"
+          Condition="'$(TargetFramework)' != '' And '$(_CopilotPlatform)' != ''">
+    <Error Code="WBRT016" Condition="'$(CopilotSkipCliDownload)' == 'true'"
+           Text="Copilot runtime check: CopilotSkipCliDownload is true, so the SDK would copy no runtime into the output (ADR-0004 requirement 1, WB-024b)." />
+    <Error Code="WBRT008" Condition="'$(_CopilotCacheDir)' != '' And '$(_CopilotCacheDir)' != '$(_WorkbenchCopilotCacheDir)'"
+           Text="Copilot runtime check: the SDK's cache directory is not the one this repository computes (WB-024b)." />
+    <Error Code="WBRT007" Condition="'$(_CopilotCliBinaryPath)' != '' And '$(_CopilotCliBinaryPath)' != '$(_WorkbenchCopilotWrapperPath)'"
+           Text="Copilot runtime check: the SDK would copy a runtime entry point other than the one in its verified cache (ADR-0004 requirement 3, WB-024b)." />
+    <WorkbenchVerifyCopilotRuntime Mode="cache"
+                                   Manifest="$(_WorkbenchCopilotManifest)"
+                                   Location="$(MSBuildProjectName) $(_WorkbenchCopilotCacheDir)"
+                                   Files="@(_WorkbenchCopilotCacheFile)" />
+  </Target>
+
+  <!--
+    Check 2 (requirement 2): the final runtimes/<rid>/native/ contents of this project's output,
+    including files that reached it from Core through PreserveNewest content items. Runs after Build,
+    and after the SDK's _CopyCopilotCliToOutput, which is declared before this file is imported.
+  -->
+  <Target Name="_WorkbenchCopilotVerifyOutput" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
+    <PropertyGroup>
+      <_WorkbenchCopilotOutputRid>$(_CopilotRid)</_WorkbenchCopilotOutputRid>
+      <_WorkbenchCopilotOutputRid Condition="'$(_WorkbenchCopilotOutputRid)' == ''">$(RuntimeIdentifier)</_WorkbenchCopilotOutputRid>
+      <_WorkbenchCopilotOutputRid Condition="'$(_WorkbenchCopilotOutputRid)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</_WorkbenchCopilotOutputRid>
+      <_WorkbenchCopilotOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)', 'runtimes', '$(_WorkbenchCopilotOutputRid)', 'native'))</_WorkbenchCopilotOutputDir>
+      <!--
+        Workbench.Core, or a project whose resolved references (direct or transitive) include it,
+        must always have the runtime in its output (requirement 1), even when the SDK's build
+        targets were never imported (ExcludeRestorePackageImports, ImportProjectExtensionTargets or
+        an empty NuGetPackageRoot leave _CopilotPlatform empty): a missing folder fails (WBRT014).
+      -->
+      <_WorkbenchCopilotReferencesCore Condition="'$(MSBuildProjectName)' == 'Workbench.Core'">true</_WorkbenchCopilotReferencesCore>
+      <_WorkbenchCopilotReferencesCore Condition="'@(ReferencePath->WithMetadataValue('Filename', 'Workbench.Core'))' != ''">true</_WorkbenchCopilotReferencesCore>
+      <_WorkbenchCopilotReferencesCore Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Workbench.Core'))' != ''">true</_WorkbenchCopilotReferencesCore>
+      <_WorkbenchCopilotExpectRuntime Condition="'$(_WorkbenchCopilotReferencesCore)' == 'true' Or '$(_CopilotPlatform)' != '' Or Exists('$(_WorkbenchCopilotOutputDir)')">true</_WorkbenchCopilotExpectRuntime>
+    </PropertyGroup>
+    <Error Code="WBRT019" Condition="'$(_WorkbenchCopilotReferencesCore)' == 'true' And '@(_WorkbenchCopilotRuntimeGuardImported)' == ''"
+           Text="Copilot runtime check: $(MSBuildProjectName) references Workbench.Core, but its project file does not import build/copilot-runtime/CopilotRuntimeGuard.targets. Add the import with no condition (ADR-0004, WB-024b)." />
+    <!-- The same RID check as _WorkbenchCopilotRequireRid, for projects that reach Core through another project. -->
+    <Error Code="WBRT031" Condition="'$(_WorkbenchCopilotReferencesCore)' == 'true' And '$(MSBuildProjectName)' != 'Workbench.Core' And ('@(_WorkbenchCopilotRidSpecificImported)' == '' Or '$(RuntimeIdentifier)' == '')"
+           Text="Copilot runtime check: $(MSBuildProjectName) references Workbench.Core, but its project file does not import build/copilot-runtime/RidSpecific.props, or has no RuntimeIdentifier. Without one, other packages' native files share runtimes/&lt;rid&gt;/native/ with the runtime (ADR-0004 requirement 2, WB-024b)." />
+    <WorkbenchVerifyCopilotRuntime Condition="'$(_WorkbenchCopilotExpectRuntime)' == 'true'"
+                                   Mode="output"
+                                   Manifest="$(_WorkbenchCopilotManifestDirectory)$(_WorkbenchCopilotOutputRid).txt"
+                                   Location="$(MSBuildProjectName) $(_WorkbenchCopilotOutputDir)"
+                                   OutputDirectory="$(_WorkbenchCopilotOutputDir)" />
+  </Target>
+
+  <!--
+    Maintenance only: writes build/copilot-runtime/manifests/<rid>.txt from a cache filled from the
+    verified archive. Run it by hand when the pinned runtime changes, for each RID, for example
+      dotnet msbuild src/Workbench.Core -t:WorkbenchWriteCopilotRuntimeManifest -p:Configuration=Release -p:RuntimeIdentifier=win-x64
+    and review the diff. CI then proves each manifest against the SDK's real copy on its own system.
+  -->
+  <Target Name="WorkbenchWriteCopilotRuntimeManifest"
+          DependsOnTargets="_WorkbenchCopilotCheckInputs;_WorkbenchCopilotFillCache;_WorkbenchCopilotCollectCacheFiles">
+    <Error Code="WBRT030" Condition="'$(WorkbenchCopilotRuntimeSource)' != 'Prefetched' Or '$(_CopilotPlatform)' == ''"
+           Text="WorkbenchWriteCopilotRuntimeManifest needs the Prefetched source and a supported runtime identifier." />
+    <WorkbenchWriteCopilotRuntimeManifest
+      Manifest="$(_WorkbenchCopilotManifest)"
+      Files="@(_WorkbenchCopilotCacheFile)"
+      AssetListEntries="@(_WorkbenchCopilotAssetListEntry)"
+      Header="Copilot runtime $(_WorkbenchCopilotExpectedVersion) for $(_CopilotRid) ($(_WorkbenchCopilotArchiveName)), SDK GitHub.Copilot.SDK 1.0.29 build targets (WB-024b).|Every file the SDK places under runtimes/$(_CopilotRid)/native/: algorithm, SHA-256, path. Generated by WorkbenchWriteCopilotRuntimeManifest; do not edit by hand.|sha256-sorted-lines hashes the file's distinct lines, sorted, with / separators, because the SDK writes them in file-system order and sometimes twice." />
+  </Target>
+
+</Project>

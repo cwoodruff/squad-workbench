@@ -1,0 +1,65 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Workbench.App.ViewModels"
+             x:Class="Workbench.App.Views.SessionsView"
+             x:DataType="vm:SessionsViewModel">
+  <UserControl.Resources>
+    <!--
+      One row per session. A Button, so every row is reached with Tab and opened with Enter or
+      Space, and a screen reader announces the row's AccessibleName.
+    -->
+    <DataTemplate x:Key="SessionRow" x:DataType="vm:SessionRowViewModel">
+      <Button Command="{Binding OpenCommand}"
+              HorizontalAlignment="Stretch"
+              HorizontalContentAlignment="Stretch"
+              Margin="0,0,0,4"
+              AutomationProperties.Name="{Binding AccessibleName}"
+              ToolTip.Tip="{Binding Folder}">
+        <Grid ColumnDefinitions="160,*,Auto,70" ColumnSpacing="12">
+          <TextBlock Grid.Column="0" Text="{Binding Project}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Grid.Column="1" Text="{Binding PromptSummary}" TextTrimming="CharacterEllipsis" />
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="{Binding StatusText}" />
+            <TextBlock Text="{Binding WaitingText}" FontStyle="Italic" IsVisible="{Binding WaitingText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+          <TextBlock Grid.Column="3" Text="{Binding Elapsed}" HorizontalAlignment="Right" />
+        </Grid>
+      </Button>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <ScrollViewer>
+    <StackPanel Spacing="12">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding Title}"
+                   FontSize="24"
+                   FontWeight="SemiBold"
+                   AutomationProperties.HeadingLevel="1" />
+        <Button x:Name="NewSessionButton"
+                Grid.Column="1"
+                Content="New session"
+                Command="{Binding NewSessionCommand}"
+                AutomationProperties.Name="New session" />
+      </Grid>
+      <TextBlock x:Name="EmptyState"
+                 Text="{Binding EmptyText}"
+                 IsVisible="{Binding IsEmpty}"
+                 TextWrapping="Wrap" />
+
+      <StackPanel x:Name="NeedsYouSection" Spacing="4" IsVisible="{Binding HasNeedsYou}">
+        <TextBlock Text="{Binding NeedsYouHeading}" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+        <ItemsControl x:Name="NeedsYouList" ItemsSource="{Binding NeedsYou}" ItemTemplate="{StaticResource SessionRow}" />
+      </StackPanel>
+
+      <StackPanel x:Name="RunningSection" Spacing="4" IsVisible="{Binding HasRunning}">
+        <TextBlock Text="{Binding RunningHeading}" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+        <ItemsControl x:Name="RunningList" ItemsSource="{Binding Running}" ItemTemplate="{StaticResource SessionRow}" />
+      </StackPanel>
+
+      <StackPanel x:Name="FinishedSection" Spacing="4" IsVisible="{Binding HasFinished}">
+        <TextBlock Text="{Binding FinishedHeading}" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+        <ItemsControl x:Name="FinishedList" ItemsSource="{Binding Finished}" ItemTemplate="{StaticResource SessionRow}" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

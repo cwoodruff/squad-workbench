@@ -5,7 +5,9 @@
 # Prints one line per check and exits 1 if anything is missing, naming each
 # missing item at the end. It never prints tokens, account details or the
 # environment (NFR-10): it reads exit codes, version strings and whether
-# variables are set, nothing else.
+# variables are set, nothing else. The one exception: when no SDK matches
+# global.json it prints the path of the dotnet it ran and DOTNET_ROOT, so
+# you can see which .NET install was asked.
 #
 # Usage: sh scripts/check-prerequisites.sh
 
@@ -56,11 +58,21 @@ if has dotnet; then
     PINNED=$(grep -Eo '"version"[^"]*"[^"]+"' "$REPO_ROOT/global.json" 2>/dev/null | semver)
     if SDK=$(cd "$REPO_ROOT" && dotnet --version 2>/dev/null) && [ -n "$SDK" ]; then
         case "$SDK" in
-            10.0.*) ok ".NET SDK $SDK (global.json asks for ${PINNED:-10.0.x} or a later 10.0 feature band)" ;;
+            10.0.*) ok ".NET SDK $SDK (global.json pins ${PINNED:-10.0.x})" ;;
             *) fail ".NET SDK $SDK selected, but the repo needs 10.0 (global.json: ${PINNED:-unknown})" ".NET 10 SDK ${PINNED:-}" ;;
         esac
     else
         fail ".NET SDK: dotnet is installed but no SDK matches global.json (${PINNED:-unknown}); run 'dotnet --list-sdks'" ".NET 10 SDK ${PINNED:-}"
+        # Say which install was asked: dotnet sees only the SDKs in its own
+        # folder. DOTNET_ROOT does not change that; it sets the runtime the
+        # test host uses, so it should name the same folder.
+        printf '            dotnet used: %s\n' "$(command -v dotnet)"
+        if [ -n "${DOTNET_ROOT:-}" ]; then
+            printf '            DOTNET_ROOT: %s\n' "$DOTNET_ROOT"
+        else
+            printf '            DOTNET_ROOT: not set\n'
+        fi
+        printf '            See "If you have more than one .NET install" in docs/dev/setup.md.\n'
     fi
 else
     fail ".NET SDK: dotnet not found on PATH" ".NET 10 SDK"

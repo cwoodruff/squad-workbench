@@ -5,7 +5,21 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Workbench.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Workbench.Core\Workbench.Core.csproj" />
   </ItemGroup>
+
+  <!-- RID-specific build, so runtimes/<rid>/native/ holds only the Copilot runtime (WB-024b, ADR-0004). -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/RidSpecific.props" />
+
+  <!--
+    Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,
+    so no environment variable or global property can remove it. Every project file outside spikes/
+    must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />
 
 </Project>

@@ -180,6 +180,9 @@ internal enum HumanDecision
 {
     Deny,
     Allow,
+
+    /// <summary>Not a human decision: the request expires, as the deny-after timeout would.</summary>
+    Expire,
 }
 
 /// <summary>What a run of a scenario with its <see cref="ScenarioRun"/> must produce.</summary>

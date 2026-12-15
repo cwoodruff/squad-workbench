@@ -15,7 +15,7 @@ public sealed class FakeSessionRuntimeTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static SessionStartRequest Request(IApprovalBroker broker) =>
-        new() { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker };
+        new() { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = broker, Prompt = "p" };
 
     /// <summary>
     /// Acceptance criterion 1: a full session with an approval, using only the fake runtime. The
@@ -92,12 +92,77 @@ public sealed class FakeSessionRuntimeTests
     }
 
     /// <summary>
-    /// Fail closed: whatever the broker does wrong, the runtime is told deny, and the event
-    /// sequence still keeps the contract. A broker that throws from <c>RequestAsync</c> never gets
-    /// the request announced; the others are announced and resolved as Denied.
+    /// WB-012b: <see cref="PermissionResolved.Outcome"/> is the <see cref="ApprovalResolution.State"/>
+    /// the broker returned, for each of the four outcomes, so an expired request is told from a
+    /// denied one. Only Allowed reaches the runtime as allow.
     /// </summary>
     [Theory]
+    [InlineData(ApprovalState.Allowed)]
+    [InlineData(ApprovalState.Denied)]
+    [InlineData(ApprovalState.Expired)]
+    [InlineData(ApprovalState.Cancelled)]
+    public async Task PermissionResolvedReportsTheStateOfTheBrokersResolution(ApprovalState expected)
+    {
+        var inner = new FakeApprovalBroker();
+        var broker = new RecordingBroker(inner);
+        var time = new ManualTimeProvider();
+        await using var session = await new FakeSessionRuntime(ScenarioCatalog.Load("one-approval"), time).StartAsync(Request(broker), Ct);
+        using var stopClock = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var advancing = KeepAdvancingAsync(time, stopClock.Token);
+        var events = new List<RuntimeEvent>();
+
+        await foreach (var runtimeEvent in session.Events.WithCancellation(Ct))
+        {
+            events.Add(runtimeEvent);
+            if (runtimeEvent is not PermissionRequested requested)
+            {
+                continue;
+            }
+
+            switch (expected)
+            {
+                case ApprovalState.Allowed:
+                    inner.Decide(requested.ApprovalId, ApprovalDecision.AllowOnce);
+                    break;
+                case ApprovalState.Denied:
+                    inner.Decide(requested.ApprovalId, ApprovalDecision.Deny);
+                    break;
+                case ApprovalState.Expired:
+                    inner.Expire(requested.ApprovalId);
+                    break;
+                default:
+                    await session.StopAsync(Ct);
+                    break;
+            }
+        }
+
+        await stopClock.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => advancing);
+
+        RuntimeEventAssert.FollowsContract(events);
+        var resolved = Assert.Single(events.OfType<PermissionResolved>());
+        var resolution = await broker.Resolutions[resolved.ApprovalId];
+        Assert.Equal(expected, resolution.State);
+        Assert.Equal(resolution.State, resolved.Outcome);
+        Assert.Equal(resolution.State, inner.StateOf(resolved.ApprovalId));
+        Assert.Same(
+            expected == ApprovalState.Allowed ? ApprovalDecision.AllowOnce : ApprovalDecision.Deny,
+            session.ReturnedDecisions["p1"]);
+    }
+
+    /// <summary>
+    /// Fail closed: whatever the broker does wrong, the runtime is told deny, and the event
+    /// sequence still keeps the contract. A broker that throws from <c>RequestAsync</c> never gets
+    /// the request announced; the others are announced and resolved as Denied. A resolution that
+    /// is not a valid pair is a fault too: a state of Allowed never allows without
+    /// <c>AllowOnce</c>, and <c>AllowOnce</c> never allows without the Allowed state.
+    /// </summary>
+    [Theory]
+    [InlineData(BrokerFault.ReturnsNullResolution, "PermissionResolved:Denied")]
     [InlineData(BrokerFault.ReturnsNullDecision, "PermissionResolved:Denied")]
+    [InlineData(BrokerFault.ReturnsAllowedStateWithDeny, "PermissionResolved:Denied")]
+    [InlineData(BrokerFault.ReturnsAllowOnceWithDeniedState, "PermissionResolved:Denied")]
+    [InlineData(BrokerFault.ReturnsAllowOnceWithPendingState, "PermissionResolved:Denied")]
     [InlineData(BrokerFault.ReturnsNullTask, "PermissionResolved:Denied")]
     [InlineData(BrokerFault.Faults, "PermissionResolved:Denied")]
     [InlineData(BrokerFault.Cancels, "PermissionResolved:Denied")]
@@ -349,7 +414,7 @@ public sealed class FakeSessionRuntimeTests
         var broker = new FakeApprovalBroker();
 
         await Assert.ThrowsAsync<ArgumentException>(() => runtime.StartAsync(
-            new SessionStartRequest { WorkingDirectory = "relative/dir", ApprovalBroker = broker }, Ct));
+            new SessionStartRequest { WorkingDirectory = "relative/dir", ApprovalBroker = broker, Prompt = "p" }, Ct));
         await Assert.ThrowsAsync<NotSupportedException>(() => runtime.StartAsync(Request(broker) with { Model = "gpt-x" }, Ct));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runtime.StartAsync(Request(broker), new CancellationToken(canceled: true)));
         Assert.False(runtime.Capabilities.ModelSelection);
@@ -408,11 +473,32 @@ public sealed class FakeSessionRuntimeTests
 
     public enum BrokerFault
     {
+        ReturnsNullResolution,
         ReturnsNullDecision,
+        ReturnsAllowedStateWithDeny,
+        ReturnsAllowOnceWithDeniedState,
+        ReturnsAllowOnceWithPendingState,
         ReturnsNullTask,
         Faults,
         Cancels,
         Throws,
+    }
+
+    /// <summary>Passes every call to a <see cref="FakeApprovalBroker"/> and keeps each request's task.</summary>
+    private sealed class RecordingBroker(FakeApprovalBroker inner) : IApprovalBroker
+    {
+        public System.Collections.Concurrent.ConcurrentDictionary<ApprovalId, Task<ApprovalResolution>> Resolutions { get; } = new();
+
+        public IReadOnlyList<ApprovalRequest> Pending => inner.Pending;
+
+        public Task<ApprovalResolution> RequestAsync(ApprovalRequest request, CancellationToken ct)
+        {
+            var task = inner.RequestAsync(request, ct);
+            Resolutions[request.Id] = task;
+            return task;
+        }
+
+        public void Decide(ApprovalId id, ApprovalDecision decision) => inner.Decide(id, decision);
     }
 
     /// <summary>A broker that breaks its contract in one way, to show the fake still fails closed.</summary>
@@ -420,12 +506,16 @@ public sealed class FakeSessionRuntimeTests
     {
         public IReadOnlyList<ApprovalRequest> Pending => [];
 
-        public Task<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct) => fault switch
+        public Task<ApprovalResolution> RequestAsync(ApprovalRequest request, CancellationToken ct) => fault switch
         {
-            BrokerFault.ReturnsNullDecision => Task.FromResult<ApprovalDecision>(null!),
+            BrokerFault.ReturnsNullResolution => Task.FromResult<ApprovalResolution>(null!),
+            BrokerFault.ReturnsNullDecision => Task.FromResult(new ApprovalResolution(null!, ApprovalState.Allowed)),
+            BrokerFault.ReturnsAllowedStateWithDeny => Task.FromResult(new ApprovalResolution(ApprovalDecision.Deny, ApprovalState.Allowed)),
+            BrokerFault.ReturnsAllowOnceWithDeniedState => Task.FromResult(new ApprovalResolution(ApprovalDecision.AllowOnce, ApprovalState.Denied)),
+            BrokerFault.ReturnsAllowOnceWithPendingState => Task.FromResult(new ApprovalResolution(ApprovalDecision.AllowOnce, ApprovalState.Pending)),
             BrokerFault.ReturnsNullTask => null!,
-            BrokerFault.Faults => Task.FromException<ApprovalDecision>(new InvalidOperationException("broker fault")),
-            BrokerFault.Cancels => Task.FromCanceled<ApprovalDecision>(new CancellationToken(canceled: true)),
+            BrokerFault.Faults => Task.FromException<ApprovalResolution>(new InvalidOperationException("broker fault")),
+            BrokerFault.Cancels => Task.FromCanceled<ApprovalResolution>(new CancellationToken(canceled: true)),
             _ => throw new InvalidOperationException("broker fault"),
         };
 

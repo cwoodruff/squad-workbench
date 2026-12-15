@@ -41,7 +41,7 @@ public sealed partial class ProjectDependencyTests
     private const string AdapterNamespace = "Workbench.Core.Runtime.Copilot";
 
     /// <summary>Package, assembly and namespace prefixes of the agent runtime SDKs (ADR-0004).</summary>
-    private static readonly string[] SdkPrefixes = ["GitHub.Copilot", "Squad.Agents"];
+    private static readonly string[] SdkPrefixes = ["GitHub.Copilot", "Squad.Agents", "Microsoft.Agents", "Microsoft.Extensions.AI"];
 
     private static readonly string[] MsBuildExtensions = [".csproj", ".props", ".targets", ".proj", ".vbproj", ".fsproj"];
 
@@ -215,6 +215,9 @@ public sealed partial class ProjectDependencyTests
     [InlineData("using Sdk = GitHub.Copilot.SDK;")]
     [InlineData("var client = new global::GitHub.Copilot.SDK.CopilotClient();")]
     [InlineData("var agent = new Squad.Agents.AI.SquadAgent();")]
+    [InlineData("using Microsoft.Agents.AI;")]
+    [InlineData("using Microsoft.Extensions.AI;")]
+    [InlineData("using Microsoft.Extensions.AI.Abstractions;")]
     [InlineData("var client = new GitHub . Copilot . SDK.CopilotClient();")]
     [InlineData("var client = new GitHub\n    .Copilot.SDK.CopilotClient();")]
     public void SourceRegexFlagsSdkNamespaceReferences(string source)
@@ -226,6 +229,7 @@ public sealed partial class ProjectDependencyTests
     [InlineData("using GitHub.Octokit;")]
     [InlineData("var copilot = \"GitHubCopilot\";")]
     [InlineData("namespace Workbench.Core.Runtime;")]
+    [InlineData("using Microsoft.Extensions.Logging;")]
     public void SourceRegexIgnoresOtherNames(string source)
     {
         Assert.DoesNotMatch(SdkNamespaceReference(), source);
@@ -889,7 +893,7 @@ public sealed partial class ProjectDependencyTests
     };
 
     /// <summary>An SDK namespace, allowing whitespace around the dot as C# does.</summary>
-    [GeneratedRegex(@"\bGitHub\s*\.\s*Copilot\b|\bSquad\s*\.\s*Agents\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bGitHub\s*\.\s*Copilot\b|\bSquad\s*\.\s*Agents\b|\bMicrosoft\s*\.\s*Agents\b|\bMicrosoft\s*\.\s*Extensions\s*\.\s*AI", RegexOptions.CultureInvariant)]
     private static partial Regex SdkNamespaceReference();
 
     [GeneratedRegex(@"^\s*namespace\s+(?<name>[\w.]+)", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
@@ -918,6 +922,8 @@ public sealed partial class ProjectDependencyTests
         public abstract IAsyncEnumerable<RuntimeEvent> Events { get; }
 
         public abstract IReadOnlyCollection<int> ProcessIds { get; }
+
+        public abstract AgentResolution Agent { get; }
 
         public abstract Task SendAsync(string input, CancellationToken ct);
 

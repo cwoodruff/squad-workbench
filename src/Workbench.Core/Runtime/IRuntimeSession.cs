@@ -19,9 +19,10 @@ namespace Workbench.Core.Runtime;
 /// <see cref="Approvals.IApprovalBroker.RequestAsync"/>, which registers the request in
 /// <see cref="Approvals.IApprovalBroker.Pending"/> before it returns its task (a request whose
 /// kind is always denied is never registered; its task is already complete with
-/// <see cref="Approvals.ApprovalDecision.Deny"/>); then yields <see cref="PermissionRequested"/>;
-/// then awaits the task; then yields <see cref="PermissionResolved"/>; then returns the decision
-/// to the runtime. So a <see cref="PermissionRequested"/> consumer always finds the request in
+/// <see cref="Approvals.ApprovalResolution.Denied"/>); then yields <see cref="PermissionRequested"/>;
+/// then awaits the task; then yields <see cref="PermissionResolved"/>, whose outcome is the
+/// resolution's <see cref="Approvals.ApprovalResolution.State"/>; then returns the decision to
+/// the runtime. So a <see cref="PermissionRequested"/> consumer always finds the request in
 /// <see cref="Approvals.IApprovalBroker.Pending"/> unless it has already been resolved.
 /// </description></item>
 /// <item><description>
@@ -99,4 +100,11 @@ public interface IRuntimeSession : IAsyncDisposable
     /// empty collection then means "unknown", not "no processes" (ADR-0004).
     /// </summary>
     public IReadOnlyCollection<int> ProcessIds { get; }
+
+    /// <summary>
+    /// The agent the runtime reported it is using, next to the one that was requested (WB-024).
+    /// When the requested agent was not available, <see cref="AgentResolution.FellBack"/> is true
+    /// and the caller says so. Never guessed: with no request, Requested is null.
+    /// </summary>
+    public AgentResolution Agent { get; }
 }

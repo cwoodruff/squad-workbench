@@ -8,6 +8,28 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Avalonia.Headless" />
+    <!-- The container, to test the settings registrations as an app resolves them (WB-020). -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+
+  <!--
+    The build this assembly is for, read by BuildLayout (WB-024b). The output folder is
+    bin/<Configuration>/<tfm>/<rid>, so the tests cannot derive these from their own path.
+  -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Workbench.BuildConfiguration</_Parameter1>
+      <_Parameter2>$(Configuration)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Workbench.BuildTargetFramework</_Parameter1>
+      <_Parameter2>$(TargetFramework)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Workbench.BuildRuntimeIdentifier</_Parameter1>
+      <_Parameter2>$(RuntimeIdentifier)</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>
@@ -16,16 +38,35 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Workbench.Core\Workbench.Core.csproj" />
+    <!-- Shell, view model and headless UI tests (WB-029). -->
+    <ProjectReference Include="..\..\src\Workbench.App\Workbench.App.csproj" />
+    <!-- Command-line harness tests (WB-028). -->
+    <ProjectReference Include="..\..\src\Workbench.Cli\Workbench.Cli.csproj" />
     <!--
       Test support (WB-013): built before the tests and copied next to them, executable included,
       so the process tree tests can start it. Its code is not used from the test assembly.
     -->
     <ProjectReference Include="..\Workbench.FakeAgent\Workbench.FakeAgent.csproj" />
+    <!--
+      Test support (WB-022): the journal writer the crash test kills mid-write, built and copied
+      next to the tests in the same way. Its code is not used from the test assembly.
+    -->
+    <ProjectReference Include="..\Workbench.JournalWriter\Workbench.JournalWriter.csproj" />
   </ItemGroup>
 
   <!-- Fake runtime scenarios are data (WB-013): copied next to the test assembly and loaded at run time. -->
   <ItemGroup>
     <None Update="Fakes\Scenarios\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- RID-specific build, so runtimes/<rid>/native/ holds only the Copilot runtime (WB-024b, ADR-0004). -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/RidSpecific.props" />
+
+  <!--
+    Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,
+    so no environment variable or global property can remove it. Every project file outside spikes/
+    must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />
 
 </Project>

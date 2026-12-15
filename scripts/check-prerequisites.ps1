@@ -6,7 +6,9 @@
 # Prints one line per check and exits 1 if anything is missing, naming each
 # missing item at the end. It never prints tokens, account details or the
 # environment (NFR-10): it reads exit codes, version strings and whether
-# variables are set, nothing else.
+# variables are set, nothing else. The one exception: when no SDK matches
+# global.json it prints the path of the dotnet it ran and DOTNET_ROOT, so
+# you can see which .NET install was asked.
 #
 # Usage: pwsh -File scripts/check-prerequisites.ps1
 #    or: powershell -ExecutionPolicy Bypass -File scripts\check-prerequisites.ps1
@@ -63,12 +65,24 @@ if (Test-Tool 'dotnet') {
     } finally { Pop-Location }
     if ($rc -eq 0 -and $sdk) {
         if ($sdk -like '10.0.*') {
-            Write-Ok ".NET SDK $sdk (global.json asks for $Pinned or a later 10.0 feature band)"
+            Write-Ok ".NET SDK $sdk (global.json pins $Pinned)"
         } else {
             Write-Missing ".NET SDK $sdk selected, but the repo needs 10.0 (global.json: $Pinned)" ".NET 10 SDK $Pinned"
         }
     } else {
         Write-Missing ".NET SDK: dotnet is installed but no SDK matches global.json ($Pinned); run 'dotnet --list-sdks'" ".NET 10 SDK $Pinned"
+        # Say which install was asked: dotnet sees only the SDKs in its own
+        # folder. DOTNET_ROOT does not change that; it sets the runtime the
+        # test host uses, so it should name the same folder.
+        $dotnetCmd = Get-Command 'dotnet' -ErrorAction SilentlyContinue | Select-Object -First 1
+        $dotnetPath = if ($dotnetCmd) { $dotnetCmd.Source } else { 'unknown' }
+        Write-Output ("            dotnet used: " + $dotnetPath)
+        if ($env:DOTNET_ROOT) {
+            Write-Output ("            DOTNET_ROOT: " + $env:DOTNET_ROOT)
+        } else {
+            Write-Output '            DOTNET_ROOT: not set'
+        }
+        Write-Output '            See "If you have more than one .NET install" in docs/dev/setup.md.'
     }
 } else {
     Write-Missing '.NET SDK: dotnet not found on PATH' '.NET 10 SDK'

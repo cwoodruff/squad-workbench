@@ -1,0 +1,33 @@
+<Project>
+
+  <!--
+    RID-specific build for every project that references Workbench.Core (WB-024b, #132; ADR-0004
+    requirement 2, "Runtime folder"; spike docs/spikes/wb024b-rid-build.md).
+
+    GitHub.Copilot.SDK 1.0.29 starts its runtime only from <AppContext.BaseDirectory>/runtimes/<rid>/native/.
+    Without a RuntimeIdentifier, NuGet puts Avalonia, SkiaSharp, HarfBuzz and ANGLE natives in that
+    same folder on Linux and Windows. With one, it copies them to the output root, so the folder holds
+    only the runtime and the output check can be strict.
+
+    Imported from the project file of Workbench.App, Workbench.Cli, Workbench.Tests and
+    Workbench.JournalWriter (every project that references Core, other than Core). Workbench.Core and
+    Workbench.FakeAgent stay RID-agnostic. CopilotRuntime.targets fails a referencing project that
+    did not import this file (WBRT031).
+
+    - RuntimeIdentifiers: the four supported build RIDs (Intel Mac is not supported), in one restore
+      graph, so one lock file serves every OS and locked restore passes everywhere.
+    - RuntimeIdentifier: the build host's RID unless -r is given (outside locked restore).
+    - SelfContained: framework-dependent output, stated so it cannot drift.
+  -->
+  <PropertyGroup>
+    <RuntimeIdentifiers>osx-arm64;linux-x64;win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+  <!-- Read by CopilotRuntime.targets (WBRT031). An item, because no caller can set one. -->
+  <ItemGroup>
+    <_WorkbenchCopilotRidSpecificImported Include="$(MSBuildThisFileFullPath)" />
+  </ItemGroup>
+
+</Project>

@@ -48,6 +48,15 @@ jobs:
       - name: Show SDK
         run: dotnet --version
 
+      # The Copilot runtime archive (WB-024b). A restored archive is still checked against
+      # build/copilot-runtime/archives.sha256 before use, and every file the build copies is
+      # checked against build/copilot-runtime/manifests/, so the cache saves time only.
+      - name: Cache Copilot runtime archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/copilot-runtime
+          key: copilot-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/copilot-runtime/archives.sha256') }}
+
       # ContinuousIntegrationBuild=true turns on RestoreLockedMode (Directory.Build.props),
       # so restore fails if a committed packages.lock.json is out of date.
       - name: Restore (locked mode)
@@ -71,6 +80,14 @@ jobs:
           --report-xunit-trx
           --filter-not-trait "Category=Live"
 
+      # win-arm64 has no runner of its own (Product Owner ruling, 2026-12-13): build it once here and
+      # let the output check compare runtimes/win-arm64/native/ with its committed manifest. An
+      # explicit -r is not allowed under locked restore (Core's lock file has no RID sections), so
+      # this runs last and unlocked; the restore may rewrite lock files in the CI workspace, which nothing reads afterwards.
+      - name: Cross-build win-arm64 (manifest check only)
+        if: ${{ runner.os == 'Linux' }}
+        run: dotnet build src/Workbench.App/Workbench.App.csproj --configuration Release -r win-arm64
+
       # Upload whenever the tests ran, including when they failed.
       - name: Upload test results
         if: ${{ !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') }}
@@ -79,4 +96,48 @@ jobs:
           name: test-results-${{ matrix.os }}
           path: TestResults/
           if-no-files-found: error
+          retention-days: 14
+
+  # Build tests for the Copilot runtime integrity checks (WB-024b, ADR-0004 requirement 6): every
+  # refused build input and tampering case fails the build, naming the cause, and each has a
+  # positive control. No step here sets a COPILOT_* variable or a Copilot* property; the script
+  # injects each one into a single build of a scratch copy and fails if the workflows set any.
+  runtime-integrity:
+    name: runtime-integrity (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Cache Copilot runtime archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/copilot-runtime
+          key: copilot-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/copilot-runtime/archives.sha256') }}
+
+      - name: Copilot runtime integrity build tests
+        run: bash scripts/test-copilot-runtime-integrity.sh "${{ runner.temp }}/runtime-integrity"
+
+      - name: Upload build test logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-integrity-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/runtime-integrity/logs/
           retention-days: 14

@@ -1,7 +1,7 @@
 # ADR-0003: Platforms and tiers
 
 - Specification decision: D3
-- Status: **Assumed** (section 2.4: "Assumed"). Confirmation step: **WB-002** ([#2](https://github.com/cwoodruff/squad-workbench/issues/2))
+- Status: **Decided** by the Product Owner, Chris Woodruff, on 2026-12-13, confirmed as written through **WB-002** ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)) (section 2.4: "Decided by owner")
 - Source: [Specification section 2.4, Decisions](../spec/squad-workbench-spec.md#24-decisions), row D3
 
 ## Context
@@ -18,7 +18,7 @@ Platform support is uneven. The tray icon works only on some Linux desktops, and
 
 ## Status
 
-Assumed. This is a default chosen so the backlog could be written. WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)) is the confirmation step: the Product Owner decides the platform tiers and whether anyone will run the app on Windows or Linux, then this record is updated to "decided" with the Product Owner named. Any change that affects other sections is raised as a `spec-change` pull request.
+Decided. The Product Owner, Chris Woodruff, confirmed this decision as written on 2026-12-13 through WB-002 ([#2](https://github.com/cwoodruff/squad-workbench/issues/2)), with no change to its content. Changing it requires a `spec-change` pull request approved by the Product Owner.
 
 ## Consequences
 

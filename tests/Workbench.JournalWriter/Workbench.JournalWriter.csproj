@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Test support only (WB-022): a process that writes a session journal through the product writer
+    until it is killed, so the crash test can kill a real writer in the middle of a write
+    (M1 design review R10). It references Workbench.Core and nothing else; no package.
+    tests/Workbench.Tests/Architecture enforces this.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Workbench.Core\Workbench.Core.csproj" />
+  </ItemGroup>
+
+  <!-- RID-specific build, so runtimes/<rid>/native/ holds only the Copilot runtime (WB-024b, ADR-0004). -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/RidSpecific.props" />
+
+  <!--
+    Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,
+    so no environment variable or global property can remove it. Every project file outside spikes/
+    must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />
+
+</Project>

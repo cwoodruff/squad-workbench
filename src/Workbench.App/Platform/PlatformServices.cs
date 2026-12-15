@@ -1,0 +1,49 @@
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Workbench.App.Platform;
+
+/// <summary>The operating systems the app runs on (spec 2.12).</summary>
+internal enum HostOperatingSystem
+{
+    MacOS,
+    Windows,
+    Linux,
+}
+
+/// <summary>The operating system the app selected its services for, available to any service.</summary>
+internal sealed record HostPlatform(HostOperatingSystem OperatingSystem);
+
+/// <summary>
+/// Selects the operating system services at startup (spec 2.8: interfaces in Core,
+/// implementations in App, chosen by operating system). M1 has no such service yet; the
+/// notification, tray and autostart issues add theirs in the matching branch.
+/// </summary>
+internal static class PlatformServices
+{
+    /// <summary>The operating system this process runs on.</summary>
+    public static HostOperatingSystem Detect() =>
+        OperatingSystem.IsMacOS() ? HostOperatingSystem.MacOS
+        : OperatingSystem.IsWindows() ? HostOperatingSystem.Windows
+        : OperatingSystem.IsLinux() ? HostOperatingSystem.Linux
+        : throw new PlatformNotSupportedException("Squad Workbench runs on macOS, Windows and Linux only.");
+
+    /// <summary>Registers the services for <paramref name="operatingSystem"/>.</summary>
+    public static IServiceCollection AddPlatformServices(this IServiceCollection services, HostOperatingSystem operatingSystem)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        switch (operatingSystem)
+        {
+            case HostOperatingSystem.MacOS:
+            case HostOperatingSystem.Windows:
+            case HostOperatingSystem.Linux:
+                // No operating system service exists in M1.
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(operatingSystem), operatingSystem, "Unknown operating system.");
+        }
+
+        services.AddSingleton(new HostPlatform(operatingSystem));
+        return services;
+    }
+}
