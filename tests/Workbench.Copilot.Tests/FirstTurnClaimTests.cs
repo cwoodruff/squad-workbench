@@ -456,7 +456,7 @@ public sealed class FirstTurnClaimTests
         await session.OpenAsync(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, null, "/verified/copilot-runtime", rig.Seams, Ct);
         await using (session)
         {
-            Assert.True(seen.Count >= 2, "The claim should have polled while the process did not exist yet.");
+            Assert.True(seen.Count >= 3, "The claim should have polled while the process did not exist yet (baseline, a poll before it existed, the poll that found it).");
             Assert.All(seen, count => Assert.Equal(0, count));
             Assert.Equal([77], session.ProcessIds);
         }
