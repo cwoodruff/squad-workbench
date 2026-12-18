@@ -868,6 +868,135 @@ public sealed class FirstTurnClaimTests
         }
     }
 
+    // #187 N2: the sweep keeps throwing after the first turn has ended. The clean-up holds the lock
+    // and retries, but waits its full interval between sweeps rather than spinning on the ended turn.
+    [Fact]
+    public async Task ASweepThatKeepsThrowingAfterTheTurnHasEndedPacesItself()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var world = new World();
+        var throwing = 0;
+        var failedSweeps = 0;
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interval = TimeSpan.FromMilliseconds(100);
+        var limits = new CleanupLimits { TurnSettle = TimeSpan.FromMilliseconds(100), Gate = TimeSpan.FromMilliseconds(200), LateSweepInterval = interval };
+        try
+        {
+            var rig = new Rig(
+                async _ =>
+                {
+                    sending.TrySetResult();
+                    await ending.Task;
+                },
+                world,
+                snapshot: () =>
+                {
+                    if (Volatile.Read(ref throwing) != 0)
+                    {
+                        Interlocked.Increment(ref failedSweeps);
+                        throw new Win32Exception("Process enumeration failed.");
+                    }
+
+                    return world.Snapshot();
+                });
+
+            var starting = RuntimeFor(rig.Seams with { Cleanup = limits }).StartAsync(Request(rig), cancel.Token);
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await cancel.CancelAsync();
+            await Assert.ThrowsAsync<RuntimeStartException>(() => starting);
+
+            Volatile.Write(ref throwing, 1);
+            ending.TrySetResult();
+            await Until(() => Volatile.Read(ref failedSweeps) > 0, "a sweep failed after the turn ended");
+
+            var from = Volatile.Read(ref failedSweeps);
+            var window = TimeSpan.FromSeconds(1);
+            await Task.Delay(window, Ct);
+            var sweeps = Volatile.Read(ref failedSweeps) - from;
+
+            // About window / interval = 10; a spinning loop does many thousands.
+            Assert.InRange(sweeps, 2, 25);
+            Assert.False(RuntimeProcessDiscovery.PendingCleanup.IsCompleted, "A failed sweep confirms nothing, so the lock stays held.");
+        }
+        finally
+        {
+            Volatile.Write(ref throwing, 0);
+            sending.TrySetResult();
+            ending.TrySetResult();
+            await CleanupFinished();
+        }
+    }
+
+    // #187 N2: the thread that completes the first turn is not taken over by the clean-up loop, even
+    // when the turn's continuations run synchronously and every sweep throws.
+    [Fact]
+    public async Task EndingTheTurnReturnsPromptlyEvenWhileEverySweepThrows()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var world = new World();
+        var throwing = 0;
+        var completer = -1;
+        var inlineSweeps = 0;
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ending = new TaskCompletionSource(); // Continuations run inline on the completing thread.
+        var limits = new CleanupLimits
+        {
+            TurnSettle = TimeSpan.FromMilliseconds(100),
+            Gate = TimeSpan.FromMilliseconds(200),
+            LateSweepInterval = TimeSpan.FromSeconds(2), // Within the window below, only the turn's end wakes the loop.
+        };
+        try
+        {
+            var rig = new Rig(
+                async _ =>
+                {
+                    sending.TrySetResult();
+                    await ending.Task;
+                },
+                world,
+                snapshot: () =>
+                {
+                    if (Volatile.Read(ref completer) == Environment.CurrentManagedThreadId)
+                    {
+                        Interlocked.Increment(ref inlineSweeps); // A sweep inside TrySetResult.
+                    }
+
+                    return Volatile.Read(ref throwing) != 0
+                        ? throw new Win32Exception("Process enumeration failed.")
+                        : world.Snapshot();
+                });
+
+            var starting = RuntimeFor(rig.Seams with { Cleanup = limits }).StartAsync(Request(rig), cancel.Token);
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await cancel.CancelAsync();
+            await Assert.ThrowsAsync<RuntimeStartException>(() => starting);
+
+            // Let the loop's first sweep pass, so it is waiting on the turn.
+            await Task.Delay(200, Ct);
+            Volatile.Write(ref throwing, 1);
+            var completing = Task.Run(
+                () =>
+                {
+                    Volatile.Write(ref completer, Environment.CurrentManagedThreadId);
+                    ending.TrySetResult();
+                    Volatile.Write(ref completer, -1);
+                },
+                Ct);
+            await completing.WaitAsync(TimeSpan.FromSeconds(2), Ct);
+            Assert.Equal(0, Volatile.Read(ref inlineSweeps));
+            Assert.False(RuntimeProcessDiscovery.PendingCleanup.IsCompleted);
+        }
+        finally
+        {
+            Volatile.Write(ref completer, -1);
+            Volatile.Write(ref throwing, 0);
+            sending.TrySetResult();
+            ending.TrySetResult();
+            await CleanupFinished();
+        }
+    }
+
     // 5, with the real process table
     [Fact(Skip = "Needs the real process table and the OS parent: not run on Windows (ADR-0004 addendum).", SkipUnless = nameof(NotWindows))]
     public async Task StopBeforeTheClaimCancelsTheSendKillsAProcessTheDisposeLeftAndLeavesNoOrphan()

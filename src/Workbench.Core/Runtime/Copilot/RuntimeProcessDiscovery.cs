@@ -303,9 +303,16 @@ internal static class RuntimeProcessDiscovery
                     Volatile.Write(ref _heldBecause, TurnPendingReason);
                 }
 
-                // Wake early when the turn ends; once it has ended only a survivor keeps the loop going.
+                // Wake early when the turn ends. Once it has ended, only a survivor or a failed sweep
+                // keeps the loop going, and then it waits the full interval: waiting on a completed
+                // turn would return at once and spin (#187 N2).
                 var pause = Task.Delay(interval, CancellationToken.None);
-                await (ended ? pause : Task.WhenAny(turn, pause)).ConfigureAwait(false);
+                await (turn.IsCompleted ? pause : Task.WhenAny(turn, pause)).ConfigureAwait(false);
+
+                // The turn's end resumes this loop inline on the thread that completed the turn when
+                // its continuations run synchronously. Move to the thread pool before sweeping, so the
+                // clean-up never runs on (or holds) that thread.
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             }
         }
         finally
