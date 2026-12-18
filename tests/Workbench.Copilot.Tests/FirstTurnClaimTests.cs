@@ -512,55 +512,296 @@ public sealed class FirstTurnClaimTests
         Assert.True(At(log, "dispose") < At(log, "process 77"), "The process must have appeared after the dispose for this test to mean anything.");
     }
 
+    /// <summary>Collects log entries so a test can see what was reported, at which level.</summary>
+    private sealed class Logs : Microsoft.Extensions.Logging.ILoggerFactory, Microsoft.Extensions.Logging.ILogger
+    {
+        private readonly List<(Microsoft.Extensions.Logging.LogLevel Level, string Name, string Message)> _entries = [];
+
+        public IReadOnlyList<(Microsoft.Extensions.Logging.LogLevel Level, string Name, string Message)> Entries
+        {
+            get
+            {
+                lock (_entries)
+                {
+                    return [.. _entries];
+                }
+            }
+        }
+
+        public bool Has(Microsoft.Extensions.Logging.LogLevel level, string name, string text) =>
+            Entries.Any(entry => entry.Level == level && entry.Name == name && entry.Message.Contains(text, StringComparison.Ordinal));
+
+        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => this;
+
+        public void AddProvider(Microsoft.Extensions.Logging.ILoggerProvider provider)
+        {
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (_entries)
+            {
+                _entries.Add((logLevel, eventId.Name ?? string.Empty, formatter(state, exception)));
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    /// <summary>The fake world's table, but a process listed in <see cref="Stubborn"/> ignores a kill.</summary>
+    private sealed class StubbornTable(World world) : IProcessTable
+    {
+        public volatile bool Stubborn = true;
+
+        public ProcessRecord? Capture(int pid) => world.Capture(pid);
+
+        public bool IsAlive(ProcessRecord record) => world.IsAlive(record);
+
+        public void KillTree(ProcessRecord record)
+        {
+            if (!Stubborn)
+            {
+                world.KillTree(record);
+            }
+        }
+    }
+
+    private static CopilotSessionRuntime RuntimeFor(RuntimeSeams seams, Logs? logs = null) =>
+        new(new RuntimeLaunchCheck(), logs, null, null, seams);
+
+    private static SessionStartRequest Request(Rig rig) =>
+        new() { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = rig.Broker, Prompt = "do the thing" };
+
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        var waited = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10), "Timed out waiting until " + what + ".");
+            await Task.Delay(20, Ct);
+        }
+    }
+
+    // Lets the late clean-up of a test finish, so the adapter-wide start lock is free for the next test.
+    private static Task CleanupFinished() => RuntimeProcessDiscovery.PendingCleanup.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
     // #187 item 1, the bound: a first turn that has not settled within the wait does not hold the
-    // stop forever, but no other start may begin until it settles and a second sweep has run.
+    // stop forever. The stop is refused as unconfirmed (not reported clean), and no other start may
+    // begin until the turn has settled and a sweep after that has ended the late runtime.
     [Fact]
-    public async Task AFirstTurnThatSettlesLateIsSweptLateAndBlocksOtherStartsUntilThen()
+    public async Task AFirstTurnThatSettlesLateRefusesTheStopAsUnconfirmedAndIsSweptLate()
     {
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var world = new World();
         var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var spawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var rig = new Rig(
+        try
+        {
+            var rig = new Rig(
+                async _ =>
+                {
+                    sending.TrySetResult();
+                    await spawn.Task;
+                    world.Spawn(77, Own);
+                },
+                world);
+            var runtime = RuntimeFor(rig.Seams with { Cleanup = new CleanupLimits { TurnSettle = TimeSpan.FromMilliseconds(100), LateSweepInterval = TimeSpan.FromMilliseconds(50) } });
+
+            var starting = runtime.StartAsync(Request(rig), cancel.Token);
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await cancel.CancelAsync();
+            var refused = await Assert.ThrowsAsync<RuntimeStartException>(() => starting);
+            Assert.Contains("cannot be confirmed", refused.Message, StringComparison.Ordinal);
+            Assert.IsAssignableFrom<OperationCanceledException>(refused.InnerException);
+            Assert.Empty(world.Killed);
+
+            // A second start must wait for the lock until the late sweep has run.
+            var killedWhenNextStartBegan = -1;
+            var next = new Rig(
+                _ => Task.CompletedTask,
+                snapshot: () =>
+                {
+                    if (Volatile.Read(ref killedWhenNextStartBegan) < 0)
+                    {
+                        Volatile.Write(ref killedWhenNextStartBegan, world.Killed.Count);
+                    }
+
+                    return [];
+                });
+            var nextStart = next.StartAsync(Ct);
+            await Task.Delay(300, Ct);
+            Assert.Equal(-1, Volatile.Read(ref killedWhenNextStartBegan));
+
+            spawn.TrySetResult();
+            await Assert.ThrowsAsync<RuntimeStartException>(() => nextStart);
+
+            Assert.Equal([77], world.Killed);
+            Assert.False(world.IsRunning(77));
+            Assert.Equal(1, killedWhenNextStartBegan);
+        }
+        finally
+        {
+            spawn.TrySetResult();
+            await CleanupFinished();
+        }
+    }
+
+    // #187 R2: the bound expires, the first sweep finds nothing, the stop is reported, and only then
+    // does the spawn complete, inside a turn that never ends. The clean-up keeps sweeping while it
+    // holds the lock, so the late process is ended without waiting for the turn.
+    [Fact]
+    public async Task AProcessThatAppearsAfterTheStopIsEndedEvenThoughTheTurnNeverEnds()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var world = new World();
+        var logs = new Logs();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var spawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var limits = new CleanupLimits
+        {
+            TurnSettle = TimeSpan.FromMilliseconds(100),
+            Gate = TimeSpan.FromMilliseconds(200),
+            LateSweepInterval = TimeSpan.FromMilliseconds(50),
+        };
+        try
+        {
+            var rig = new Rig(
+                async _ =>
+                {
+                    sending.TrySetResult();
+                    await spawn.Task; // Ignores cancellation, like a Process.Start already under way.
+                    world.Spawn(77, Own);
+                    await never.Task; // And then the turn never ends.
+                },
+                world);
+
+            var starting = RuntimeFor(rig.Seams with { Cleanup = limits }, logs).StartAsync(Request(rig), cancel.Token);
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await cancel.CancelAsync();
+            await Assert.ThrowsAsync<RuntimeStartException>(() => starting);
+            Assert.Empty(world.Killed);
+            Assert.True(logs.Has(Microsoft.Extensions.Logging.LogLevel.Warning, "CleanupContinues", "unconfirmed"));
+
+            spawn.TrySetResult();
+            await Until(() => world.Killed.Contains(77), "the late process was killed");
+            Assert.False(world.IsRunning(77));
+            Assert.False(never.Task.IsCompleted);
+            Assert.True(logs.Has(Microsoft.Extensions.Logging.LogLevel.Warning, "LateRuntimeEnded", "77"));
+
+            // The turn still has not ended, so the lock is still held: a new start is refused within
+            // its bound, names why, and sends nothing.
+            var next = new Rig(_ => Task.CompletedTask);
+            var waited = Stopwatch.StartNew();
+            var refused = await Assert.ThrowsAsync<RuntimeStartException>(() => RuntimeFor(next.Seams with { Cleanup = limits }).StartAsync(Request(next), Ct));
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5), "The refusal must come within the lock's bound, not after the clean-up.");
+            Assert.Contains("first turn has not ended", refused.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("send", next.World.Log);
+            Assert.False(RuntimeProcessDiscovery.PendingCleanup.IsCompleted);
+        }
+        finally
+        {
+            spawn.TrySetResult();
+            never.TrySetResult();
+            await CleanupFinished();
+        }
+
+        // Once the turn has ended the lock is released and a start proceeds again.
+        var afterWorld = new World();
+        var after = new Rig(
             async _ =>
             {
-                sending.TrySetResult();
-                await spawn.Task;
-                world.Spawn(77, Own);
+                await Task.Delay(50, Ct);
+                afterWorld.Spawn(88, Own);
             },
-            world);
-        var late = rig.Seams with { TurnSettleWait = TimeSpan.FromMilliseconds(100) };
-        var runtime = new CopilotSessionRuntime(new RuntimeLaunchCheck(), null, null, null, late);
+            afterWorld);
+        await using var session = await after.StartAsync(Ct);
+        Assert.Equal([88], session.ProcessIds);
+    }
 
-        var starting = runtime.StartAsync(new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = rig.Broker, Prompt = "do the thing" }, cancel.Token);
-        await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-        await cancel.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting);
-        Assert.Empty(world.Killed);
-
-        // A second start must wait for the gate until the late sweep has run.
-        var killedWhenNextStartBegan = -1;
-        var next = new Rig(
-            _ => Task.CompletedTask,
-            snapshot: () =>
-            {
-                if (Volatile.Read(ref killedWhenNextStartBegan) < 0)
+    // #187 R1: a process that survives the late sweep is not dropped. It is logged as an error with
+    // its id, every start refused meanwhile names it, and the clean-up keeps trying until it is gone.
+    [Fact]
+    public async Task AProcessThatSurvivesTheLateSweepIsLoggedAsAnErrorAndNamedInEveryRefusal()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var world = new World();
+        var table = new StubbornTable(world);
+        var logs = new Logs();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var spawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var limits = new CleanupLimits
+        {
+            TurnSettle = TimeSpan.FromMilliseconds(100),
+            Gate = TimeSpan.FromMilliseconds(200),
+            Sweep = TimeSpan.FromMilliseconds(100),
+            LateSweepInterval = TimeSpan.FromMilliseconds(50),
+        };
+        try
+        {
+            var rig = new Rig(
+                async _ =>
                 {
-                    Volatile.Write(ref killedWhenNextStartBegan, world.Killed.Count);
-                }
+                    sending.TrySetResult();
+                    await spawn.Task;
+                    world.Spawn(77, Own);
+                },
+                world,
+                table: table);
 
-                return [];
-            });
-        var nextStart = next.StartAsync(Ct);
-        await Task.Delay(300, Ct);
-        Assert.Equal(-1, Volatile.Read(ref killedWhenNextStartBegan));
+            var starting = RuntimeFor(rig.Seams with { Cleanup = limits }, logs).StartAsync(Request(rig), cancel.Token);
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await cancel.CancelAsync();
+            await Assert.ThrowsAsync<RuntimeStartException>(() => starting);
 
-        spawn.TrySetResult();
-        await Assert.ThrowsAsync<RuntimeStartException>(() => nextStart);
+            spawn.TrySetResult();
+            await Until(() => logs.Has(Microsoft.Extensions.Logging.LogLevel.Error, "SurvivedStop", "77"), "the survivor was logged as an error");
+            Assert.True(world.IsRunning(77));
 
-        Assert.Equal([77], world.Killed);
+            var next = new Rig(_ => Task.CompletedTask);
+            var refused = await Assert.ThrowsAsync<RuntimeStartException>(() => RuntimeFor(next.Seams with { Cleanup = limits }).StartAsync(Request(next), Ct));
+            Assert.Contains("process 77", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("still running", refused.Message, StringComparison.Ordinal);
+            Assert.False(RuntimeProcessDiscovery.PendingCleanup.IsCompleted);
+        }
+        finally
+        {
+            table.Stubborn = false;
+            spawn.TrySetResult();
+            await CleanupFinished();
+        }
+
+        // It kept trying: once the kill works the process is gone and the lock is free.
         Assert.False(world.IsRunning(77));
-        Assert.Equal(1, killedWhenNextStartBegan);
+        Assert.Contains(77, world.Killed);
+    }
+
+    // #187 advisory: a new process with the verified path whose parent cannot be read is reported,
+    // never killed, because it cannot be shown to be ours.
+    [Fact]
+    public async Task ANewRuntimeWhoseParentCannotBeReadIsReportedButLeftAlone()
+    {
+        var world = new World();
+        var logs = new Logs();
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(88, null);
+            return Task.CompletedTask;
+        }, world);
+
+        var error = await Assert.ThrowsAsync<RuntimeStartException>(() => RuntimeFor(rig.Seams, logs).StartAsync(Request(rig), Ct));
+
+        Assert.Contains("could not be read", error.Message, StringComparison.Ordinal);
+        Assert.True(logs.Has(Microsoft.Extensions.Logging.LogLevel.Warning, "ParentUnreadable", "88"));
+        Assert.True(world.IsRunning(88));
+        Assert.Empty(world.Killed);
     }
 
     // 5, with the real process table

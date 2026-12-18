@@ -83,4 +83,55 @@ public sealed class ProcessDiscoveryTests
 
         Assert.False(sent);
     }
+
+    // #187 R3 (S5): a start waits for the adapter-wide lock only for its bound, then is refused with
+    // a reason, having sent nothing.
+    [Fact]
+    public async Task AStartThatCannotGetTheLockWithinItsBoundIsRefusedAndSendsNothing()
+    {
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = RuntimeProcessDiscovery.StartAndClaimAsync(
+            () => [],
+            Own,
+            async () =>
+            {
+                holding.TrySetResult();
+                await release.Task;
+                return Task.CompletedTask;
+            },
+            () => Task.CompletedTask,
+            new Table(),
+            TimeSpan.FromMilliseconds(100),
+            CancellationToken.None);
+        try
+        {
+            await holding.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            var sent = false;
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+
+            var refused = await Assert.ThrowsAsync<Workbench.Core.Runtime.RuntimeStartException>(() => RuntimeProcessDiscovery.StartAndClaimAsync(
+                () => [],
+                Own,
+                () =>
+                {
+                    sent = true;
+                    return Task.FromResult(Task.CompletedTask);
+                },
+                () => Task.CompletedTask,
+                new Table(),
+                TimeSpan.FromSeconds(1),
+                CancellationToken.None,
+                new CleanupLimits { Gate = TimeSpan.FromMilliseconds(200) }));
+
+            Assert.False(sent);
+            Assert.InRange(waited.Elapsed, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(5));
+            Assert.Contains("did not finish within 0.2 s", refused.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Assert.ThrowsAsync<Workbench.Core.Runtime.RuntimeStartException>(() => first);
+        }
+    }
 }

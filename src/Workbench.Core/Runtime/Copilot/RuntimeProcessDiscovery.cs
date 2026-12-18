@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Workbench.Core.Journal;
 using Workbench.Core.Sessions;
 
@@ -7,6 +9,24 @@ namespace Workbench.Core.Runtime.Copilot;
 
 /// <summary>A process running the verified runtime executable, with its parent when that could be read.</summary>
 internal readonly record struct RuntimeProcess(int Pid, int? ParentPid);
+
+/// <summary>The time limits of a start's clean-up (S5, #187). Production uses <see cref="Default"/>.</summary>
+internal sealed record CleanupLimits
+{
+    public static CleanupLimits Default { get; } = new();
+
+    /// <summary>The longest a start waits for the start lock before it is refused (S5: a start claims within 5 s or is refused).</summary>
+    public TimeSpan Gate { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>The longest the abandon path waits for the first turn to settle before it sweeps and refuses the stop as unconfirmed.</summary>
+    public TimeSpan TurnSettle { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>The longest one sweep keeps killing a process before it reports it as a survivor (ADR-0004 addendum: 5 s).</summary>
+    public TimeSpan Sweep { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How often the clean-up that outlives its start sweeps again while it holds the start lock.</summary>
+    public TimeSpan LateSweepInterval { get; init; } = TimeSpan.FromMilliseconds(500);
+}
 
 /// <summary>
 /// Finds the Copilot runtime process the SDK started (ADR-0004 "Process ids", S5). SDK 1.0.29 keeps
@@ -18,10 +38,14 @@ internal readonly record struct RuntimeProcess(int Pid, int? ParentPid);
 internal static class RuntimeProcessDiscovery
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
-    private static readonly TimeSpan SweepWait = TimeSpan.FromSeconds(5);
 
     // Adapter-wide: the before/after comparison is only meaningful while no other start is in flight.
     private static readonly SemaphoreSlim StartGate = new(1, 1);
+
+    // Why a clean-up still holds the start lock after its start was refused; null while none does.
+    private static string? _heldBecause;
+
+    private static Task _cleanup = Task.CompletedTask;
 
     /// <summary>
     /// True where the parent process id of another process can be read. Only then can a runtime be
@@ -49,9 +73,6 @@ internal static class RuntimeProcessDiscovery
         return found;
     }
 
-    /// <summary>The longest the abandon path waits for the first turn to settle before it sweeps.</summary>
-    public static readonly TimeSpan DefaultTurnSettleWait = TimeSpan.FromSeconds(10);
-
     /// <summary>
     /// Sends the first turn (<paramref name="send"/>, which queues the turn and returns the task of
     /// that turn without waiting for it to finish) and claims the runtime process it makes the SDK
@@ -60,17 +81,30 @@ internal static class RuntimeProcessDiscovery
     /// an unreadable parent refuses the claim.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Snapshot, send, claim and the clean-up on failure run under one adapter-wide lock so
-    /// overlapping starts cannot claim each other's runtime. On any failure (including cancellation,
-    /// which is how Stop works before the claim) <paramref name="abandon"/> cancels the turn and
-    /// disposes the agent; then the first turn is awaited until it has settled, because the SDK
-    /// spawns its runtime inside that turn and a spawn already in progress completes after the
-    /// dispose (#187); only then are processes that are new, have the verified path and are ours by
-    /// parentage killed with their tree and confirmed gone. A process with another parent is never
-    /// touched. If the turn has not settled within <paramref name="settleWait"/> the sweep runs
-    /// anyway, the failure is returned to the caller, and the lock stays held until the turn has
-    /// settled and a second sweep has run, so no later start can begin while a runtime of this one
-    /// could still appear (fail closed).
+    /// overlapping starts cannot claim each other's runtime. A start waits for that lock for at most
+    /// <see cref="CleanupLimits.Gate"/> and is then refused, naming why the lock is still held (S5).
+    /// </para>
+    /// <para>
+    /// On any failure (including cancellation, which is how Stop works before the claim)
+    /// <paramref name="abandon"/> cancels the turn and disposes the agent; then the first turn is
+    /// awaited until it has settled, because the SDK spawns its runtime inside that turn and a spawn
+    /// already in progress completes after the dispose (#187); only then are processes that are new,
+    /// have the verified path and are ours by parentage killed with their tree and confirmed gone. A
+    /// process with another parent is never touched. A survivor fails the start loudly
+    /// (<see cref="RuntimeStartException"/>).
+    /// </para>
+    /// <para>
+    /// If the turn has not settled within <see cref="CleanupLimits.TurnSettle"/> the stop cannot be
+    /// confirmed, so it is refused with a <see cref="RuntimeStartException"/> rather than reported as
+    /// a clean stop. The lock then stays held by a clean-up that sweeps again every
+    /// <see cref="CleanupLimits.LateSweepInterval"/> for as long as it holds the lock, so a process
+    /// that appears late is still ended, whether or not the turn ever finishes. It releases the lock
+    /// only after the turn has settled and a sweep that began after that found nothing of ours left.
+    /// A process that survives a late sweep is logged as an error with its id, and every start
+    /// refused meanwhile names it (fail closed).
+    /// </para>
     /// </remarks>
     public static async Task<IReadOnlyCollection<int>> StartAndClaimAsync(
         Func<IReadOnlyList<RuntimeProcess>> snapshot,
@@ -80,26 +114,34 @@ internal static class RuntimeProcessDiscovery
         IProcessTable table,
         TimeSpan wait,
         CancellationToken ct,
-        TimeSpan? settleWait = null)
+        CleanupLimits? limits = null,
+        ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(send);
         ArgumentNullException.ThrowIfNull(abandon);
         ArgumentNullException.ThrowIfNull(table);
+        limits ??= CleanupLimits.Default;
+        logger ??= NullLogger.Instance;
 
-        await StartGate.WaitAsync(ct).ConfigureAwait(false);
+        if (!await StartGate.WaitAsync(limits.Gate, ct).ConfigureAwait(false))
+        {
+            throw new RuntimeStartException("The Copilot runtime was not started: " + (Volatile.Read(ref _heldBecause)
+                ?? "another session's start did not finish within " + Seconds(limits.Gate) + "."));
+        }
+
         var releaseGate = true;
         try
         {
             // The baseline only: nothing is claimed before the send.
-            var before = snapshot().Select(process => process.Pid).ToHashSet();
+            var sweep = new Sweep(snapshot, snapshot().Select(process => process.Pid).ToHashSet(), ownPid, table, limits.Sweep, logger);
             var turn = Task.CompletedTask;
             try
             {
                 turn = await send().ConfigureAwait(false);
-                return await WaitForClaimAsync(snapshot, before, ownPid, wait, ct).ConfigureAwait(false);
+                return await WaitForClaimAsync(snapshot, sweep.Before, ownPid, wait, ct).ConfigureAwait(false);
             }
-            catch
+            catch (Exception failure) when (failure is not OutOfMemoryException)
             {
                 try
                 {
@@ -110,22 +152,35 @@ internal static class RuntimeProcessDiscovery
                     // The sweep below still ends what the dispose did not.
                 }
 
-                var settled = await SettleAsync(turn, settleWait ?? DefaultTurnSettleWait).ConfigureAwait(false);
-                try
+                var settled = await SettleAsync(turn, limits.TurnSettle).ConfigureAwait(false);
+                var survivors = await sweep.RunAsync().ConfigureAwait(false);
+                if (settled)
                 {
-                    await SweepAsync(snapshot, before, ownPid, table).ConfigureAwait(false);
-                }
-                finally
-                {
-                    if (!settled)
+                    if (survivors.Count > 0)
                     {
-                        // The lock passes to the late sweep, which releases it once the turn has settled.
-                        releaseGate = false;
-                        _ = SweepWhenSettledAsync(turn, snapshot, before, ownPid, table);
+                        throw new RuntimeStartException("The start failed and " + Describe(survivors) + " of the Copilot runtime is still running.", failure);
                     }
+
+                    throw;
                 }
 
-                throw;
+                // The turn may still spawn the runtime: the stop is not confirmed, and the lock passes
+                // to the clean-up, which keeps sweeping until it can be.
+                releaseGate = false;
+                sweep.Late = true;
+                Volatile.Write(ref _heldBecause, survivors.Count > 0 ? SurvivorReason(survivors) : TurnPendingReason);
+                CopilotLog.CleanupContinues(logger, limits.TurnSettle.TotalSeconds, null);
+                if (survivors.Count > 0)
+                {
+                    CopilotLog.SurvivedStop(logger, Pids(survivors), null);
+                }
+
+                Volatile.Write(ref _cleanup, Task.Run(() => SweepUntilSettledAsync(turn, sweep, limits.LateSweepInterval, logger), CancellationToken.None));
+                throw new RuntimeStartException(
+                    "The start was stopped, but the Copilot runtime's first turn did not end within " + Seconds(limits.TurnSettle)
+                    + (survivors.Count > 0 ? " and " + Describe(survivors) + " of the runtime is still running" : string.Empty)
+                    + ", so the stop cannot be confirmed. Clean-up continues, and new sessions are refused until it has finished.",
+                    failure);
             }
         }
         finally
@@ -136,6 +191,25 @@ internal static class RuntimeProcessDiscovery
             }
         }
     }
+
+    /// <summary>The clean-up that still holds the start lock after its start was refused, or a completed task when there is none. For tests.</summary>
+    internal static Task PendingCleanup => Volatile.Read(ref _cleanup);
+
+    private const string TurnPendingReason =
+        "an earlier start was stopped, but its first turn has not ended, so a runtime process of it could still appear. "
+        + "New sessions are refused until its clean-up has finished.";
+
+    private static string SurvivorReason(IReadOnlyCollection<ProcessRecord> survivors) =>
+        Describe(survivors) + " of the Copilot runtime from an earlier stopped start is still running after being killed. "
+        + "New sessions are refused until it is gone.";
+
+    private static string Describe(IReadOnlyCollection<ProcessRecord> records) =>
+        (records.Count == 1 ? "process " : "processes ") + Pids(records);
+
+    private static string Pids(IEnumerable<ProcessRecord> records) =>
+        string.Join(", ", records.Select(record => record.Pid.ToString(CultureInfo.InvariantCulture)));
+
+    private static string Seconds(TimeSpan span) => span.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture) + " s";
 
     // True when the turn has ended (in any state) within the wait.
     private static async Task<bool> SettleAsync(Task turn, TimeSpan wait)
@@ -149,32 +223,60 @@ internal static class RuntimeProcessDiscovery
         return finished == turn;
     }
 
-    private static async Task SweepWhenSettledAsync(
-        Task turn,
-        Func<IReadOnlyList<RuntimeProcess>> snapshot,
-        HashSet<int> before,
-        int ownPid,
-        IProcessTable table)
+    // Holds the start lock and sweeps until the turn has settled and a sweep that began after that
+    // found nothing of ours left. It never gives up while it holds the lock: a turn that never ends
+    // keeps it sweeping (and every new start refused) rather than letting a late runtime live.
+    private static async Task SweepUntilSettledAsync(Task turn, Sweep sweep, TimeSpan interval, ILogger logger)
     {
         try
         {
-            try
+            string? reported = null;
+            while (true)
             {
-                await turn.ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                // Only the end of the turn matters here, not how it ended.
-            }
+                // Read before the sweep: a sweep that starts after the turn ended sees all it spawned.
+                var ended = turn.IsCompleted;
+                IReadOnlyList<ProcessRecord> survivors;
+                try
+                {
+                    survivors = await sweep.RunAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    // Not a clean sweep: report it and try again; the lock stays held.
+                    CopilotLog.LateSweepFailed(logger, exception.GetType().Name, null);
+                    survivors = [];
+                    ended = false;
+                }
 
-            await SweepAsync(snapshot, before, ownPid, table).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // Nobody awaits this sweep; a survivor here has already been reported by the first sweep's caller.
+                if (survivors.Count == 0 && ended)
+                {
+                    return;
+                }
+
+                if (survivors.Count > 0)
+                {
+                    var pids = Pids(survivors);
+                    if (pids != reported)
+                    {
+                        reported = pids;
+                        CopilotLog.SurvivedStop(logger, pids, null);
+                    }
+
+                    Volatile.Write(ref _heldBecause, SurvivorReason(survivors));
+                }
+                else
+                {
+                    Volatile.Write(ref _heldBecause, TurnPendingReason);
+                }
+
+                // Wake early when the turn ends; once it has ended only a survivor keeps the loop going.
+                var pause = Task.Delay(interval, CancellationToken.None);
+                await (ended ? pause : Task.WhenAny(turn, pause)).ConfigureAwait(false);
+            }
         }
         finally
         {
+            Volatile.Write(ref _heldBecause, null);
             StartGate.Release();
         }
     }
@@ -215,41 +317,64 @@ internal static class RuntimeProcessDiscovery
         }
     }
 
-    // Kills every process that is new, has the verified path and is ours by parentage, and confirms it gone.
-    private static async Task SweepAsync(
+    /// <summary>
+    /// One start's clean-up: kills every process that is new since <see cref="Before"/>, has the
+    /// verified path and is ours by parentage, and returns those still alive after the wait. A new
+    /// process with the verified path whose parent could not be read is reported once and left alone.
+    /// </summary>
+    private sealed class Sweep(
         Func<IReadOnlyList<RuntimeProcess>> snapshot,
         HashSet<int> before,
         int ownPid,
-        IProcessTable table)
+        IProcessTable table,
+        TimeSpan wait,
+        ILogger logger)
     {
-        var survivors = snapshot()
-            .Where(process => !before.Contains(process.Pid) && process.ParentPid == ownPid)
-            .Select(process => table.Capture(process.Pid))
-            .OfType<ProcessRecord>()
-            .ToList();
-        var deadline = Stopwatch.StartNew();
-        while (true)
+        private readonly HashSet<int> _reportedUnreadable = [];
+        private readonly HashSet<int> _reportedKilled = [];
+
+        public HashSet<int> Before => before;
+
+        /// <summary>True once the start has been refused: a kill from now on ends a runtime that appeared after the stop, and is logged.</summary>
+        public bool Late { get; set; }
+
+        public async Task<IReadOnlyList<ProcessRecord>> RunAsync()
         {
-            survivors = [.. survivors.Where(table.IsAlive)];
-            if (survivors.Count == 0)
+            var fresh = snapshot().Where(process => !before.Contains(process.Pid)).ToList();
+            foreach (var process in fresh.Where(process => process.ParentPid is null))
             {
-                return;
+                if (_reportedUnreadable.Add(process.Pid))
+                {
+                    CopilotLog.ParentUnreadable(logger, process.Pid, null);
+                }
             }
 
-            if (deadline.Elapsed >= SweepWait)
+            var survivors = fresh
+                .Where(process => process.ParentPid == ownPid)
+                .Select(process => table.Capture(process.Pid))
+                .OfType<ProcessRecord>()
+                .ToList();
+            var deadline = Stopwatch.StartNew();
+            while (true)
             {
-                throw new RuntimeStartException(
-                    "The start failed and process "
-                    + string.Join(", ", survivors.Select(record => record.Pid.ToString(CultureInfo.InvariantCulture)))
-                    + " of the Copilot runtime is still running.");
-            }
+                survivors = [.. survivors.Where(table.IsAlive)];
+                if (survivors.Count == 0 || deadline.Elapsed >= wait)
+                {
+                    return survivors;
+                }
 
-            foreach (var record in survivors)
-            {
-                table.KillTree(record);
-            }
+                foreach (var record in survivors)
+                {
+                    if (Late && _reportedKilled.Add(record.Pid))
+                    {
+                        CopilotLog.LateRuntimeEnded(logger, record.Pid, null);
+                    }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(50), CancellationToken.None).ConfigureAwait(false);
+                    table.KillTree(record);
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(50), CancellationToken.None).ConfigureAwait(false);
+            }
         }
     }
 
