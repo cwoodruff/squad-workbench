@@ -18,6 +18,7 @@ namespace Workbench.Copilot.Tests;
 /// <see cref="RuntimeProcessDiscovery"/>) against a fake agent that starts its process only after the
 /// first send. The two real-process tests use <c>Workbench.FakeAgent</c> and the real process table.
 /// </summary>
+[Collection(SharedStartLock.Name)]
 public sealed class FirstTurnClaimTests
 {
     private const int Own = 4242;
@@ -866,6 +867,77 @@ public sealed class FirstTurnClaimTests
             never.TrySetResult();
             await CleanupFinished();
         }
+    }
+
+    // #187 N1, the common case (Kane R-K2): the first turn spawns our runtime and ends within its
+    // bound, and then the first sweep throws. The turn has settled, but nothing was confirmed, so the
+    // start is refused as unconfirmed, the late clean-up takes the lock and keeps sweeping, a second
+    // start is refused having sent nothing, and the runtime is ended once enumeration works again.
+    [Fact]
+    public async Task ASweepThatThrowsAfterTheTurnHasEndedInTimeKeepsTheLockAndTheLateCleanupEndsTheRuntime()
+    {
+        var world = new World();
+        var logs = new Logs();
+        var throwing = 0;
+        var limits = new CleanupLimits
+        {
+            TurnSettle = TimeSpan.FromMilliseconds(100),
+            Gate = TimeSpan.FromMilliseconds(200),
+            LateSweepInterval = TimeSpan.FromMilliseconds(50),
+        };
+        try
+        {
+            var rig = new Rig(
+                _ =>
+                {
+                    world.Spawn(77, Own);
+                    Volatile.Write(ref throwing, 1); // Every snapshot after the baseline fails.
+                    return Task.CompletedTask; // The turn ends at once, well within its bound.
+                },
+                world,
+                snapshot: () => Volatile.Read(ref throwing) != 0
+                    ? throw new Win32Exception("Process enumeration failed.")
+                    : world.Snapshot());
+
+            var refused = await Assert.ThrowsAsync<RuntimeStartException>(() => RuntimeFor(rig.Seams with { Cleanup = limits }, logs).StartAsync(Request(rig), Ct));
+            Assert.Contains("clean-up sweep of the Copilot runtime failed", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("cannot be confirmed", refused.Message, StringComparison.Ordinal);
+            Assert.True(logs.Has(Microsoft.Extensions.Logging.LogLevel.Error, "LateSweepFailed", nameof(Win32Exception)));
+            Assert.False(RuntimeProcessDiscovery.PendingCleanup.IsCompleted, "The late clean-up must hold the lock although the turn has settled.");
+            Assert.True(world.IsRunning(77));
+            Assert.Empty(world.Killed);
+
+            // The lock is held: a second start is refused within its bound and sends nothing.
+            var next = new Rig(_ => Task.CompletedTask);
+            var waited = Stopwatch.StartNew();
+            var second = await Assert.ThrowsAsync<RuntimeStartException>(() => RuntimeFor(next.Seams with { Cleanup = limits }).StartAsync(Request(next), Ct));
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5), "The refusal must come within the lock's bound.");
+            Assert.Contains("could not check", second.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("send", next.World.Log);
+            Assert.True(world.IsRunning(77));
+
+            // The late clean-up kept sweeping: once enumeration works, it ends 77 and lets go of the lock.
+            Volatile.Write(ref throwing, 0);
+            await Until(() => world.Killed.Contains(77), "the late clean-up killed the runtime");
+            Assert.False(world.IsRunning(77));
+        }
+        finally
+        {
+            Volatile.Write(ref throwing, 0);
+            await CleanupFinished();
+        }
+
+        // The lock was released: a start proceeds again.
+        var afterWorld = new World();
+        var after = new Rig(
+            async _ =>
+            {
+                await Task.Delay(50, Ct);
+                afterWorld.Spawn(88, Own);
+            },
+            afterWorld);
+        await using var session = await after.StartAsync(Ct);
+        Assert.Equal([88], session.ProcessIds);
     }
 
     // #187 N2: the sweep keeps throwing after the first turn has ended. The clean-up holds the lock

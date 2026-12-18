@@ -4,6 +4,7 @@ using Workbench.Core.Sessions;
 
 namespace Workbench.Copilot.Tests;
 
+[Collection(SharedStartLock.Name)]
 public sealed class ProcessDiscoveryTests
 {
     private const int Own = 100;

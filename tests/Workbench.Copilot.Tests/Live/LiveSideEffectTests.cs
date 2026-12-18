@@ -31,6 +31,7 @@ namespace Workbench.Copilot.Tests.Live;
 /// </para>
 /// </remarks>
 [Trait("Category", "Live")]
+[Collection(SharedStartLock.Name)]
 public sealed class LiveSideEffectTests
 {
     private const string EnableVariable = "WB_LIVE_COPILOT";
