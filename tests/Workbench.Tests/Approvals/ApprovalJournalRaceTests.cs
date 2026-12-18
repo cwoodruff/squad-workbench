@@ -83,7 +83,7 @@ public sealed partial class ApprovalJournalTests
     // --- The recorder and the session's broker alone ---
 
     [Fact]
-    [Trait("Security", "SEC-01")]
+    [Trait("Category", "WB-044")]
     public void ARegisteredRequestThatIsNeverAnnouncedIsJournaledAsCancelledWhenTheSessionCloses()
     {
         var (recorder, session, writer) = NewRecorder();
@@ -110,7 +110,7 @@ public sealed partial class ApprovalJournalTests
     [InlineData(ApprovalState.Cancelled, "cancelled")]
     [InlineData(ApprovalState.Allowed, "unconfirmed")]
     [InlineData(ApprovalState.Pending, "cancelled")]
-    [Trait("Security", "SEC-01")]
+    [Trait("Category", "WB-044")]
     public void AnOutcomeTheAdapterNeverReportedIsTheBrokersDenialOrCancelled(ApprovalState brokerState, string journaled)
     {
         // The Copilot adapter's order: announce, then register; then no outcome event is recorded.
