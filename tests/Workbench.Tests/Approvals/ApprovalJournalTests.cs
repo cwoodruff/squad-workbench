@@ -41,7 +41,7 @@ public sealed partial class ApprovalJournalTests : IDisposable
         _root.Dispose();
     }
 
-    [GeneratedRegex(@"^Approval ([0-9a-f-]+) (requested|allowed|denied|expired|cancelled)")]
+    [GeneratedRegex(@"^Approval ([0-9a-f-]+) (requested|allowed|denied|expired|cancelled|unconfirmed)")]
     private static partial Regex Line();
 
     private static (string Id, string What) Parse(TranscriptEntry entry)
