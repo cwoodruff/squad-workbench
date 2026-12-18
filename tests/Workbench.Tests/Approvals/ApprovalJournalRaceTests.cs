@@ -55,6 +55,11 @@ public sealed partial class ApprovalJournalTests
         Assert.Empty(broker.Pending);
     }
 
+    /// <summary>
+    /// A regression guard, not proof of the #180 fix: it passes with the fix reverted too, because
+    /// the fake announces the request after the decision anyway. It pins that a decision racing the
+    /// announcement still journals request, then outcome, once (WB-044).
+    /// </summary>
     [Theory]
     [InlineData("allow", "allowed")]
     [InlineData("deny", "denied")]
@@ -166,6 +171,30 @@ public sealed partial class ApprovalJournalTests
         Assert.Equal(ApprovalDecision.AllowOnce, runtime.Session.Inner.ReturnedDecisions["p1"]);
         var id = held[0].Id.ToString();
         Assert.Equal([(id, "requested"), (id, "allowed")], Approvals(_root.Journal.Read(info.Id)).Select(Parse));
+    }
+
+    [Fact]
+    [Trait("Category", "WB-044")]
+    public void ApprovalsStillOpenWhenTheSessionClosesAreJournaledOldestFirst()
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var journal = writer;
+        var sessionBroker = new JournaledApprovalBroker(new ApprovalBroker(), recorder);
+        ApprovalId[] ids = [ApprovalId.New(), ApprovalId.New(), ApprovalId.New(), ApprovalId.New()];
+
+        _ = sessionBroker.RequestAsync(Card(ids[0], "a"), Ct);
+        _ = sessionBroker.RequestAsync(Card(ids[1], "b"), Ct);
+        _ = sessionBroker.RequestAsync(Card(ids[2], "c"), Ct);
+
+        // Settling the first frees its slot and the fourth takes it, so the order the approvals
+        // are stored in would put the fourth first; the close journals them in the order they came.
+        recorder.Apply(Resolved(ids[0], ApprovalState.Denied));
+        _ = sessionBroker.RequestAsync(Card(ids[3], "d"), Ct);
+        recorder.CloseApprovals(JournalTestRoot.T0.AddMinutes(1));
+
+        Assert.Equal(
+            ids.SelectMany((id, index) => new[] { (id.ToString(), "requested"), (id.ToString(), index == 0 ? "denied" : "cancelled") }),
+            Approvals(_root.Journal.Read(session.Id)).Select(Parse));
     }
 
     [Fact]
