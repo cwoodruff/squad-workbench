@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using GitHub.Copilot;
@@ -802,6 +803,69 @@ public sealed class FirstTurnClaimTests
         Assert.True(logs.Has(Microsoft.Extensions.Logging.LogLevel.Warning, "ParentUnreadable", "88"));
         Assert.True(world.IsRunning(88));
         Assert.Empty(world.Killed);
+    }
+
+    // #187 N1: the first sweep throws (process enumeration failed) while the first turn has not
+    // ended. Nothing was confirmed, so the start is refused as unconfirmed, the lock stays held by
+    // the late clean-up, a second start is refused having sent nothing, and the clean-up still ends
+    // a process that appears once enumeration works again.
+    [Fact]
+    public async Task ASweepThatThrowsBeforeTheTurnHasEndedKeepsTheLockAndTheLateCleanupRuns()
+    {
+        var world = new World();
+        var logs = new Logs();
+        var throwing = 0;
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var limits = new CleanupLimits
+        {
+            TurnSettle = TimeSpan.FromMilliseconds(100),
+            Gate = TimeSpan.FromMilliseconds(200),
+            LateSweepInterval = TimeSpan.FromMilliseconds(50),
+        };
+        try
+        {
+            var rig = new Rig(
+                async _ =>
+                {
+                    Volatile.Write(ref throwing, 1); // Every snapshot after the baseline fails.
+                    sending.TrySetResult();
+                    await never.Task; // The turn does not end.
+                },
+                world,
+                snapshot: () => Volatile.Read(ref throwing) != 0
+                    ? throw new Win32Exception("Process enumeration failed.")
+                    : world.Snapshot());
+
+            var refused = await Assert.ThrowsAsync<RuntimeStartException>(() => RuntimeFor(rig.Seams with { Cleanup = limits }, logs).StartAsync(Request(rig), Ct));
+            Assert.Contains("cannot be confirmed", refused.Message, StringComparison.Ordinal);
+            Assert.True(logs.Has(Microsoft.Extensions.Logging.LogLevel.Error, "LateSweepFailed", nameof(Win32Exception)));
+            Assert.False(RuntimeProcessDiscovery.PendingCleanup.IsCompleted, "The late clean-up must hold the lock.");
+
+            // The lock is held: a second start is refused within its bound and sends nothing.
+            var next = new Rig(_ => Task.CompletedTask);
+            var waited = Stopwatch.StartNew();
+            var second = await Assert.ThrowsAsync<RuntimeStartException>(() => RuntimeFor(next.Seams with { Cleanup = limits }).StartAsync(Request(next), Ct));
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5), "The refusal must come within the lock's bound.");
+            Assert.Contains("could not check", second.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("send", next.World.Log);
+
+            // The late clean-up keeps sweeping: once enumeration works, a late child is ended while
+            // the turn still has not.
+            Volatile.Write(ref throwing, 0);
+            world.Spawn(77, Own);
+            await Until(() => world.Killed.Contains(77), "the late clean-up killed the late process");
+            Assert.False(world.IsRunning(77));
+            Assert.False(never.Task.IsCompleted);
+            Assert.False(RuntimeProcessDiscovery.PendingCleanup.IsCompleted);
+        }
+        finally
+        {
+            Volatile.Write(ref throwing, 0);
+            sending.TrySetResult();
+            never.TrySetResult();
+            await CleanupFinished();
+        }
     }
 
     // 5, with the real process table

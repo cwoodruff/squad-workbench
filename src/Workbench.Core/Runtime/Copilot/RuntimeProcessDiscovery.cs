@@ -103,7 +103,9 @@ internal static class RuntimeProcessDiscovery
     /// that appears late is still ended, whether or not the turn ever finishes. It releases the lock
     /// only after the turn has settled and a sweep that began after that found nothing of ours left.
     /// A process that survives a late sweep is logged as an error with its id, and every start
-    /// refused meanwhile names it (fail closed).
+    /// refused meanwhile names it (fail closed). A sweep that throws confirms nothing either: the
+    /// start is refused the same way and the clean-up takes the lock, whether or not the turn has
+    /// settled.
     /// </para>
     /// </remarks>
     public static async Task<IReadOnlyCollection<int>> StartAndClaimAsync(
@@ -152,9 +154,35 @@ internal static class RuntimeProcessDiscovery
                     // The sweep below still ends what the dispose did not.
                 }
 
-                var settled = await SettleAsync(turn, limits.TurnSettle).ConfigureAwait(false);
-                var survivors = await sweep.RunAsync().ConfigureAwait(false);
-                if (settled)
+                // Whatever the sweep does, including throw, either the stop is confirmed here or the
+                // lock passes to the late clean-up before this block is left (#187 N1).
+                var settled = false;
+                IReadOnlyList<ProcessRecord>? survivors = null;
+                try
+                {
+                    settled = await SettleAsync(turn, limits.TurnSettle).ConfigureAwait(false);
+                    survivors = await sweep.RunAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    // Not a clean sweep, so nothing is confirmed: the late clean-up sweeps again.
+                    CopilotLog.LateSweepFailed(logger, exception.GetType().Name, null);
+                }
+                finally
+                {
+                    if (!settled || survivors is null)
+                    {
+                        // The turn may still spawn the runtime, or the sweep could not look: the stop
+                        // is not confirmed, and the lock passes to the clean-up, which keeps sweeping
+                        // until it can be.
+                        releaseGate = false;
+                        sweep.Late = true;
+                        Volatile.Write(ref _heldBecause, survivors is null ? SweepFailedReason : survivors.Count > 0 ? SurvivorReason(survivors) : TurnPendingReason);
+                        Volatile.Write(ref _cleanup, Task.Run(() => SweepUntilSettledAsync(turn, sweep, limits.LateSweepInterval, logger), CancellationToken.None));
+                    }
+                }
+
+                if (settled && survivors is not null)
                 {
                     if (survivors.Count > 0)
                     {
@@ -164,21 +192,20 @@ internal static class RuntimeProcessDiscovery
                     throw;
                 }
 
-                // The turn may still spawn the runtime: the stop is not confirmed, and the lock passes
-                // to the clean-up, which keeps sweeping until it can be.
-                releaseGate = false;
-                sweep.Late = true;
-                Volatile.Write(ref _heldBecause, survivors.Count > 0 ? SurvivorReason(survivors) : TurnPendingReason);
-                CopilotLog.CleanupContinues(logger, limits.TurnSettle.TotalSeconds, null);
-                if (survivors.Count > 0)
+                if (!settled)
+                {
+                    CopilotLog.CleanupContinues(logger, limits.TurnSettle.TotalSeconds, null);
+                }
+
+                if (survivors is { Count: > 0 })
                 {
                     CopilotLog.SurvivedStop(logger, Pids(survivors), null);
                 }
 
-                Volatile.Write(ref _cleanup, Task.Run(() => SweepUntilSettledAsync(turn, sweep, limits.LateSweepInterval, logger), CancellationToken.None));
                 throw new RuntimeStartException(
-                    "The start was stopped, but the Copilot runtime's first turn did not end within " + Seconds(limits.TurnSettle)
-                    + (survivors.Count > 0 ? " and " + Describe(survivors) + " of the runtime is still running" : string.Empty)
+                    "The start was stopped, but "
+                    + (settled ? "the clean-up sweep of the Copilot runtime failed" : "the Copilot runtime's first turn did not end within " + Seconds(limits.TurnSettle))
+                    + (survivors is { Count: > 0 } ? " and " + Describe(survivors) + " of the runtime is still running" : string.Empty)
                     + ", so the stop cannot be confirmed. Clean-up continues, and new sessions are refused until it has finished.",
                     failure);
             }
@@ -198,6 +225,10 @@ internal static class RuntimeProcessDiscovery
     private const string TurnPendingReason =
         "an earlier start was stopped, but its first turn has not ended, so a runtime process of it could still appear. "
         + "New sessions are refused until its clean-up has finished.";
+
+    private const string SweepFailedReason =
+        "the clean-up of an earlier stopped start could not check for its runtime processes. "
+        + "New sessions are refused until a check succeeds and finds none left.";
 
     private static string SurvivorReason(IReadOnlyCollection<ProcessRecord> survivors) =>
         Describe(survivors) + " of the Copilot runtime from an earlier stopped start is still running after being killed. "
@@ -236,6 +267,7 @@ internal static class RuntimeProcessDiscovery
                 // Read before the sweep: a sweep that starts after the turn ended sees all it spawned.
                 var ended = turn.IsCompleted;
                 IReadOnlyList<ProcessRecord> survivors;
+                var failed = false;
                 try
                 {
                     survivors = await sweep.RunAsync().ConfigureAwait(false);
@@ -244,8 +276,10 @@ internal static class RuntimeProcessDiscovery
                 {
                     // Not a clean sweep: report it and try again; the lock stays held.
                     CopilotLog.LateSweepFailed(logger, exception.GetType().Name, null);
+                    Volatile.Write(ref _heldBecause, SweepFailedReason);
                     survivors = [];
                     ended = false;
+                    failed = true;
                 }
 
                 if (survivors.Count == 0 && ended)
@@ -264,7 +298,7 @@ internal static class RuntimeProcessDiscovery
 
                     Volatile.Write(ref _heldBecause, SurvivorReason(survivors));
                 }
-                else
+                else if (!failed)
                 {
                     Volatile.Write(ref _heldBecause, TurnPendingReason);
                 }
