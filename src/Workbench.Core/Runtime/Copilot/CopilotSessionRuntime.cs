@@ -118,6 +118,8 @@ internal sealed record RuntimeSeams
 
     public TimeSpan ClaimWait { get; init; } = TimeSpan.FromSeconds(5);
 
+    public TimeSpan TurnSettleWait { get; init; } = RuntimeProcessDiscovery.DefaultTurnSettleWait;
+
     public CopilotAgentHostFactory? Hosts { get; init; }
 }
 
@@ -238,11 +240,12 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         _processIds = await RuntimeProcessDiscovery.StartAndClaimAsync(
             (seams.Snapshot ?? (path => () => RuntimeProcessDiscovery.Snapshot(path)))(executable),
             seams.OwnPid,
-            () => SendAsync(_request.Prompt, ct),
+            () => Task.FromResult(QueueTurn(_request.Prompt)),
             AbandonAsync,
             seams.Table,
             seams.ClaimWait,
-            ct).ConfigureAwait(false);
+            ct,
+            seams.TurnSettleWait).ConfigureAwait(false);
         _claim.TrySetResult(true);
     }
 
@@ -257,6 +260,14 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
 
     public Task SendAsync(string input, CancellationToken ct)
     {
+        QueueTurn(input);
+        return Task.CompletedTask;
+    }
+
+    // Queues a turn behind the previous one and returns it. The first turn is where the SDK spawns its
+    // runtime, so the start's abandon path waits for this task to settle before it sweeps (#187).
+    private Task QueueTurn(string input)
+    {
         ArgumentNullException.ThrowIfNull(input);
 
         if (Volatile.Read(ref _stopped) != 0 || _host is null || !_ready)
@@ -267,9 +278,8 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         lock (_gate)
         {
             _lastTurn = RunTurnAsync(_lastTurn, input);
+            return _lastTurn;
         }
-
-        return Task.CompletedTask;
     }
 
     public async Task StopAsync(CancellationToken ct)

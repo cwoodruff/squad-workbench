@@ -403,6 +403,166 @@ public sealed class FirstTurnClaimTests
         Assert.False(new Rig(_ => Task.CompletedTask, readable: false).Runtime.Capabilities.ProcessIds);
     }
 
+    // #187 item 3: Windows and Linux parent-pid reads are WB-036. Until then the shipped runtime (no
+    // seams) must report no process ids there and refuse the start before anything is created or sent.
+    public static bool NotMacOS => !OperatingSystem.IsMacOS();
+
+    [Fact]
+    public void TheShippedRuntimeReadsParentsAndOffersProcessIdsOnMacOSOnly()
+    {
+        Assert.Equal(OperatingSystem.IsMacOS(), RuntimeProcessDiscovery.ParentPidReadable);
+        Assert.Equal(OperatingSystem.IsMacOS(), RuntimeSeams.Real.ParentPidReadable);
+        Assert.Equal(OperatingSystem.IsMacOS(), new CopilotSessionRuntime().Capabilities.ProcessIds);
+    }
+
+    [Fact(Skip = "Parent pids are readable on macOS; the refusal there is covered with the seam.", SkipUnless = nameof(NotMacOS))]
+    public async Task OffMacOSTheShippedRuntimeRefusesEverySessionFailingClosed()
+    {
+        var runtime = new CopilotSessionRuntime();
+        var request = new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = new Broker(), Prompt = "do the thing" };
+
+        var error = await Assert.ThrowsAsync<RuntimeStartException>(() => runtime.StartAsync(request, Ct));
+
+        Assert.Contains("WB-036", error.Message, StringComparison.Ordinal);
+    }
+
+    // #187 item 2: the session reports no process id until the claim has succeeded.
+    [Fact]
+    public async Task ProcessIdsStayEmptyUntilTheClaimAndAfterAFailedOne()
+    {
+        var world = new World();
+        CopilotRuntimeSession? session = null;
+        var seen = new List<int>();
+        var rig = new Rig(
+            async _ =>
+            {
+                await Task.Delay(250, Ct);
+                world.Spawn(77, Own);
+            },
+            world,
+            snapshot: () =>
+            {
+                lock (seen)
+                {
+                    seen.Add(session!.ProcessIds.Count);
+                }
+
+                return world.Snapshot();
+            });
+        session = NewSession(rig);
+
+        Assert.Empty(session.ProcessIds);
+        await session.OpenAsync(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, null, "/verified/copilot-runtime", rig.Seams, Ct);
+        await using (session)
+        {
+            Assert.True(seen.Count >= 2, "The claim should have polled while the process did not exist yet.");
+            Assert.All(seen, count => Assert.Equal(0, count));
+            Assert.Equal([77], session.ProcessIds);
+        }
+
+        var failed = new Rig(_ => Task.CompletedTask);
+        await using var refused = NewSession(failed);
+        await Assert.ThrowsAsync<RuntimeStartException>(() => refused.OpenAsync(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, null, "/verified/copilot-runtime", failed.Seams, Ct));
+        Assert.Empty(refused.ProcessIds);
+    }
+
+    private static CopilotRuntimeSession NewSession(Rig rig) => new(
+        new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = rig.Broker, Prompt = "do the thing" },
+        Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+        TimeProvider.System);
+
+    // #187 item 1: Stop lands while the SDK is still spawning its runtime inside the first turn. The
+    // spawn cannot be cancelled and completes after the dispose; the sweep must still see and end it.
+    [Fact]
+    public async Task StopWhileTheFirstTurnIsSpawningEndsTheProcessThatAppearsAfterTheDispose()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var world = new World();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var spawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig(
+            async _ =>
+            {
+                sending.TrySetResult();
+                await spawn.Task; // Ignores cancellation, like a Process.Start already under way.
+                world.Spawn(77, Own);
+            },
+            world,
+            onDispose: () =>
+            {
+                // The spawn finishes only after the agent has been disposed.
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(200, CancellationToken.None);
+                    spawn.TrySetResult();
+                });
+                return Task.CompletedTask;
+            });
+
+        var starting = rig.StartAsync(cancel.Token);
+        await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting);
+
+        // Ended before the stop returned: the sweep ran after the turn had settled, not before.
+        Assert.Contains(77, world.Killed);
+        Assert.False(world.IsRunning(77));
+        var log = world.Log;
+        Assert.True(At(log, "dispose") < At(log, "process 77"), "The process must have appeared after the dispose for this test to mean anything.");
+    }
+
+    // #187 item 1, the bound: a first turn that has not settled within the wait does not hold the
+    // stop forever, but no other start may begin until it settles and a second sweep has run.
+    [Fact]
+    public async Task AFirstTurnThatSettlesLateIsSweptLateAndBlocksOtherStartsUntilThen()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var world = new World();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var spawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig(
+            async _ =>
+            {
+                sending.TrySetResult();
+                await spawn.Task;
+                world.Spawn(77, Own);
+            },
+            world);
+        var late = rig.Seams with { TurnSettleWait = TimeSpan.FromMilliseconds(100) };
+        var runtime = new CopilotSessionRuntime(new RuntimeLaunchCheck(), null, null, null, late);
+
+        var starting = runtime.StartAsync(new SessionStartRequest { WorkingDirectory = Path.GetTempPath(), ApprovalBroker = rig.Broker, Prompt = "do the thing" }, cancel.Token);
+        await sending.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting);
+        Assert.Empty(world.Killed);
+
+        // A second start must wait for the gate until the late sweep has run.
+        var killedWhenNextStartBegan = -1;
+        var next = new Rig(
+            _ => Task.CompletedTask,
+            snapshot: () =>
+            {
+                if (Volatile.Read(ref killedWhenNextStartBegan) < 0)
+                {
+                    Volatile.Write(ref killedWhenNextStartBegan, world.Killed.Count);
+                }
+
+                return [];
+            });
+        var nextStart = next.StartAsync(Ct);
+        await Task.Delay(300, Ct);
+        Assert.Equal(-1, Volatile.Read(ref killedWhenNextStartBegan));
+
+        spawn.TrySetResult();
+        await Assert.ThrowsAsync<RuntimeStartException>(() => nextStart);
+
+        Assert.Equal([77], world.Killed);
+        Assert.False(world.IsRunning(77));
+        Assert.Equal(1, killedWhenNextStartBegan);
+    }
+
     // 5, with the real process table
     [Fact(Skip = "Needs the real process table and the OS parent: not run on Windows (ADR-0004 addendum).", SkipUnless = nameof(NotWindows))]
     public async Task StopBeforeTheClaimCancelsTheSendKillsAProcessTheDisposeLeftAndLeavesNoOrphan()

@@ -54,7 +54,7 @@ public sealed class ProcessDiscoveryTests
         }
 
         var claims = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
-            RuntimeProcessDiscovery.StartAndClaimAsync(Snapshot, Own, Send, () => Task.CompletedTask, new Table(), TimeSpan.FromSeconds(2), CancellationToken.None)));
+            RuntimeProcessDiscovery.StartAndClaimAsync(Snapshot, Own, async () => { await Send(); return Task.CompletedTask; }, () => Task.CompletedTask, new Table(), TimeSpan.FromSeconds(2), CancellationToken.None)));
 
         Assert.Equal(1, maxInside);
         Assert.All(claims, c => Assert.Single(c));
@@ -74,7 +74,7 @@ public sealed class ProcessDiscoveryTests
             () =>
             {
                 sent = true;
-                return Task.CompletedTask;
+                return Task.FromResult(Task.CompletedTask);
             },
             () => Task.CompletedTask,
             new Table(),

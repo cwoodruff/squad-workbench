@@ -49,27 +49,38 @@ internal static class RuntimeProcessDiscovery
         return found;
     }
 
+    /// <summary>The longest the abandon path waits for the first turn to settle before it sweeps.</summary>
+    public static readonly TimeSpan DefaultTurnSettleWait = TimeSpan.FromSeconds(10);
+
     /// <summary>
-    /// Sends the first turn (<paramref name="send"/>, which must not wait for the turn to finish) and
-    /// claims the runtime process it makes the SDK start: exactly one process that was not running
-    /// before, whose executable is the verified one (the caller's snapshot) and whose parent is
-    /// <paramref name="ownPid"/>. Zero, more than one, or an unreadable parent refuses the claim.
+    /// Sends the first turn (<paramref name="send"/>, which queues the turn and returns the task of
+    /// that turn without waiting for it to finish) and claims the runtime process it makes the SDK
+    /// start: exactly one process that was not running before, whose executable is the verified one
+    /// (the caller's snapshot) and whose parent is <paramref name="ownPid"/>. Zero, more than one, or
+    /// an unreadable parent refuses the claim.
     /// </summary>
     /// <remarks>
     /// Snapshot, send, claim and the clean-up on failure run under one adapter-wide lock so
     /// overlapping starts cannot claim each other's runtime. On any failure (including cancellation,
-    /// which is how Stop works before the claim) <paramref name="abandon"/> disposes the agent, then
-    /// any process that is new, has the verified path and is ours by parentage is killed with its
-    /// tree and confirmed gone. A process with another parent is never touched.
+    /// which is how Stop works before the claim) <paramref name="abandon"/> cancels the turn and
+    /// disposes the agent; then the first turn is awaited until it has settled, because the SDK
+    /// spawns its runtime inside that turn and a spawn already in progress completes after the
+    /// dispose (#187); only then are processes that are new, have the verified path and are ours by
+    /// parentage killed with their tree and confirmed gone. A process with another parent is never
+    /// touched. If the turn has not settled within <paramref name="settleWait"/> the sweep runs
+    /// anyway, the failure is returned to the caller, and the lock stays held until the turn has
+    /// settled and a second sweep has run, so no later start can begin while a runtime of this one
+    /// could still appear (fail closed).
     /// </remarks>
     public static async Task<IReadOnlyCollection<int>> StartAndClaimAsync(
         Func<IReadOnlyList<RuntimeProcess>> snapshot,
         int ownPid,
-        Func<Task> send,
+        Func<Task<Task>> send,
         Func<Task> abandon,
         IProcessTable table,
         TimeSpan wait,
-        CancellationToken ct)
+        CancellationToken ct,
+        TimeSpan? settleWait = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(send);
@@ -77,20 +88,90 @@ internal static class RuntimeProcessDiscovery
         ArgumentNullException.ThrowIfNull(table);
 
         await StartGate.WaitAsync(ct).ConfigureAwait(false);
+        var releaseGate = true;
         try
         {
             // The baseline only: nothing is claimed before the send.
             var before = snapshot().Select(process => process.Pid).ToHashSet();
+            var turn = Task.CompletedTask;
             try
             {
-                await send().ConfigureAwait(false);
+                turn = await send().ConfigureAwait(false);
                 return await WaitForClaimAsync(snapshot, before, ownPid, wait, ct).ConfigureAwait(false);
             }
             catch
             {
-                await AbandonAsync(snapshot, before, ownPid, abandon, table).ConfigureAwait(false);
+                try
+                {
+                    await abandon().ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    // The sweep below still ends what the dispose did not.
+                }
+
+                var settled = await SettleAsync(turn, settleWait ?? DefaultTurnSettleWait).ConfigureAwait(false);
+                try
+                {
+                    await SweepAsync(snapshot, before, ownPid, table).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (!settled)
+                    {
+                        // The lock passes to the late sweep, which releases it once the turn has settled.
+                        releaseGate = false;
+                        _ = SweepWhenSettledAsync(turn, snapshot, before, ownPid, table);
+                    }
+                }
+
                 throw;
             }
+        }
+        finally
+        {
+            if (releaseGate)
+            {
+                StartGate.Release();
+            }
+        }
+    }
+
+    // True when the turn has ended (in any state) within the wait.
+    private static async Task<bool> SettleAsync(Task turn, TimeSpan wait)
+    {
+        if (turn.IsCompleted)
+        {
+            return true;
+        }
+
+        var finished = await Task.WhenAny(turn, Task.Delay(wait, CancellationToken.None)).ConfigureAwait(false);
+        return finished == turn;
+    }
+
+    private static async Task SweepWhenSettledAsync(
+        Task turn,
+        Func<IReadOnlyList<RuntimeProcess>> snapshot,
+        HashSet<int> before,
+        int ownPid,
+        IProcessTable table)
+    {
+        try
+        {
+            try
+            {
+                await turn.ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // Only the end of the turn matters here, not how it ended.
+            }
+
+            await SweepAsync(snapshot, before, ownPid, table).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Nobody awaits this sweep; a survivor here has already been reported by the first sweep's caller.
         }
         finally
         {
@@ -134,22 +215,13 @@ internal static class RuntimeProcessDiscovery
         }
     }
 
-    private static async Task AbandonAsync(
+    // Kills every process that is new, has the verified path and is ours by parentage, and confirms it gone.
+    private static async Task SweepAsync(
         Func<IReadOnlyList<RuntimeProcess>> snapshot,
         HashSet<int> before,
         int ownPid,
-        Func<Task> abandon,
         IProcessTable table)
     {
-        try
-        {
-            await abandon().ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // The sweep below still ends what the dispose did not.
-        }
-
         var survivors = snapshot()
             .Where(process => !before.Contains(process.Pid) && process.ParentPid == ownPid)
             .Select(process => table.Capture(process.Pid))
