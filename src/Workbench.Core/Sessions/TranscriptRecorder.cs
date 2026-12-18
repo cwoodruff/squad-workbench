@@ -318,11 +318,20 @@ internal sealed class TranscriptRecorder
 
     /// <summary>
     /// Journals every approval still open, called once when the session's journal is about to be
-    /// completed (#180, FR-23). A request the adapter never announced is journaled from what was
-    /// put to the broker; an outcome the adapter never reported is journaled as the broker's
-    /// denial (Denied, Expired, Cancelled) when it has one, and otherwise as Cancelled: the adapter
-    /// allows only after its outcome event was published (SEC-01), so an approval whose outcome
-    /// never arrived was not allowed. Afterwards no approval is noted or journaled.
+    /// completed, after the pump has applied what was left in the runtime's event stream (#180,
+    /// FR-23). A request the adapter never announced is journaled from what was put to the broker.
+    /// An outcome the adapter never reported is journaled from the broker's result:
+    /// <list type="bullet">
+    /// <item><description>Denied, Expired or Cancelled as that denial: the runtime was not allowed.</description></item>
+    /// <item><description>No result yet as Cancelled: the session's end cancels it, and the runtime is denied.</description></item>
+    /// <item><description>
+    /// Allowed as <em>unconfirmed</em>, never as Cancelled or Denied. The adapter allows once it has
+    /// published its outcome event (SEC-01), and an allow it could not publish is a denial, so a
+    /// missing report alone does not say which the runtime got. The entry says the user allowed it
+    /// and that the runtime's outcome is not recorded.
+    /// </description></item>
+    /// </list>
+    /// Afterwards no approval is noted or journaled.
     /// </summary>
     public void CloseApprovals(DateTimeOffset at)
     {
@@ -341,8 +350,9 @@ internal sealed class TranscriptRecorder
                     Add(TranscriptEntryKind.Approval, Announcement(request), TextOf(Announcement(request)));
                 }
 
-                var resolved = new PermissionResolved { Sequence = -1, Timestamp = at, ApprovalId = id, Outcome = Unreported(open.Resolution) };
-                Add(TranscriptEntryKind.Approval, resolved, TextOf(resolved));
+                var outcome = Unreported(open.Resolution);
+                var resolved = new PermissionResolved { Sequence = -1, Timestamp = at, ApprovalId = id, Outcome = outcome };
+                Add(TranscriptEntryKind.Approval, resolved, outcome == ApprovalState.Allowed ? Unconfirmed(id) : TextOf(resolved));
                 _settled.Add(id);
             }
 
@@ -350,11 +360,13 @@ internal sealed class TranscriptRecorder
         }
     }
 
-    /// <summary>The outcome of an approval whose outcome event never arrived: the broker's denial, or Cancelled.</summary>
+    /// <summary>The broker's result for an approval whose outcome event never arrived, or Cancelled when it has none.</summary>
     private static ApprovalState Unreported(Task<ApprovalResolution>? resolution) =>
-        resolution is { IsCompletedSuccessfully: true, Result: { IsValid: true } result } && result.State != ApprovalState.Allowed
-            ? result.State
-            : ApprovalState.Cancelled;
+        resolution is { IsCompletedSuccessfully: true, Result: { IsValid: true } result } ? result.State : ApprovalState.Cancelled;
+
+    /// <summary>The entry for an allow whose outcome the adapter never reported: it says what is known and claims nothing else.</summary>
+    private static string Unconfirmed(ApprovalId id) =>
+        $"Approval {id} unconfirmed: allowed by the user, but the runtime's outcome was not recorded before the session ended.";
 
     /// <summary>The announcement the adapter would have made for a request it put to the broker.</summary>
     private static PermissionRequested Announcement(ApprovalRequest request) => new()

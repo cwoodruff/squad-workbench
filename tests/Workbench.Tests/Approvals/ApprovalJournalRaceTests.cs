@@ -9,13 +9,14 @@ namespace Workbench.Tests.Approvals;
 
 /// <summary>
 /// #180: a request the broker registered is always journaled, with its outcome, however a decision
-/// or a stop races the adapter's announcement. None of these tests waits for the announcement.
+/// or a stop races the adapter's announcement or the pump falls behind the adapter's outcome event.
+/// The tests of a race with the announcement never wait for it.
 /// </summary>
 public sealed partial class ApprovalJournalTests
 {
     [Theory]
     [InlineData(null, "cancelled")]
-    [InlineData("allow", "cancelled")]
+    [InlineData("allow", "unconfirmed")]
     [InlineData("deny", "denied")]
     [InlineData("expire", "expired")]
     [Trait("Security", "SEC-01")]
@@ -107,13 +108,15 @@ public sealed partial class ApprovalJournalTests
     [InlineData(ApprovalState.Denied, "denied")]
     [InlineData(ApprovalState.Expired, "expired")]
     [InlineData(ApprovalState.Cancelled, "cancelled")]
-    [InlineData(ApprovalState.Allowed, "cancelled")]
+    [InlineData(ApprovalState.Allowed, "unconfirmed")]
     [InlineData(ApprovalState.Pending, "cancelled")]
     [Trait("Security", "SEC-01")]
     public void AnOutcomeTheAdapterNeverReportedIsTheBrokersDenialOrCancelled(ApprovalState brokerState, string journaled)
     {
-        // The Copilot adapter's order: announce, then register; then the outcome event is refused
-        // (the session is stopping). An allow that was never reported was never returned (SEC-01).
+        // The Copilot adapter's order: announce, then register; then no outcome event is recorded.
+        // A denial is journaled as such. An allow is journaled as unconfirmed, never as cancelled:
+        // the adapter allows once it has published the event, so a missing report does not mean
+        // the runtime was denied (#180).
         var (recorder, session, writer) = NewRecorder();
         using var journal = writer;
         var broker = new ApprovalBroker();
@@ -139,6 +142,30 @@ public sealed partial class ApprovalJournalTests
         recorder.CloseApprovals(JournalTestRoot.T0.AddMinutes(1));
 
         Assert.Equal([(id.ToString(), "requested"), (id.ToString(), journaled)], Approvals(_root.Journal.Read(session.Id)).Select(Parse));
+    }
+
+    [Fact]
+    [Trait("Category", "WB-044")]
+    public async Task AnAllowThePumpHasNotReadWhenTheStopStopsWaitingIsJournaledAsAllowed()
+    {
+        PlayThrough();
+        var broker = new ApprovalBroker();
+        var runtime = new HeldRuntime(new FakeSessionRuntime(ScenarioCatalog.Load("one-approval"), _time));
+        var manager = Create(runtime, broker);
+        var info = await manager.StartAsync(StartRequest(), Ct);
+        var held = await WaitForPendingAsync(broker, manager, info.Id, 1);
+
+        // The adapter publishes the allow and returns it to the runtime; the pump is held before it
+        // reads the allow, until the runtime is disposed. The stop's wait for the pump (5 s) runs
+        // out first, so the close starts with the allow still unread in the stream.
+        broker.Decide(held[0].Id, ApprovalDecision.AllowOnce);
+        await runtime.Session!.Holding.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await manager.StopAsync(info.Id, Ct);
+
+        Assert.True(runtime.Session.ReleasedByDispose);
+        Assert.Equal(ApprovalDecision.AllowOnce, runtime.Session.Inner.ReturnedDecisions["p1"]);
+        var id = held[0].Id.ToString();
+        Assert.Equal([(id, "requested"), (id, "allowed")], Approvals(_root.Journal.Read(info.Id)).Select(Parse));
     }
 
     [Fact]
@@ -240,6 +267,68 @@ public sealed partial class ApprovalJournalTests
         }
 
         public void Decide(ApprovalId id, ApprovalDecision decision) => inner.Decide(id, decision);
+    }
+
+    /// <summary>The fake runtime, its pump held at the first outcome event until the runtime is disposed.</summary>
+    private sealed class HeldRuntime(FakeSessionRuntime inner) : ISessionRuntime
+    {
+        public HeldSession? Session { get; private set; }
+
+        public RuntimeCapabilities Capabilities => inner.Capabilities;
+
+        public async Task<IRuntimeSession> StartAsync(SessionStartRequest request, CancellationToken ct) =>
+            Session = new HeldSession(await inner.StartAsync(request, ct));
+    }
+
+    private sealed class HeldSession(FakeRuntimeSession inner) : IRuntimeSession
+    {
+        private readonly TaskCompletionSource _holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public FakeRuntimeSession Inner => inner;
+
+        /// <summary>Completes when the pump has been handed the outcome event and is held before applying it.</summary>
+        public Task Holding => _holding.Task;
+
+        /// <summary>Whether the pump was still held when the runtime was disposed.</summary>
+        public bool ReleasedByDispose { get; private set; }
+
+        public string SessionId => inner.SessionId;
+
+        public IAsyncEnumerable<RuntimeEvent> Events => Hold();
+
+        public IReadOnlyCollection<int> ProcessIds => inner.ProcessIds;
+
+        public AgentResolution Agent => inner.Agent;
+
+        public Task SendAsync(string input, CancellationToken ct) => inner.SendAsync(input, ct);
+
+        public Task StopAsync(CancellationToken ct) => inner.StopAsync(ct);
+
+        public async ValueTask DisposeAsync()
+        {
+            await inner.DisposeAsync();
+            ReleasedByDispose = _holding.Task.IsCompleted && !_release.Task.IsCompleted;
+            _release.TrySetResult();
+        }
+
+        private async IAsyncEnumerable<RuntimeEvent> Hold([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await foreach (var runtimeEvent in inner.Events.WithCancellation(ct))
+            {
+                if (runtimeEvent is PermissionResolved && _holding.TrySetResult())
+                {
+                    // Held until the runtime is disposed, and a little after: the pump is still
+                    // behind when the close would journal the open approvals. The delay only makes
+                    // a close that does not wait for the pump fail every time; a close that waits
+                    // passes whatever its length.
+                    await _release.Task;
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), CancellationToken.None);
+                }
+
+                yield return runtimeEvent;
+            }
+        }
     }
 
     /// <summary>The fake runtime, telling when a stop was asked and whether a request was announced.</summary>
