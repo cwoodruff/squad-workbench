@@ -135,7 +135,7 @@ internal sealed class SessionManager : ISessionManager
                 new SessionStartRequest
                 {
                     WorkingDirectory = request.WorkingDirectory,
-                    ApprovalBroker = _broker,
+                    ApprovalBroker = new JournaledApprovalBroker(_broker, live.Recorder),
                     Prompt = request.Prompt,
                     Agent = request.Agent,
                 },
@@ -475,6 +475,10 @@ internal sealed class SessionManager : ISessionManager
         {
             _records.Clear(live.Session.Id);
         }
+
+        // Every request the broker held for the session is journaled with its outcome, however a
+        // decision or a stop raced the adapter's events (#180).
+        live.Recorder!.CloseApprovals(_time.GetUtcNow());
 
         var session = live.Session;
         if (session.IsTerminal && session.ExitReason is { } reason)
