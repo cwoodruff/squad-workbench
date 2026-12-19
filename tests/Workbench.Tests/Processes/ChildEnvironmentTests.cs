@@ -1,5 +1,6 @@
 using System.Collections;
 using Workbench.Core.Processes;
+using Workbench.Core.Runtime.Copilot;
 
 namespace Workbench.Tests.Processes;
 
@@ -29,6 +30,40 @@ public sealed class ChildEnvironmentTests
 
         Assert.DoesNotContain(name, reduced.Keys);
         Assert.Equal("/home/u", reduced["HOME"]);
+    }
+
+    public static TheoryData<string, bool> LoaderVariables => new()
+    {
+        { "NODE_OPTIONS", false }, { "NODE_OPTIONS", true }, { "node_options", true }, { "Node_Options", false },
+        { "NODE_PATH", false }, { "NODE_PATH", true }, { "NODE_EXTRA_CA_CERTS", false }, { "node_extra_ca_certs", true },
+        { "LD_PRELOAD", false }, { "DYLD_INSERT_LIBRARIES", false }, { "DYLD_LIBRARY_PATH", false }, { "dyld_framework_path", true },
+    };
+
+    /// <summary>
+    /// Bishop R1 on #223: a loader variable with a relative value (<c>NODE_OPTIONS=--require ./evil.js</c>)
+    /// would resolve against the project, the child's working directory, so it never reaches the child.
+    /// Names compare ignoring case, as on Windows.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LoaderVariables))]
+    [Trait("Security", "SEC-04")]
+    public void LoaderVariablesAreDropped(string name, bool windows)
+    {
+        var reduced = ChildEnvironment.Reduce(new Hashtable { [name] = "--require ./evil.js", ["HOME"] = "/home/u" }, windows);
+
+        Assert.False(reduced.ContainsKey(name), $"{name} reached the child.");
+        Assert.Equal("/home/u", reduced["HOME"]);
+    }
+
+    /// <summary>
+    /// ChildEnvironment mirrors ADR-0004's launch-guard list instead of reading it, so this pins the
+    /// two together: every name Workbench refuses for the Copilot runtime is also kept from squad.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-04")]
+    public void EveryNameTheLaunchGuardRefusesIsDropped()
+    {
+        Assert.All(LaunchGuard.RefusedEnvironmentNames, name => Assert.True(ChildEnvironment.IsDropped(name), $"{name} is refused by LaunchGuard but would reach squad."));
     }
 
     [Fact]

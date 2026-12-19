@@ -278,6 +278,82 @@ public sealed class BoundedProcessRunnerTests : IDisposable
         Assert.False(File.Exists(marker), "The planted node ran.");
     }
 
+    /// <summary>
+    /// Bishop R1 on #223 (ADR-0004, design review risk 1): npm's <c>squad</c> runs under
+    /// <c>node</c> with the project as its working directory, and node resolves
+    /// <c>NODE_OPTIONS=--require ./evil.js</c> against it. With that value in the user's environment,
+    /// an <c>evil.js</c> planted in the project must still not run. On macOS and Linux the child has
+    /// npm's shape, a <c>#!/usr/bin/env node</c> script; Windows runs only <c>.exe</c>, so
+    /// <c>node.exe</c> is started with the script as its argument.
+    /// Checklist name <c>Sec04_NodeOptionsRequire_PlantedInProject_NeverRuns</c> (CA1707 bars the underscores).
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-04")]
+    public async Task Sec04NodeOptionsRequirePlantedInProjectNeverRuns()
+    {
+        var node = FindNode();
+        Assert.SkipWhen(node is null, "node is not on this machine's PATH, and only a real node shows that NODE_OPTIONS would load the planted file. CI runners have node.");
+
+        var project = _tree.Dir("project");
+        var marker = Path.Combine(_tree.Root, "planted-require-ran");
+        ProcessTestTree.WriteFile(project, "evil.js", $"require('fs').writeFileSync({JsonSerializer.Serialize(marker)}, 'planted');\n", executable: false);
+        var npm = _tree.Dir("npm");
+        string executable;
+        string[] arguments;
+        if (OperatingSystem.IsWindows())
+        {
+            executable = node!;
+            arguments = [ProcessTestTree.WriteFile(npm, "squad.js", "process.exit(0);\n", executable: false)];
+        }
+        else
+        {
+            executable = ProcessTestTree.WriteFile(npm, "squad", "#!/usr/bin/env node\nprocess.exit(0);\n");
+            arguments = ["health"];
+        }
+
+        var separator = OperatingSystem.IsWindows() ? ";" : ":";
+        var parent = new Hashtable();
+        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            var name = (string)entry.Key;
+            if (!string.Equals(name, "PATH", StringComparison.OrdinalIgnoreCase) && !string.Equals(name, "NODE_OPTIONS", StringComparison.OrdinalIgnoreCase))
+            {
+                parent[name] = entry.Value;
+            }
+        }
+
+        parent["PATH"] = Path.GetDirectoryName(node) + separator + (OperatingSystem.IsWindows() ? Environment.SystemDirectory : "/usr/bin:/bin");
+        parent["NODE_OPTIONS"] = "--require ./evil.js";
+
+        // Control: with the parent's environment passed through as it is, node loads the planted file.
+        var control = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = project };
+        foreach (var argument in arguments)
+        {
+            control.ArgumentList.Add(argument);
+        }
+
+        control.Environment.Clear();
+        foreach (DictionaryEntry entry in parent)
+        {
+            control.Environment[(string)entry.Key] = (string?)entry.Value;
+        }
+
+        using (var process = Process.Start(control)!)
+        {
+            await process.WaitForExitAsync(Ct).WaitAsync(ProcessTestTree.Bound, Ct);
+        }
+
+        Assert.True(File.Exists(marker), "Control run: NODE_OPTIONS did not load the planted evil.js, so the test proves nothing.");
+        File.Delete(marker);
+
+        var result = await new BoundedProcessRunner(() => parent, TimeProvider.System).RunAsync(
+            new ProcessRunRequest(executable, arguments, project, Generous, 1024 * 1024),
+            Ct);
+
+        Assert.Equal(new { Outcome = ProcessOutcome.Exited, ExitCode = (int?)0 }, new { result.Outcome, result.ExitCode });
+        Assert.False(File.Exists(marker), "NODE_OPTIONS reached node and the planted evil.js ran.");
+    }
+
     [Fact]
     [Trait("Security", "SEC-04")]
     public async Task ARelativeExecutableOrWorkingDirectoryIsRefused()
@@ -325,6 +401,17 @@ public sealed class BoundedProcessRunnerTests : IDisposable
         Assert.Equal(ProcessOutcome.Unavailable, result.Outcome);
         Assert.Contains("SEC-05", result.Reason, StringComparison.Ordinal);
         Assert.False(File.Exists(marker), "The shim ran.");
+    }
+
+    /// <summary>The first <c>node</c> found in a fully qualified entry of this process's PATH, or null.</summary>
+    private static string? FindNode()
+    {
+        var name = OperatingSystem.IsWindows() ? "node.exe" : "node";
+        return (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(Path.PathSeparator)
+            .Where(ChildEnvironment.IsAbsoluteEntry)
+            .Select(directory => Path.Combine(directory, name))
+            .FirstOrDefault(File.Exists);
     }
 
     private ProcessRunRequest Request(IReadOnlyList<string> arguments, TimeSpan timeout, int cap = 1024 * 1024) =>

@@ -5,14 +5,25 @@ namespace Workbench.Core.Processes;
 
 /// <summary>
 /// The environment every child process in <see cref="Processes"/> gets (WB-049, SEC-12): a copy of
-/// the parent's, minus token-like variables and GitHub and Copilot variables, with <c>PATH</c>
-/// rebuilt from absolute entries only.
+/// the parent's, minus token-like variables, GitHub and Copilot variables and loader variables,
+/// with <c>PATH</c> rebuilt from absolute entries only.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Names are judged by <see cref="SecretNames.IsSecretName"/>, the same rule the log redactor uses,
 /// so there is one list of token-like names. <c>GH_*</c>, <c>GITHUB_*</c> and <c>COPILOT_*</c> are
 /// dropped whatever their suffix.
+/// </para>
+/// <para>
+/// Loader variables are dropped because their values can be relative, and the child runs with the
+/// project as its working directory. npm's <c>squad</c> runs under <c>node</c>, which resolves
+/// <c>NODE_OPTIONS=--require ./x.js</c> (and <c>--import</c>) against the working directory, so a
+/// relative reference in the user's own environment would run a file planted in the project. The
+/// same holds for <c>NODE_PATH</c>, <c>NODE_EXTRA_CA_CERTS</c> (a planted CA), <c>LD_PRELOAD</c>
+/// and <c>DYLD_*</c>. <see cref="LoaderNames"/> mirrors <c>NODE_OPTIONS</c> from ADR-0004's
+/// <c>LaunchGuard.RefusedEnvironmentNames</c> rather than reading that list: the launch guard
+/// belongs to the Copilot runtime and its list may change for Copilot's reasons. A test pins that
+/// every name the launch guard refuses is also dropped here.
 /// </para>
 /// <para>
 /// <c>PATH</c> matters even though the child is started from an absolute path: npm's <c>squad</c>
@@ -29,6 +40,12 @@ internal static class ChildEnvironment
     internal const string UnixFallbackPath = "/usr/bin:/bin";
 
     private static readonly string[] DroppedPrefixes = ["GH_", "GITHUB_", "COPILOT_"];
+
+    /// <summary>Loader variables whose relative values would resolve against the project (ADR-0004, design review risk 1).</summary>
+    internal static readonly string[] LoaderNames = ["NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "LD_PRELOAD"];
+
+    /// <summary>Loader variable prefixes: the macOS dynamic loader reads every <c>DYLD_*</c> name.</summary>
+    internal static readonly string[] LoaderPrefixes = ["DYLD_"];
 
     /// <summary>Reduces <paramref name="environment"/> for this operating system.</summary>
     public static Dictionary<string, string> Reduce(IDictionary environment) =>
@@ -82,7 +99,17 @@ internal static class ChildEnvironment
     /// <summary>True for a name the child must not see.</summary>
     internal static bool IsDropped(string name) =>
         SecretNames.IsSecretName(name)
-        || DroppedPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        || DroppedPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        || IsLoaderVariable(name);
+
+    /// <summary>
+    /// True for a loader variable. Names compare ignoring case on every system, like the prefixes
+    /// above and the launch guard: Windows names are case-insensitive, and dropping a lowercase
+    /// variant on macOS and Linux costs nothing.
+    /// </summary>
+    internal static bool IsLoaderVariable(string name) =>
+        LoaderNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+        || LoaderPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The fully qualified entries of a <c>PATH</c> value, in order, joined again.</summary>
     internal static string AbsoluteEntries(string path, char separator) =>
