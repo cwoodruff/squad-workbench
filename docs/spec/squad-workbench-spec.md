@@ -516,10 +516,11 @@ The card title is text from the model or the MCP server. It is labelled "Agent s
 
 Approval payload rules. "Allow once" is enabled only when the whole action is on the card, so these extend the rule that the command is never truncated:
 
-- The payload of a `write` request is the runtime's diff when sent, otherwise the new file contents, otherwise the file edits (for each edit, its path and the content to be written; a deletion says so). The payload of an `mcp` request is its arguments, serialized as JSON text. The card shows one source and names it. The payload is shown in monospace, wrapped, and escaped under SEC-10.
+- The payload of a `write` request is the runtime's diff when it is non-empty, otherwise the new file contents when sent, otherwise the file edits when sent (for each edit, the content to be written; a deletion says so). An empty diff counts as not sent: the runtime's schema requires the diff field on every `write` request, so a conforming request always carries one, possibly empty (5.2). The payload of an `mcp` request is its arguments, serialized as JSON text. The card shows one source and names it. The payload is shown in monospace, wrapped, and escaped under SEC-10.
+- When a `write` request carries file edits, the card shows every path in them, whichever source is shown as the payload: for each edit, its before path and its after path. A move shows both, labelled as source and destination. An edit with no before side is labelled as a creation, and an edit with no after side as a deletion. These paths are part of the card's paths and follow the rules for paths, including the 2,000-character refusal.
 - A payload of at most 2,000 characters is shown whole. A longer payload shows its first 2,000 characters, a cut marker that says how many characters are not shown, and a "Show all" control. "Allow once" stays disabled until "Show all" has put the whole payload on the card, and its accessible name says why. "Deny" is always enabled.
 - A payload longer than 262,144 characters (the SEC-09 figure) is refused unseen and denied, as a command longer than 2,000 characters is. The card says why and gives the length.
-- When the runtime sends no payload (no diff, contents or edits for `write`, no arguments for `mcp`), the card says that the runtime did not send it and offers only "Deny". A payload that was sent and is empty is shown as empty and can be allowed.
+- When the runtime sends no payload, the card says that the runtime did not send it and offers only "Deny". For `write` that means an empty or missing diff with no new file contents and no file edits. For `mcp` it means no arguments. New file contents that were sent and are empty, or a file edit whose after side has empty content, are shown as an empty file and can be allowed. MCP arguments sent as `{}` are shown and can be allowed.
 - When a `write` request asks to bypass the sandbox, the card shows the app's warning line "Asks to write outside the sandbox" above the payload, and the runtime's reason below it as agent text. The app never applies the sandbox path grant that the runtime offers.
 - For `mcp`, the server name is the identity, shown in the literal target. A server display name, when sent, is shown next to it with a label, never in its place. The runtime's read-only flag and permission recommendation are never shown and never used to decide.
 
@@ -3887,12 +3888,14 @@ The route D4 chose. Captured in Spike A (WB-007) and Spike B (WB-008) with `GitH
 | `commands[].readOnly` | Not a safety signal: it was `true` for `echo … >> file`. Never used to decide or shown to reassure |
 | `canOfferSessionApproval` | Ignored. Only allow once and deny are returned (SEC-01) |
 
-The `write` and `mcp` fields below are read from the SDK 1.0.29 XML documentation, not captured: neither kind has a live capture yet (WB-036). [Read, not run.] Tests use constructed SDK types sent through `SessionEvent.FromJson`. The payload is the runtime's own preview of the action, the best description available, not a guarantee of what the tool does.
+The `write` and `mcp` fields below are read from the SDK 1.0.29 XML documentation and the bundled runtime 1.0.107's `session-events.schema.json`, not captured: neither kind has a live capture yet (WB-036). [Read, not run.] Tests use constructed SDK types sent through `SessionEvent.FromJson`. The payload is the runtime's own preview of the action, the best description available, not a guarantee of what the tool does.
 
 | Field | Meaning |
 |---|---|
 | `fileName` | `write`: the file being written. The literal target |
-| `diff`, `newFileContents`, `fileEdits` | `write`: a unified diff, the contents of a new file, and complete before and after text per edit. Shown as the payload in that order of preference (2.11) |
+| `diff` | `write`: a unified diff. A required string in the bundled runtime 1.0.107's `session-events.schema.json` (required: `kind`, `intention`, `fileName`, `diff`, `canOfferSessionApproval`), so it is always present and may be empty. Neither the SDK nor the schema documents it as complete. First in the payload order when non-empty; an empty diff counts as not sent (2.11) |
+| `newFileContents` | `write`: the complete contents of a newly created file. Second in the payload order |
+| `fileEdits` | `write`: at least one entry, each with an optional `before` and `after` side carrying `path` and `content`. Documented as complete, and omitted when a complete preview is unavailable, including pre-read sandbox requests and non-UTF-8 files. A missing side means creation or deletion, not unavailable content. Different before and after paths describe a move, so one request can write paths other than `fileName`. Third in the payload order. Every path in it is shown on the card (2.11) |
 | `requestSandboxBypass`, `requestSandboxBypassReason` | `write`: the write would run outside the sandbox if allowed. Shown as a warning line, with the reason as agent text |
 | `sandboxPathGrant` | `write`: a sandbox policy edit offered with a bypass request. Never applied |
 | `serverName`, `toolName` | `mcp`: the identity of the tool. The literal target |
