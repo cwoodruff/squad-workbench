@@ -293,6 +293,23 @@ public sealed class ConfinedFileTests : IDisposable
         Assert.Equal(inside, ConfinedFile.IsInside(path, root));
     }
 
+    [Theory]
+    [InlineData(@"C:\a\b", @"C:\a", true)]
+    [InlineData(@"C:\a", @"C:\a", true)]
+    [InlineData(@"C:\a\", @"C:\a", true)]
+    [InlineData(@"c:\A\b", @"C:\a", true)]
+    [InlineData(@"C:\ab", @"C:\a", false)]
+    [InlineData(@"C:\a", @"C:\a\b", false)]
+    [InlineData(@"C:\x\y", @"C:\", true)]
+    [InlineData(@"D:\a\b", @"C:\a", false)]
+    [InlineData(@"D:\x", @"C:\", false)]
+    public void InsideMeansTheRootOrBelowItOnWindows(string path, string root, bool inside)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows paths.");
+
+        Assert.Equal(inside, ConfinedFile.IsInside(path, root));
+    }
+
     private Task<ConfinedRead> Read(IReadOnlyList<string> segments) =>
         ConfinedFile.ReadAsync(_tree.Project, segments, 1024, Ct);
 }

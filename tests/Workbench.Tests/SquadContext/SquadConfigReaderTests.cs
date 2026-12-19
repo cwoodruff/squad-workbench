@@ -13,6 +13,8 @@ namespace Workbench.Tests.SquadContext;
 /// </summary>
 public sealed class SquadConfigReaderTests : IDisposable
 {
+    private static readonly TimeSpan HangBound = TimeSpan.FromSeconds(5);
+
     private static readonly string ConfigFixtures = RepositoryLayout.PathOf("tests", "fixtures", "squad", "config");
 
     private readonly SquadTree _tree = new();
@@ -209,6 +211,25 @@ public sealed class SquadConfigReaderTests : IDisposable
         Assert.Equal("second", config.DefaultModel);
     }
 
+    /// <summary>
+    /// A repeated agent key in <c>agentModelOverrides</c> is taken at its last occurrence, as
+    /// <c>JSON.parse</c> does: an invalid later model removes the earlier valid one rather than
+    /// leaving it in place.
+    /// </summary>
+    [Theory]
+    [InlineData("""{ "agentModelOverrides": { "kane": "gpt-5", "kane": "../x" } }""", null, 1)]
+    [InlineData("""{ "agentModelOverrides": { "kane": "gpt-5", "kane": null } }""", null, 1)]
+    [InlineData("""{ "agentModelOverrides": { "kane": "../x", "kane": "gpt-5" } }""", "gpt-5", 1)]
+    [InlineData("""{ "agentModelOverrides": { "kane": "gpt-5", "kane": "claude-opus-5.5" } }""", "claude-opus-5.5", 0)]
+    public void ARepeatedAgentKeyIsTakenAtItsLastOccurrence(string json, string? expected, int warnings)
+    {
+        var config = Parse(json);
+
+        Assert.Equal(expected, config.AgentModelOverrides.GetValueOrDefault("kane"));
+        Assert.Equal(warnings, config.Warnings.Count);
+        AssertNoEcho("../x", config);
+    }
+
     [Fact]
     public void AByteOrderMarkIsAccepted()
     {
@@ -335,6 +356,27 @@ public sealed class SquadConfigReaderTests : IDisposable
         Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(config.Warnings).Kind);
     }
 
+    /// <summary>
+    /// On Windows, a file another process holds open without sharing cannot be opened (a sharing
+    /// violation, an <see cref="IOException"/>), so it is unreadable, and the reader returns rather than throws.
+    /// </summary>
+    [Fact]
+    public async Task AFileHeldOpenWithoutSharingIsUnreadableOnWindows()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows enforces file sharing; macOS and Linux take no lock.");
+        var path = _tree.WriteSquadFile("config.json", """{ "defaultModel": "gpt-5" }""");
+
+        SquadConfig config;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            config = await new SquadConfigReader().ReadAsync(_tree.Root, Ct);
+        }
+
+        Assert.Equal(ConfigStatus.Unreadable, config.Status);
+        Assert.Null(config.DefaultModel);
+        Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(config.Warnings).Kind);
+    }
+
     /// <summary>AC (SEC-07): <c>config.json</c> linked to a file outside the root is refused with a warning; the sentinel never appears.</summary>
     [Fact]
     [Trait("Security", "SEC-07")]
@@ -379,10 +421,25 @@ public sealed class SquadConfigReaderTests : IDisposable
     [Trait("Security", "SEC-07")]
     public async Task ASpecialFileConfigIsRefused()
     {
-        using var special = SquadTree.CreateSpecialFile(Path.Combine(_tree.SquadDirectory(), "config.json"));
+        var path = Path.Combine(_tree.SquadDirectory(), "config.json");
+        using var special = SquadTree.CreateSpecialFile(path);
 
-        var config = await new SquadConfigReader().ReadAsync(_tree.Root, Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        // ReadAsync runs synchronously up to the open, so it is started on the thread pool: a
+        // blocking open then fails this test within the bound instead of hanging the run.
+        var read = Task.Run(() => new SquadConfigReader().ReadAsync(_tree.Root, Ct), Ct);
+        var finished = await Task.WhenAny(read, Task.Delay(HangBound, Ct)) == read;
+        if (!finished)
+        {
+            // Opening the FIFO for writing releases a reader blocked in open(2).
+            using (new FileStream(path, FileMode.Open, FileAccess.Write))
+            {
+            }
 
+            await read.WaitAsync(HangBound, Ct);
+        }
+
+        Assert.True(finished, $"The read was still blocked on the special file after {HangBound}.");
+        var config = await read;
         Assert.Equal(ConfigStatus.Refused, config.Status);
         Assert.Equal(SquadWarningKind.Refused, Assert.Single(config.Warnings).Kind);
     }
@@ -393,6 +450,24 @@ public sealed class SquadConfigReaderTests : IDisposable
     public async Task ASquadDirectoryOutsideTheAcceptedRootIsRefused()
     {
         var root = new SquadRoot(_tree.Project, _tree.Project, _tree.Outside, SquadRootSource.ProjectLocal);
+
+        AssertRefused(await new SquadConfigReader().ReadAsync(root, Ct));
+    }
+
+    /// <summary>
+    /// On Windows, a squad directory on another drive than its accepted root reads nothing. The
+    /// relative path between them is then rooted (<c>Q:\elsewhere\.squad</c>), not a <c>..</c> path,
+    /// so this is the only case that reaches the rooted-path refusal. The drive need not exist:
+    /// the refusal is path arithmetic, made before any file is touched.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-07")]
+    public async Task ASquadDirectoryOnAnotherDriveIsRefusedOnWindows()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows paths have drives, so only there is the relative path to the squad directory ever rooted.");
+        var drive = char.ToUpperInvariant(_tree.Project[0]) == 'Q' ? 'R' : 'Q';
+        var root = new SquadRoot(_tree.Project, _tree.Project, $@"{drive}:\elsewhere\.squad", SquadRootSource.ProjectLocal);
+        Assert.True(Path.IsPathRooted(Path.GetRelativePath(root.AcceptedRoot, root.SquadDirectory)), "The case must reach the rooted-path refusal.");
 
         AssertRefused(await new SquadConfigReader().ReadAsync(root, Ct));
     }
