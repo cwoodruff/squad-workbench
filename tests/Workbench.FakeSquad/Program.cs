@@ -1,0 +1,192 @@
+using System.Collections;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+// Test support for WB-049, not product code: the one fake `squad` command, shared with WB-050 and
+// WB-060. Its apphost is named squad (squad.exe on Windows). Modes:
+//
+//   hang [seconds]                    prints "squad <pid>", then waits.
+//   hang-with-grandchild [seconds] [pid-file]
+//                                     starts this same executable as "hang", which inherits standard
+//                                     output, prints "squad <pid> <child pid>" (and writes the same
+//                                     line to pid-file, if given), then waits. The child prints
+//                                     "squad <its pid>". Proves that a tree kill ends both and that a
+//                                     child holding the pipe open cannot block the reader.
+//   flood [stdout|stderr|both]        writes up to 64 MiB, then exits 0. Proves the output cap.
+//   crash                             ends itself abnormally (Process.Kill on itself: SIGKILL on
+//                                     macOS and Linux, TerminateProcess with exit code -1 on Windows).
+//   print-args                        writes its arguments after the mode as a JSON array of strings.
+//   print-env                         writes its environment as a JSON object.
+//   emit-file <path> [exit-code]      copies the file to standard output and exits with exit-code
+//                                     (default 0), the way `squad health --json` exits 1 with a report.
+//   exit <code>                       exits with code at once.
+//
+// The waiting modes end by themselves after [seconds] (default 300), so a failed test cannot leave
+// a process running for long. Children are started from the absolute path of this executable, with
+// an argument list and no shell (SEC-04).
+
+const int UsageError = 2;
+const int DefaultLifetimeSeconds = 300;
+const long FloodLimit = 64L * 1024 * 1024;
+
+if (args.Length == 0)
+{
+    return Usage();
+}
+
+switch (args[0])
+{
+    case "hang":
+        return await HangAsync(args, withGrandchild: false);
+
+    case "hang-with-grandchild":
+        return await HangAsync(args, withGrandchild: true);
+
+    case "flood":
+        return Flood(args.Length > 1 ? args[1] : "stdout");
+
+    case "crash":
+        using (var self = Process.GetCurrentProcess())
+        {
+            self.Kill();
+        }
+
+        await Task.Delay(Timeout.InfiniteTimeSpan);
+        return 0;
+
+    case "print-args":
+        WriteOut(JsonSerializer.Serialize(args[1..]));
+        return 0;
+
+    case "print-env":
+        var environment = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            environment[(string)entry.Key] = (string?)entry.Value ?? string.Empty;
+        }
+
+        WriteOut(JsonSerializer.Serialize(environment));
+        return 0;
+
+    case "emit-file" when args.Length is 2 or 3:
+        var code = args.Length == 3 ? ParseInt(args[2]) : 0;
+        if (code is null)
+        {
+            return Usage();
+        }
+
+        using (var output = Console.OpenStandardOutput())
+        using (var input = File.OpenRead(args[1]))
+        {
+            input.CopyTo(output);
+        }
+
+        return code.Value;
+
+    case "exit" when args.Length == 2 && ParseInt(args[1]) is { } exitCode:
+        return exitCode;
+
+    default:
+        return Usage();
+}
+
+static async Task<int> HangAsync(string[] args, bool withGrandchild)
+{
+    var seconds = args.Length > 1 ? ParseInt(args[1]) : DefaultLifetimeSeconds;
+    if (seconds is null or < 1 or > 3600)
+    {
+        return Usage();
+    }
+
+    if (!withGrandchild)
+    {
+        WriteOut(string.Create(CultureInfo.InvariantCulture, $"squad {Environment.ProcessId}"));
+        await Task.Delay(TimeSpan.FromSeconds(seconds.Value));
+        return 0;
+    }
+
+    var self = Environment.ProcessPath;
+    if (self is null || !Path.IsPathFullyQualified(self) || Path.GetFileName(self) is not ("squad" or "squad.exe"))
+    {
+        // Run through its own apphost only, so the child is this executable and not a host.
+        await Console.Error.WriteLineAsync("The fake squad must be started through its own executable.");
+        return UsageError;
+    }
+
+    // No redirection: the child inherits this process's standard output and holds the pipe open.
+    // No CreateNoWindow: on Windows it would give the child a console of its own instead.
+    var start = new ProcessStartInfo(self) { UseShellExecute = false };
+    start.ArgumentList.Add("hang");
+    start.ArgumentList.Add(seconds.Value.ToString(CultureInfo.InvariantCulture));
+    using (var child = Process.Start(start) ?? throw new InvalidOperationException("The child did not start."))
+    {
+        var line = string.Create(CultureInfo.InvariantCulture, $"squad {Environment.ProcessId} {child.Id}");
+        if (args.Length > 2)
+        {
+            File.WriteAllText(args[2], line + "\n");
+        }
+
+        WriteOut(line);
+    }
+
+    await Task.Delay(TimeSpan.FromSeconds(seconds.Value));
+    return 0;
+}
+
+static int Flood(string target)
+{
+    Stream[]? streams = target switch
+    {
+        "stdout" => [Console.OpenStandardOutput()],
+        "stderr" => [Console.OpenStandardError()],
+        "both" => [Console.OpenStandardOutput(), Console.OpenStandardError()],
+        _ => null,
+    };
+    if (streams is null)
+    {
+        return Usage();
+    }
+
+    var block = Encoding.ASCII.GetBytes(new string('x', 64 * 1024));
+    try
+    {
+        for (long written = 0; written < FloodLimit; written += block.Length)
+        {
+            foreach (var stream in streams)
+            {
+                stream.Write(block);
+            }
+        }
+    }
+    catch (IOException)
+    {
+        // The reader closed the pipe: that is the point of the cap.
+    }
+    finally
+    {
+        foreach (var stream in streams)
+        {
+            stream.Dispose();
+        }
+    }
+
+    return 0;
+}
+
+static void WriteOut(string line)
+{
+    Console.Out.WriteLine(line);
+    Console.Out.Flush();
+}
+
+static int? ParseInt(string value) =>
+    int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+
+static int Usage()
+{
+    Console.Error.WriteLine(
+        "usage: squad hang [s] | hang-with-grandchild [s] [pid-file] | flood [stdout|stderr|both] | crash | print-args ... | print-env | emit-file <path> [code] | exit <code>");
+    return UsageError;
+}

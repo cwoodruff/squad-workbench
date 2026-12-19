@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Workbench.Core.Diagnostics;
 using Workbench.Core.Journal;
+using Workbench.Core.Processes;
 using Workbench.Core.Settings;
 
 namespace Workbench.Core;
@@ -12,7 +13,7 @@ public static class WorkbenchCoreServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the settings store and its options plumbing, the redacting rolling file log in the
-    /// per-user logs folder, the journal, and <see cref="IWorkbenchSettingsReader"/> and
+    /// per-user logs folder, the journal, the internal Squad CLI runner (WB-049), and <see cref="IWorkbenchSettingsReader"/> and
     /// <see cref="IWorkbenchCoreStartup"/> so the host can read settings without seeing Core's
     /// internal types. The session manager is not part of it: it needs the runtime, which the host
     /// chooses.
@@ -27,6 +28,11 @@ public static class WorkbenchCoreServiceCollectionExtensions
             Directory = provider.GetRequiredService<IUserDirectories>().Logs,
         });
         services.AddWorkbenchJournal();
+
+        // The Squad CLI (WB-049): internal; WB-050 and the doctor consume ISquadCliRunner only.
+        services.TryAddSingleton<ISquadCliLocator>(_ => new SquadCliLocator());
+        services.TryAddSingleton<IBoundedProcessRunner>(_ => new BoundedProcessRunner());
+        services.TryAddSingleton<ISquadCliRunner, SquadCliRunner>();
         services.TryAddSingleton<WorkbenchCoreRuntime>();
         services.TryAddSingleton<IWorkbenchSettingsReader>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
         services.TryAddSingleton<IWorkbenchCoreStartup>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
