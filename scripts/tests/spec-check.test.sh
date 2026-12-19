@@ -3,10 +3,13 @@
 #
 # Each test builds a small fake repository under $TMPDIR (a spec with a
 # section 3.3 table and Part 4 blocks, two ADRs) with a copy of the script, and
-# a fake `gh` that prints a canned issue list. The issue bodies below are
-# written by hand from the section 1.7 and 1.8 rules, not produced by the
-# script, so the rebuild is checked against an independent copy. Nothing
-# touches GitHub or this repository.
+# a fake `gh` that turns a canned issue list into the JSON GitHub returns and
+# applies the script's own --jq filter to it with jq, so the filter is tested
+# too. The issue bodies below are written by hand from the section 1.7 and 1.8
+# rules, not produced by the script, so the rebuild is checked against an
+# independent copy. Nothing touches GitHub or this repository.
+#
+# Requires jq (macOS 15 and later ship it; Ubuntu runners have it).
 #
 # Usage: scripts/tests/spec-check.test.sh
 #        SPEC_CHECK_SCRIPT=/path/to/spec-check.sh scripts/tests/spec-check.test.sh
@@ -16,6 +19,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 SCRIPT=${SPEC_CHECK_SCRIPT:-$HERE/../spec-check.sh}
 [ -f "$SCRIPT" ] || { echo "script not found: $SCRIPT" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "jq not found: the fake gh needs it to apply the script's --jq filter" >&2; exit 2; }
 
 S=$(mktemp -d "${TMPDIR:-/tmp}/spec-check-test.XXXXXX") || exit 2
 S=$(cd "$S" && pwd -P)
@@ -215,9 +219,10 @@ Definition of done: specification section 2.19
 EOF
 }
 
-# One record of the stream the script asks gh to print (its --jq output).
+# One issue of the fixture: a header line, then the body up to the next header.
+# The fake gh turns these into the JSON that GitHub returns (to-json.jq).
 record() { # number state milestone labels title
-  printf '%sISSUE\t%s\t%s\t%s\t%s\t%s\n' "$RS" "$1" "$2" "$3" "$4" "$5"
+  printf '@@ISSUE@@\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"
 }
 
 write_issues() {
@@ -232,18 +237,40 @@ write_issues() {
 }
 
 write_fake_gh() {
+  # The fixture as `gh issue list --json number,title,state,milestone,labels,body`
+  # sees it. A number that is not numeric stays a string, so a test can feed
+  # the script a header gh itself would never print.
+  cat > "$T/to-json.jq" <<'EOF'
+split("\n") | (if .[-1] == "" then .[:-1] else . end)
+| reduce .[] as $l ([];
+    if ($l | startswith("@@ISSUE@@\t")) then . + [{h: ($l | rtrimstr("\r") | split("\t")), b: []}]
+    else .[-1].b += [$l] end)
+| map({
+    number: (.h[1] | (tonumber? // .)),
+    state: .h[2],
+    milestone: (if .h[3] == "" then null else {title: .h[3]} end),
+    labels: (.h[4] | split(",") | map(select(. != "")) | map({name: .})),
+    title: .h[5],
+    body: (.b | join("\n"))
+  })
+EOF
   cat > "$T/fake-gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$FAKE_DIR/gh.args"
 if [ -n "${FAKE_GH_FAIL:-}" ]; then echo "HTTP 401: Bad credentials" >&2; exit 1; fi
-cat "$FAKE_DIR/issues.out"
+filter=""
+while [ $# -gt 0 ]; do case $1 in --jq) filter=$2; shift ;; esac; shift; done
+[ -n "$filter" ] || { echo "fake gh: no --jq filter" >&2; exit 1; }
+# FAKE_GH_AWK: an awk program that rewrites what gh prints (a broken stream).
+jq -R -s -f "$FAKE_DIR/to-json.jq" "$FAKE_DIR/issues.out" | jq -r "$filter" |
+  awk "${FAKE_GH_AWK:-1}"
 EOF
   chmod +x "$T/fake-gh"
 }
 
 setup() {
   T="$S/$1"
-  mkdir -p "$T/scripts" "$T/docs/spec" "$T/docs/adr"
+  mkdir -p "$T/scripts" "$T/docs/spec" "$T/docs/adr" "$T/tmp"
   cp "$SCRIPT" "$T/scripts/spec-check.sh"
   git -C "$T" init -q
   git -C "$T" remote add origin https://github.com/acme/widget.git
@@ -251,7 +278,9 @@ setup() {
 }
 
 run() {
-  OUT=$(cd "$T" && FAKE_DIR="$T" SPEC_CHECK_GH="$T/fake-gh" bash scripts/spec-check.sh "$@" 2>&1)
+  # TMPDIR inside the test folder, so a file written outside the script's
+  # scratch folder lands where the test can find it.
+  OUT=$(cd "$T" && TMPDIR="$T/tmp" FAKE_DIR="$T" SPEC_CHECK_GH="$T/fake-gh" bash scripts/spec-check.sh "$@" 2>&1)
   RC=$?
 }
 
@@ -380,7 +409,7 @@ rc_is extra-issue-in-milestone 1
 has extra-issue-in-milestone "M1 Second: issues in this GitHub milestone with no Part 4 block here: #77"
 
 setup missing-issue
-awk '/^\036ISSUE\t40\t/ { skip = 1; next } /^\036ISSUE/ { skip = 0 } !skip' "$T/issues.out" > "$T/x" && mv "$T/x" "$T/issues.out"
+awk '/^@@ISSUE@@\t40\t/ { skip = 1; next } /^@@ISSUE@@/ { skip = 0 } !skip' "$T/issues.out" > "$T/x" && mv "$T/x" "$T/issues.out"
 run
 rc_is missing-issue 1
 has missing-issue "#40 (WB-003b): no such issue on GitHub"
@@ -465,6 +494,69 @@ has link-outside-repository "(outside the repository: ../../../../../../../../..
 has link-outside-repository "(outside the repository: ../outside-repository.md)"
 has link-outside-repository "3 broken"
 rm -f "$S/outside-repository.md"
+
+# Issue text is written by anyone who can open an issue on a public
+# repository. A body that imitates the script's own record header must stay
+# body text: it may not write a file outside the scratch folder (#216 R1) or
+# add an issue row.
+setup hostile-issue-body
+{
+  record 77 OPEN "" "" "Outsider"
+  echo "Looks harmless."
+  printf '%sISSUE\t../../ESCAPED-BY-ISSUE-BODY\tOPEN\t\t\tx\n' "$RS"
+  echo "attacker-chosen content"
+  printf '%sISSUE\t99\tOPEN\tM1 Second\tsquad\t[WB-099] Injected\n' "$RS"
+  echo "injected body"
+  printf '%sISSUE\t2\tOPEN\tM0 First\tsquad\t[WB-002] Forged\n' "$RS"
+  echo "forged body"
+} >> "$T/issues.out"
+run
+escaped=$(find "$S" -name 'ESCAPED-BY-ISSUE-BODY*' 2>/dev/null | sed "s#^$S/##" | tr '\n' ' ')
+[ -z "$escaped" ]; check "hostile-issue-body: no file outside the scratch folder (found: ${escaped:-none})" $?
+rc_is hostile-issue-body 0
+has hostile-issue-body "[ok]      M1 Second: 1 issues on GitHub, the same issue numbers as Part 4"
+has hostile-issue-body "[ok]      3 issues match their spec block"
+lacks hostile-issue-body "#99"
+lacks hostile-issue-body "Forged"
+
+# gh never prints these, but if a header is wrong the run must stop (exit 2)
+# rather than build a path from it or report on part of the issues.
+setup gh-output-bad-number
+record "../NOT-A-NUMBER" OPEN "" "" "Not a number" >> "$T/issues.out"
+echo "Body." >> "$T/issues.out"
+run
+rc_is gh-output-bad-number 2
+has gh-output-bad-number "issue number is not a number"
+stray=$(find "$T/tmp" -name 'NOT-A-NUMBER*' 2>/dev/null | sed "s#^$S/##" | tr '\n' ' ')
+[ -z "$stray" ]; check "gh-output-bad-number: no file written for it (found: ${stray:-none})" $?
+
+setup gh-output-duplicate-number
+{ record 2 OPEN "M0 First" "squad" "[WB-002] Again"; echo "Again."; } >> "$T/issues.out"
+run
+rc_is gh-output-duplicate-number 2
+has gh-output-duplicate-number "issue #2 is listed twice"
+
+setup gh-output-not-a-record
+FAKE_GH_AWK='NR == 1 { print "unexpected first line" } 1' run
+rc_is gh-output-not-a-record 2
+has gh-output-not-a-record "expected an issue header"
+lacks gh-output-not-a-record "No drift found."
+
+setup gh-output-extra-field
+FAKE_GH_AWK='NR == 1 { $0 = $0 "\tx" } 1' run
+rc_is gh-output-extra-field 2
+has gh-output-extra-field "fields, expected 7"
+
+setup gh-output-bad-count
+FAKE_GH_AWK='NR == 1 { sub(/\t[0-9]+$/, "\tmany") } 1' run
+rc_is gh-output-bad-count 2
+has gh-output-bad-count "line count is not a number"
+
+setup gh-output-truncated
+FAKE_GH_AWK='{ l[NR] = $0 } END { for (i = 1; i < NR; i++) print l[i] }' run
+rc_is gh-output-truncated 2
+has gh-output-truncated "ends inside the body of #40"
+lacks gh-output-truncated "No drift found."
 
 setup gh-fails
 FAKE_GH_FAIL=1 run
