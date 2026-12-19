@@ -45,14 +45,15 @@ public sealed class SquadHealthEndToEndTests : IDisposable
         var exitCode = CapturedExitCode(fixture);
         var project = Project(new()
         {
-            ["--version"] = ["print", "2.0.0\n"],
+            // Not the fixtures' cliVersion (2.0.0), so a lost --version cannot pass on the fallback.
+            ["--version"] = ["print", "2.0.1\n"],
             ["health --json"] = ["emit-file", HealthReportParserTests.FixturePath(fixture), exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)],
         });
 
         var result = await HealthRunner().RunAsync(project, Ct);
 
         Assert.True(result.Available, result.UnavailableReason);
-        Assert.Equal("2.0.0", result.SquadVersion);
+        Assert.Equal("2.0.1", result.SquadVersion);
         Assert.Equal(overall, result.OverallPass);
         Assert.Equal(statuses, string.Join(' ', result.Checks.Select(check => check.Status)));
         Assert.Equal(new HealthMetadata(backend, teamRoot, teamRoot + "/.squad"), result.Metadata);
@@ -155,7 +156,7 @@ public sealed class SquadHealthEndToEndTests : IDisposable
     {
         var project = Project(new()
         {
-            ["--version"] = ["print", "2.0.0\n"],
+            ["--version"] = ["print", "2.0.1\n"],
             ["health --json"] = ["emit-file", HealthReportParserTests.FixturePath("health/pass.json")],
         });
         var runner = HealthRunner();
@@ -164,6 +165,7 @@ public sealed class SquadHealthEndToEndTests : IDisposable
         var second = await runner.RunAsync(project, Ct);
 
         Assert.Same(first, second);
+        Assert.Equal("2.0.1", first.SquadVersion);
         Assert.Equal(["--version", "health --json"], Calls(project));
     }
 
