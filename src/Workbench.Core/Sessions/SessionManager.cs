@@ -346,7 +346,11 @@ internal sealed class SessionManager : ISessionManager
             session.EndedAt,
             session.ExitReason,
             session.PendingApprovalCount,
-            session.NeedsYou);
+            session.NeedsYou)
+        {
+            Model = session.Model,
+            JournalPath = Path.Combine(_journal.Directory, JournalFormat.JournalFileName(session.Id)),
+        };
     }
 
     private void Notify(SessionNotificationKind kind, Live live) =>

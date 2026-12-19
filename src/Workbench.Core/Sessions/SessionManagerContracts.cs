@@ -28,7 +28,14 @@ public sealed record SessionInfo(
     DateTimeOffset? EndedAt,
     ExitReason? ExitReason,
     int PendingApprovals,
-    bool NeedsYou);
+    bool NeedsYou)
+{
+    /// <summary>The model the session asked the runtime for, or null for the runtime's default (WB-059).</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The full path of the session's journal file, or null when it is not known (WB-059).</summary>
+    public string? JournalPath { get; init; }
+}
 
 /// <summary>What happened to a session in the list.</summary>
 public enum SessionNotificationKind
