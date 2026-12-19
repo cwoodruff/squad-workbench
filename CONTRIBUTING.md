@@ -50,6 +50,24 @@ public async Task AllowCreatesTheMarkerFile() { ... }
 
 CI passes `--filter-not-trait "Category=Live"`, so these tests never run there. Run them locally. A live test points the agent only at a disposable test repository, never at this working tree (working agreement 10). `LiveTestExclusionTests` is a canary: it carries the trait and fails if it ever runs on GitHub Actions.
 
+## Specification drift check
+
+Team convention, not specification text (retrospective action #209): every `spec-change` pull request runs `scripts/spec-check.sh` on its head and pastes the output into the pull request body. Run it again after any rebase. The script only reads. It never edits an issue or a file, and it needs bash, awk, diff and the GitHub CLI signed in with read access to the repository.
+
+```sh
+bash scripts/spec-check.sh             # all checks; exit 0 no drift, 1 drift, 2 could not run
+bash scripts/spec-check.sh --offline   # links and section 3.3 counts only, no GitHub
+bash scripts/spec-check.sh --no-diff   # list drifting issues without their diffs
+```
+
+It checks three things:
+
+- **Links.** Every relative link in the specification and in `docs/adr/`, and every link into this repository's `blob/main` tree, points at a file that exists, and every `#anchor` in it matches a heading in that file (GitHub's slug rules) or an `<a id>` there.
+- **Counts.** The [section 3.3](docs/spec/squad-workbench-spec.md#33-issue-counts) table matches the Part 4 blocks per milestone, and the issues in each GitHub milestone are exactly the Part 4 blocks of that milestone, compared by issue number with no exclusions, as section 1.9 requires.
+- **Issues.** Each Part 4 block is rebuilt as an issue under [section 1.7](docs/spec/squad-workbench-spec.md#17-step-5-create-issues) and [section 1.8](docs/spec/squad-workbench-spec.md#18-step-6-link-dependencies-and-write-the-map) and compared with the live issue: title, milestone, labels, and the body from "Context" plus the footer. Body drift is printed as a unified diff with the spec side first. A ticked checkbox counts as unticked.
+
+A finding means the specification, an ADR or an issue needs fixing. The `spec-change` pull request either fixes it or names it as known drift with a reason. The regression tests are in `scripts/tests/spec-check.test.sh`. They use a fake `gh` and never call GitHub.
+
 ## Definition of done
 
 An issue is done when every item in [specification section 2.19](docs/spec/squad-workbench-spec.md#219-definition-of-done) holds. The [pull request template](.github/pull_request_template.md) repeats that list as a checklist.
