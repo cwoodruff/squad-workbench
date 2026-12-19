@@ -116,31 +116,8 @@ internal sealed class SquadConfigReader : ISquadConfigReader
     /// The segments from the accepted root to <c>config.json</c>. False when the squad directory
     /// is not under the accepted root at all.
     /// </summary>
-    private static bool TrySegments(SquadRoot root, out string[] segments)
-    {
-        segments = [];
-        if (!Path.IsPathFullyQualified(root.AcceptedRoot) || !Path.IsPathFullyQualified(root.SquadDirectory))
-        {
-            return false;
-        }
-
-        var relative = Path.GetRelativePath(root.AcceptedRoot, root.SquadDirectory);
-        if (Path.IsPathRooted(relative))
-        {
-            return false;
-        }
-
-        var parts = relative == "."
-            ? []
-            : relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Any(part => part is "." or ".."))
-        {
-            return false;
-        }
-
-        segments = [.. parts, FileName];
-        return true;
-    }
+    private static bool TrySegments(SquadRoot root, out string[] segments) =>
+        SquadPaths.TryUnderSquadDirectory(root, [FileName], out segments);
 
     /// <summary>The value of the last property named <paramref name="name"/>, when <paramref name="element"/> is an object.</summary>
     private static JsonElement? Last(JsonElement? element, string name)
