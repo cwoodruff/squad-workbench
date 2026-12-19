@@ -299,6 +299,22 @@ public sealed class SessionManagerTests : IDisposable
         await manager.StopAsync(info.Id, TestContext.Current.CancellationToken);
 
         Assert.Null(Assert.Single(runtime.Requests).Model);
+        Assert.Null(_root.Journal.Read(info.Id).Header.Model);
+    }
+
+    [Fact]
+    public async Task ARequestedModelIsRecordedOnTheSessionAndInTheJournalHeader()
+    {
+        // Ripley on #214: the runtime was given the model, but Session.Model stayed null, so the journal
+        // header (and the Info tab that reads it) said "runtime's default".
+        var runtime = new RecordingRuntime("hang", modelSelection: true);
+        var manager = Create(runtime);
+
+        var info = await manager.StartAsync(Request() with { Model = "claude-sonnet-5.5" }, TestContext.Current.CancellationToken);
+        await manager.StopAsync(info.Id, TestContext.Current.CancellationToken);
+
+        Assert.Equal("claude-sonnet-5.5", Assert.Single(runtime.Requests).Model);
+        Assert.Equal("claude-sonnet-5.5", _root.Journal.Read(info.Id).Header.Model);
     }
 
     [Theory]

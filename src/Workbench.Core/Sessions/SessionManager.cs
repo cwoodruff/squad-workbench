@@ -116,6 +116,9 @@ internal sealed class SessionManager : ISessionManager
         var session = new Session(SessionId.New(), request.WorkingDirectory, request.Prompt, _time)
         {
             RequestedAgent = request.Agent,
+
+            // Set only after the refusal above, so the journal header and the Info tab name the model the runtime is given.
+            Model = request.Model,
         };
         var live = new Live(session);
 
