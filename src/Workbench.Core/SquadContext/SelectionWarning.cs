@@ -1,7 +1,7 @@
 namespace Workbench.Core.SquadContext;
 
 /// <summary>What kind of input <see cref="IProjectDetector"/> ignored.</summary>
-internal enum SelectionWarningKind
+public enum SelectionWarningKind
 {
     /// <summary>An agent name failed the SEC-11 pattern.</summary>
     InvalidAgentName,
@@ -31,4 +31,4 @@ internal enum SelectionWarningKind
 /// </summary>
 /// <param name="Kind">What was ignored.</param>
 /// <param name="Message">A plain-text sentence for the user.</param>
-internal sealed record SelectionWarning(SelectionWarningKind Kind, string Message);
+public sealed record SelectionWarning(SelectionWarningKind Kind, string Message);

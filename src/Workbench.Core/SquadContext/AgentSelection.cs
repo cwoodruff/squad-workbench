@@ -1,7 +1,7 @@
 namespace Workbench.Core.SquadContext;
 
 /// <summary>Where an agent or model name in an <see cref="AgentSelection"/> came from (WB-023).</summary>
-internal enum SelectionSource
+public enum SelectionSource
 {
     /// <summary>Nothing chose it: the runtime's default applies.</summary>
     Default = 0,
@@ -29,7 +29,7 @@ internal enum SelectionSource
 /// Where <paramref name="Model"/> came from. Never <see cref="SelectionSource.SquadDetected"/>.
 /// </param>
 /// <param name="Warnings">What was ignored and why, in the order it was found.</param>
-internal sealed record AgentSelection(
+public sealed record AgentSelection(
     string? Agent,
     SelectionSource AgentSource,
     string? Model,

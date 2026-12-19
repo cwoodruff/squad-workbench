@@ -483,6 +483,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
     // --- Bishop's #174 review: invisible text, backslashes, member names, outcomes, bounded approvals ---
 
     [Theory]
+    [Trait("Security", "SEC-10")]
     [InlineData("\U000E0041", "\\u{E0041}")] // Unicode Tag block: hidden ASCII
     [InlineData("\U000E007F", "\\u{E007F}")]
     [InlineData("\uFE0F", "\\u{FE0F}")] // variation selector
