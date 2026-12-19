@@ -149,6 +149,58 @@ public sealed class SquadConfigReaderTests : IDisposable
         Assert.Equal(StateBackendKind.Other, config.StateBackend);
     }
 
+    /// <summary>The three untrusted hints kept for #55. Each test runs once per field, because each field has its own call site.</summary>
+    public static TheoryData<string> HintFields => ["teamRoot", "stateLocation", "projectKey"];
+
+    /// <summary>A hint one character over <see cref="SquadConfigReader.MaxHintLength"/> is dropped, not cut.</summary>
+    [Theory]
+    [MemberData(nameof(HintFields))]
+    public void AHintLongerThanTheCapIsDropped(string field)
+    {
+        var config = ParseHint(field, new string('a', SquadConfigReader.MaxHintLength + 1));
+
+        Assert.Equal(ConfigStatus.Read, config.Status);
+        Assert.Null(HintOf(config, field));
+        Assert.Empty(config.Warnings);
+    }
+
+    /// <summary>A hint exactly <see cref="SquadConfigReader.MaxHintLength"/> characters long is the boundary and is kept whole.</summary>
+    [Theory]
+    [MemberData(nameof(HintFields))]
+    public void AHintAtTheCapIsKept(string field)
+    {
+        var hint = new string('a', SquadConfigReader.MaxHintLength);
+
+        var config = ParseHint(field, hint);
+
+        Assert.Equal(ConfigStatus.Read, config.Status);
+        Assert.Equal(hint, HintOf(config, field));
+    }
+
+    /// <summary>A hint containing a NUL (JSON <c>\u0000</c>) is dropped, so a NUL never reaches a later path or key.</summary>
+    [Theory]
+    [MemberData(nameof(HintFields))]
+    public void AHintContainingANulIsDropped(string field)
+    {
+        var config = ParseHint(field, "team\0root");
+
+        Assert.Equal(ConfigStatus.Read, config.Status);
+        Assert.Null(HintOf(config, field));
+        Assert.Empty(config.Warnings);
+    }
+
+    /// <summary>The lower bound is 1 character: an empty hint is dropped, so "present but empty" reads as absent.</summary>
+    [Theory]
+    [MemberData(nameof(HintFields))]
+    public void AnEmptyHintIsDropped(string field)
+    {
+        var config = ParseHint(field, string.Empty);
+
+        Assert.Equal(ConfigStatus.Read, config.Status);
+        Assert.Null(HintOf(config, field));
+        Assert.Empty(config.Warnings);
+    }
+
     [Fact]
     public void ARepeatedKeyIsTakenAtItsLastOccurrenceAsJsonParseDoes()
     {
@@ -428,6 +480,18 @@ public sealed class SquadConfigReaderTests : IDisposable
             ]);
 
     private static SquadConfig Parse(string json) => SquadConfigReader.Parse(Encoding.UTF8.GetBytes(json));
+
+    /// <summary>A config with one hint field set; the serializer writes a NUL as <c>\u0000</c>.</summary>
+    private static SquadConfig ParseHint(string field, string hint) =>
+        Parse($$"""{ "version": 1, {{JsonSerializer.Serialize(field)}}: {{JsonSerializer.Serialize(hint)}} }""");
+
+    private static string? HintOf(SquadConfig config, string field) => field switch
+    {
+        "teamRoot" => config.TeamRoot,
+        "stateLocation" => config.StateLocation,
+        "projectKey" => config.ProjectKey,
+        _ => throw new ArgumentOutOfRangeException(nameof(field), field, "Not a hint field."),
+    };
 
     private static SquadConfig Expected(string fixture)
     {
