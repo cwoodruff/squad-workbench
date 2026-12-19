@@ -7,12 +7,13 @@ using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
 using Workbench.Core.Sessions;
+using Workbench.Core.SquadContext;
 
 namespace Workbench.App.ViewModels;
 
 /// <summary>
 /// The session detail screen (spec 2.11, FR-04, FR-05, WB-033): the header, the live transcript,
-/// the Squad and Info tabs (empty for now) and Stop with confirmation.
+/// the Squad tab (empty for now), the Info tab (WB-059) and Stop with confirmation.
 /// </summary>
 internal sealed partial class SessionDetailViewModel : ObservableObject, IDisposable
 {
@@ -25,13 +26,14 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     private readonly TranscriptFeed _transcript;
     private readonly CancellationTokenSource _cancellation = new();
 
-    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou)
+    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou, InfoTabViewModel info)
     {
         ArgumentNullException.ThrowIfNull(feed);
         ArgumentNullException.ThrowIfNull(manager);
         ArgumentNullException.ThrowIfNull(navigator);
         ArgumentNullException.ThrowIfNull(ui);
         ArgumentNullException.ThrowIfNull(needsYou);
+        ArgumentNullException.ThrowIfNull(info);
 
         Id = id;
         _feed = feed;
@@ -39,6 +41,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         _navigator = navigator;
         _ui = ui;
         _needsYou = needsYou;
+        Info = info;
         Approvals = new ReadOnlyObservableCollection<ApprovalCardViewModel>(_approvals);
         ((INotifyCollectionChanged)needsYou.Approvals).CollectionChanged += OnApprovalsChanged;
         SyncApprovals();
@@ -60,7 +63,8 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
 
     public string SquadTabText { get; } = "The Squad view, with the team and who is working, arrives in a later release.";
 
-    public string InfoTabText { get; } = "Session details arrive in a later release.";
+    /// <summary>The Info tab: where the session runs and as what (WB-059).</summary>
+    public InfoTabViewModel Info { get; }
 
     [ObservableProperty]
     public partial string Heading { get; private set; } = "Session";
@@ -191,6 +195,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
             return;
         }
 
+        Info.Update(info);
         Heading = SessionText.Project(info.WorkingDirectory);
         Prompt = info.Prompt;
         StatusText = SessionText.Status(info.Status);
@@ -207,7 +212,17 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
 }
 
 /// <summary>Creates the detail view model for a session; the main window disposes it when the screen closes.</summary>
-internal sealed class SessionDetailViewModelFactory(SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou)
+internal sealed class SessionDetailViewModelFactory(
+    SessionFeed feed,
+    ISessionManager manager,
+    INavigator navigator,
+    IUiDispatcher ui,
+    NeedsYouFeed needsYou,
+    IGitContextReader git,
+    SessionRuntimeDescription runtime,
+    IFolderLauncher launcher,
+    ErrorSurface errors)
 {
-    public SessionDetailViewModel Create(SessionId id) => new(id, feed, manager, navigator, ui, needsYou);
+    public SessionDetailViewModel Create(SessionId id) =>
+        new(id, feed, manager, navigator, ui, needsYou, new InfoTabViewModel(git, runtime, launcher, errors, ui));
 }

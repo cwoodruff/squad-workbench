@@ -31,6 +31,9 @@ internal static class AppHost
     /// <summary>The application name the host reports.</summary>
     internal const string ApplicationName = "Squad Workbench";
 
+    /// <summary>The display name of the runtime every session runs on (WB-059).</summary>
+    internal const string CopilotRuntimeName = "GitHub Copilot SDK";
+
     /// <summary>
     /// Builds the host. The builder starts empty: no configuration sources (no environment
     /// variables, command line or appsettings.json) and no logging providers, so nothing outside
@@ -94,6 +97,10 @@ internal static class AppHost
         services.AddSingleton<ISessionManager>(provider => SessionManagerFactory.Create(
             provider.GetRequiredService<ISessionRuntime>(),
             new SessionManagerSettings { ApprovalBroker = provider.GetRequiredService<IApprovalBroker>() }));
+
+        // WB-059: the Info tab names the runtime the manager runs on and shows its capabilities.
+        services.AddSingleton(provider =>
+            new SessionRuntimeDescription(CopilotRuntimeName, provider.GetRequiredService<ISessionRuntime>().Capabilities));
         services.AddSingleton(provider => new NeedsYouList(provider.GetRequiredService<ISessionManager>(), provider.GetRequiredService<IApprovalBroker>()));
         services.AddSingleton<NeedsYouFeed>();
         services.AddSingleton(static p => new NeedsYouNotifier(
