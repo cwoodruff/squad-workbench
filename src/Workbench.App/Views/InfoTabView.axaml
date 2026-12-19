@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Workbench.App.ViewModels"
+             x:Class="Workbench.App.Views.InfoTabView"
+             x:DataType="vm:InfoTabViewModel">
+  <!--
+    The Info tab (WB-059, FR-20). Every value is plain text that has been through the SEC-10
+    escaper in the view model: nothing is parsed as markup. Values are selectable so a path or a
+    URL can be copied. Each value carries its label as its accessible name.
+  -->
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="12" Margin="4">
+      <TextBlock Text="Session" FontSize="18" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+      <Grid ColumnDefinitions="200,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
+        <TextBlock Grid.Row="0" Text="Working directory" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="0" Grid.Column="1" x:Name="WorkingDirectory" Text="{Binding WorkingDirectory}" TextWrapping="Wrap" AutomationProperties.Name="Working directory" />
+        <TextBlock Grid.Row="1" Text="Requested agent" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="1" Grid.Column="1" x:Name="RequestedAgent" Text="{Binding RequestedAgent}" TextWrapping="Wrap" AutomationProperties.Name="Requested agent" />
+        <TextBlock Grid.Row="2" Text="Effective agent" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="2" Grid.Column="1" x:Name="EffectiveAgent" Text="{Binding EffectiveAgent}" TextWrapping="Wrap" AutomationProperties.Name="Effective agent" />
+        <TextBlock Grid.Row="3" Text="Model" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="3" Grid.Column="1" x:Name="Model" Text="{Binding Model}" TextWrapping="Wrap" AutomationProperties.Name="Model" />
+        <TextBlock Grid.Row="4" Text="Started" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="4" Grid.Column="1" x:Name="StartedAt" Text="{Binding StartedAt}" TextWrapping="Wrap" AutomationProperties.Name="Started" />
+        <TextBlock Grid.Row="5" Text="Journal file" FontWeight="SemiBold" />
+        <StackPanel Grid.Row="5" Grid.Column="1" Spacing="4">
+          <SelectableTextBlock x:Name="JournalPath" Text="{Binding JournalPath}" TextWrapping="Wrap" AutomationProperties.Name="Journal file" />
+          <Button x:Name="OpenJournalFolder"
+                  Content="Open journal folder"
+                  Command="{Binding OpenJournalFolderCommand}"
+                  AutomationProperties.Name="Open journal folder" />
+        </StackPanel>
+      </Grid>
+
+      <TextBlock Text="Git" FontSize="18" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+      <TextBlock x:Name="GitStatus"
+                 Text="{Binding GitStatusText}"
+                 IsVisible="{Binding GitStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                 TextWrapping="Wrap"
+                 AutomationProperties.LiveSetting="Polite" />
+      <Grid x:Name="GitDetails" IsVisible="{Binding IsRepository}" ColumnDefinitions="200,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
+        <TextBlock Grid.Row="0" Text="Repository" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="0" Grid.Column="1" x:Name="Repository" Text="{Binding Repository}" TextWrapping="Wrap" AutomationProperties.Name="Repository" />
+        <TextBlock Grid.Row="1" Text="Worktree" FontWeight="SemiBold" IsVisible="{Binding Worktree, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <SelectableTextBlock Grid.Row="1" Grid.Column="1" x:Name="Worktree" Text="{Binding Worktree}" TextWrapping="Wrap" IsVisible="{Binding Worktree, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" AutomationProperties.Name="Worktree" />
+        <TextBlock Grid.Row="2" Text="Branch" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="2" Grid.Column="1" x:Name="Branch" Text="{Binding Branch}" TextWrapping="Wrap" AutomationProperties.Name="Branch" />
+        <TextBlock Grid.Row="3" Text="Remote" FontWeight="SemiBold" />
+        <SelectableTextBlock Grid.Row="3" Grid.Column="1" x:Name="Remote" Text="{Binding Remote}" TextWrapping="Wrap" AutomationProperties.Name="Remote" />
+      </Grid>
+      <TextBlock x:Name="GitProblem"
+                 Text="{Binding GitProblem}"
+                 IsVisible="{Binding GitProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                 TextWrapping="Wrap" />
+
+      <TextBlock Text="Runtime" FontSize="18" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+      <SelectableTextBlock x:Name="RuntimeName" Text="{Binding RuntimeName}" TextWrapping="Wrap" AutomationProperties.Name="Runtime" />
+      <ItemsControl x:Name="Capabilities" ItemsSource="{Binding Capabilities}" AutomationProperties.Name="Runtime capabilities">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:CapabilityRow">
+            <Grid ColumnDefinitions="260,*" ColumnSpacing="12">
+              <TextBlock Text="{Binding Name}" />
+              <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
