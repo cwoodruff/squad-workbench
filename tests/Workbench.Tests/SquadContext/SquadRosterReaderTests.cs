@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Workbench.Core;
 using Workbench.Core.IO;
@@ -130,6 +132,209 @@ public sealed class SquadRosterReaderTests : IDisposable
         Assert.Equal(RosterSource.TeamMd, roster.Source);
         Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(roster.Warnings).Kind);
         AssertTeamMdFixtureRoster(roster);
+    }
+
+    /// <summary>
+    /// A routing-hint row with fewer cells than its header is malformed. The reader must not index
+    /// past the row (an <see cref="IndexOutOfRangeException"/> would break the never-throws
+    /// contract of <see cref="ISquadRosterReader"/>); it falls back to <c>team.md</c> with one warning.
+    /// </summary>
+    [Fact]
+    public async Task AHintRowWithAMissingCellFallsBackToTeamMdWithoutThrowing()
+    {
+        await AssertMalformedFallsBackWithoutThrowing(Malformed(Complete, "hint row with a missing cell"));
+    }
+
+    /// <summary>
+    /// A routing-hint table without a <c>Domain</c> or <c>Route to</c> column is malformed. The reader
+    /// must not index column -1; it falls back to <c>team.md</c> with one warning.
+    /// </summary>
+    [Theory]
+    [InlineData("no domain column")]
+    [InlineData("no route to column")]
+    public async Task AHintTableWithoutDomainOrRouteToFallsBackToTeamMdWithoutThrowing(string change)
+    {
+        await AssertMalformedFallsBackWithoutThrowing(Malformed(Complete, change));
+    }
+
+    /// <summary>
+    /// An unclosed capabilities comment is malformed even when its last attribute is exactly three
+    /// characters (<c>x=1</c>): cutting the missing <c>--&gt;</c> off it would leave every other
+    /// attribute intact, so only the closing-marker check rejects it.
+    /// </summary>
+    [Fact]
+    public async Task AnUnclosedCapabilitiesCommentEndingInAnAttributeFallsBackToTeamMd()
+    {
+        await AssertMalformedFallsBackWithoutThrowing(Malformed(Complete, "unclosed capabilities comment ending in an attribute"));
+    }
+
+    /// <summary>
+    /// A <c>team.md</c> member table with no <c>Role</c> column is not a roster table. With only the
+    /// Members table changed, the other sections are still read; with every table changed, there is
+    /// no roster and one warning.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ATeamMdTableWithoutARoleColumnIsNotARoster(bool membersOnly)
+    {
+        var text = WithoutRoleColumn(TeamMd, membersOnly);
+        Assert.NotEqual(TeamMd, text);
+        _tree.WriteSquadFile("team.md", text);
+
+        var roster = await Read();
+
+        if (membersOnly)
+        {
+            Assert.Equal(RosterSource.TeamMd, roster.Source);
+            Assert.Empty(roster.Warnings);
+            Assert.Equal(["Scribe", "Ralph", "Rai", "Fact Checker"], roster.Members.Select(m => m.DisplayName));
+            Assert.All(roster.Members, m => Assert.NotNull(m.Role));
+        }
+        else
+        {
+            Assert.Equal(RosterSource.None, roster.Source);
+            Assert.Empty(roster.Members);
+            Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(roster.Warnings).Kind);
+        }
+    }
+
+    /// <summary>
+    /// T-A8: a cap-sized <c>team.md</c> of unspaced <c>##Members</c> headings followed by one table.
+    /// Each heading ends the section before it, so the table is read once (200 members), not once
+    /// per heading.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-09")]
+    public async Task UnspacedHeadingsEndTheSectionBeforeThemSoATableIsReadOnce()
+    {
+        var text = new StringBuilder();
+        while (text.Length < SquadRosterReader.MaxTeamFileBytes - 8_000)
+        {
+            text.Append("##Members\n");
+        }
+
+        text.Append(RosterTable(200));
+        Assert.True(Encoding.UTF8.GetByteCount(text.ToString()) <= SquadRosterReader.MaxTeamFileBytes);
+        _tree.WriteSquadFile("team.md", text.ToString());
+
+        var roster = await ReadWithinTimeBound();
+
+        Assert.Equal(RosterSource.TeamMd, roster.Source);
+        Assert.Empty(roster.Warnings);
+        Assert.Equal(200, roster.Members.Count);
+    }
+
+    /// <summary>
+    /// T-A8: only the first table of a section is read. A cap-sized second table under the same
+    /// heading is not read against the first table's header, so the roster is unchanged.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-09")]
+    public async Task OnlyTheFirstTableOfATeamMdSectionIsRead()
+    {
+        var second = new StringBuilder("\nAlso:\n\n");
+        second.Append(RosterTable(SquadRosterReader.MaxTeamFileBytes / 24));
+        var text = TeamMd.Replace("\n## Built-in Support Agents", second + "\n## Built-in Support Agents", StringComparison.Ordinal);
+        Assert.NotEqual(TeamMd, text);
+        Assert.True(Encoding.UTF8.GetByteCount(text) <= SquadRosterReader.MaxTeamFileBytes);
+        _tree.WriteSquadFile("team.md", text);
+
+        var roster = await ReadWithinTimeBound();
+
+        Assert.Equal(RosterSource.TeamMd, roster.Source);
+        Assert.Empty(roster.Warnings);
+        AssertTeamMdFixtureRoster(roster);
+    }
+
+    /// <summary>T-A8: a cap-sized <c>team.md</c> with more than <see cref="SquadRosterReader.MaxMembers"/> members is no roster, with one warning.</summary>
+    [Fact]
+    [Trait("Security", "SEC-09")]
+    public async Task ATeamMdWithMoreMembersThanTheCapIsNoRoster()
+    {
+        var text = "# Squad Team\n\n## Members\n\n" + RosterTable(SquadRosterReader.MaxTeamFileBytes / 24);
+        Assert.True(Encoding.UTF8.GetByteCount(text) <= SquadRosterReader.MaxTeamFileBytes);
+        _tree.WriteSquadFile("team.md", text);
+
+        var roster = await ReadWithinTimeBound();
+
+        Assert.Equal(RosterSource.None, roster.Source);
+        Assert.Empty(roster.Members);
+        Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(roster.Warnings).Kind);
+    }
+
+    [Fact]
+    public async Task ATeamMdAtTheMemberCapIsTheRoster()
+    {
+        _tree.WriteSquadFile("team.md", "# Squad Team\n\n## Members\n\n" + RosterTable(SquadRosterReader.MaxMembers));
+
+        var roster = await Read();
+
+        Assert.Equal(RosterSource.TeamMd, roster.Source);
+        Assert.Equal(SquadRosterReader.MaxMembers, roster.Members.Count);
+        Assert.Empty(roster.Warnings);
+    }
+
+    /// <summary>T-A8: a cap-sized block with more than <see cref="SquadRosterReader.MaxMembers"/> specialists is malformed; <c>team.md</c> is used.</summary>
+    [Fact]
+    [Trait("Security", "SEC-09")]
+    public async Task ABlockWithMoreSpecialistsThanTheCapFallsBackToTeamMd()
+    {
+        var count = 0;
+        var specialists = new StringBuilder();
+        var room = SquadRosterReader.MaxAgentFileBytes - Complete.Length - 4_000;
+        while (specialists.Length < room)
+        {
+            specialists.Append(CultureInfo.InvariantCulture, $"| s{++count} | Role | edit | Focus |\n");
+        }
+
+        await AssertBlockFallsBackWithinTimeBound(Block(specialists.ToString(), count, string.Empty, 0));
+    }
+
+    /// <summary>T-A8: a cap-sized block with more than <see cref="SquadRosterReader.MaxHints"/> routing hints is malformed; <c>team.md</c> is used.</summary>
+    [Fact]
+    [Trait("Security", "SEC-09")]
+    public async Task ABlockWithMoreHintsThanTheCapFallsBackToTeamMd()
+    {
+        var count = 0;
+        var hints = new StringBuilder();
+        var room = SquadRosterReader.MaxAgentFileBytes - Complete.Length - 4_000;
+        while (hints.Length < room)
+        {
+            hints.Append(CultureInfo.InvariantCulture, $"| d{++count} | x{count} |\n");
+        }
+
+        await AssertBlockFallsBackWithinTimeBound(Block(Specialists(3), 3, hints.ToString(), count));
+    }
+
+    /// <summary>
+    /// T-A8: the specialists-times-hints shape at the caps: every hint routes to every specialist.
+    /// Each member would get more than <see cref="SquadRosterReader.MaxHintsPerMember"/> hints, so
+    /// the block is malformed and <c>team.md</c> is used.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-09")]
+    public async Task ABlockGivingAMemberMoreHintsThanTheCapFallsBackToTeamMd()
+    {
+        var everyone = string.Join(", ", Enumerable.Range(1, SquadRosterReader.MaxMembers).Select(i => $"s{i}"));
+        var hints = string.Concat(Enumerable.Range(1, SquadRosterReader.MaxHints).Select(i => $"| d{i} | {everyone} |\n"));
+        var text = Block(Specialists(SquadRosterReader.MaxMembers), SquadRosterReader.MaxMembers, hints, SquadRosterReader.MaxHints);
+        Assert.True(Encoding.UTF8.GetByteCount(text) <= SquadRosterReader.MaxAgentFileBytes);
+
+        await AssertBlockFallsBackWithinTimeBound(text);
+    }
+
+    [Fact]
+    public void ABlockAtEveryCapIsComplete()
+    {
+        var hints = string.Concat(Enumerable.Range(1, SquadRosterReader.MaxHints).Select(i => $"| d{i} | s{(i % 4) + 1} |\n"));
+        var text = Block(Specialists(SquadRosterReader.MaxMembers), SquadRosterReader.MaxMembers, hints, SquadRosterReader.MaxHints);
+
+        var (state, members, _) = SquadRosterReader.ParseCapabilities(text);
+
+        Assert.Equal(SquadRosterReader.BlockState.Complete, state);
+        Assert.Equal(SquadRosterReader.MaxMembers, members.Count);
+        Assert.Equal(SquadRosterReader.MaxHintsPerMember, members[0].RoutingHints.Count);
     }
 
     /// <summary>A file with no block at all (a hand-written agent file) falls back without a warning.</summary>
@@ -300,6 +505,7 @@ public sealed class SquadRosterReaderTests : IDisposable
     [InlineData("`/etc/passwd`")]
     [InlineData("[charter](.squad/agents/parker/charter.md)")]
     [InlineData("`kane`")]
+    [InlineData("`xxxxxxxxxxxxxxkane/charter.md`")]
     [Trait("Security", "SEC-11")]
     public async Task AnUnexpectedCharterCellGivesNoId(string charter)
     {
@@ -636,6 +842,94 @@ public sealed class SquadRosterReaderTests : IDisposable
     /// <summary>Escapes a cell value as Squad's <c>sanitizeMetadataText</c> does for table syntax.</summary>
     private static string Escape(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal);
 
+    /// <summary>The read, on the thread pool so a runaway parse cannot block the test, failing after 10 seconds.</summary>
+    private Task<SquadRoster> ReadWithinTimeBound() => Task.Run(Read, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+    private async Task AssertBlockFallsBackWithinTimeBound(string text)
+    {
+        Assert.True(Encoding.UTF8.GetByteCount(text) <= SquadRosterReader.MaxAgentFileBytes);
+        Assert.Equal(SquadRosterReader.BlockState.Malformed, SquadRosterReader.ParseCapabilities(text).State);
+        WriteAgentFile(text);
+        _tree.WriteSquadFile("team.md", TeamMd);
+
+        var roster = await ReadWithinTimeBound();
+
+        Assert.Equal(RosterSource.TeamMd, roster.Source);
+        Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(roster.Warnings).Kind);
+        AssertTeamMdFixtureRoster(roster);
+    }
+
+    /// <summary>A <c>team.md</c> member table with <paramref name="rows"/> members named <c>m1</c>, <c>m2</c>, and so on.</summary>
+    private static string RosterTable(int rows) =>
+        "| Name | Role | Charter | Status |\n|------|------|---------|--------|\n"
+        + string.Concat(Enumerable.Range(1, rows).Select(i => $"| m{i} | R | - | A |\n"));
+
+    /// <summary>Specialist rows named <c>s1</c>, <c>s2</c>, and so on.</summary>
+    private static string Specialists(int count) =>
+        string.Concat(Enumerable.Range(1, count).Select(i => $"| s{i} | Role | edit | Focus |\n"));
+
+    /// <summary>The complete fixture with its specialist and routing-hint rows and counts replaced.</summary>
+    private static string Block(string specialistRows, int specialistCount, string hintRows, int hintCount)
+    {
+        const string Delimiter2 = "| --- | --- |\n";
+        const string Delimiter4 = "| --- | --- | --- | --- |\n";
+        var text = Complete.Replace(
+            "<!-- squad:capabilities schema=1 specialists=3 taskTypes=3 hints=3 -->",
+            $"<!-- squad:capabilities schema=1 specialists={specialistCount} taskTypes=3 hints={hintCount} -->",
+            StringComparison.Ordinal);
+        var specialistsStart = text.IndexOf(Delimiter4, StringComparison.Ordinal) + Delimiter4.Length;
+        var specialistsEnd = text.IndexOf("\n### Supported task types", specialistsStart, StringComparison.Ordinal);
+        text = text[..specialistsStart] + specialistRows + text[specialistsEnd..];
+        var hintsStart = text.IndexOf(Delimiter2, text.IndexOf("### Routing hints", StringComparison.Ordinal), StringComparison.Ordinal) + Delimiter2.Length;
+        var hintsEnd = text.IndexOf("\n### Capability boundaries", hintsStart, StringComparison.Ordinal);
+        return text[..hintsStart] + hintRows + text[hintsEnd..];
+    }
+
+    /// <summary>
+    /// Reads a malformed block without letting an exception escape, then checks it was treated as
+    /// absent: <c>team.md</c> is the roster, with exactly one <c>Unreadable</c> warning.
+    /// </summary>
+    private async Task AssertMalformedFallsBackWithoutThrowing(string text)
+    {
+        Assert.NotEqual(Complete, text);
+        WriteAgentFile(text);
+        _tree.WriteSquadFile("team.md", TeamMd);
+
+        SquadRoster? roster = null;
+        var thrown = await Record.ExceptionAsync(async () => roster = await Read());
+
+        Assert.Null(thrown);
+        Assert.NotNull(roster);
+        Assert.Equal(RosterSource.TeamMd, roster.Source);
+        Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(roster.Warnings).Kind);
+        AssertTeamMdFixtureRoster(roster);
+        Assert.Equal(SquadRosterReader.BlockState.Malformed, SquadRosterReader.ParseCapabilities(text).State);
+    }
+
+    /// <summary>Drops the Role cell from each four-column table row, in the Members section only or in every section.</summary>
+    private static string WithoutRoleColumn(string text, bool membersOnly)
+    {
+        var section = string.Empty;
+        return string.Join('\n', text.Split('\n').Select(line =>
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("## ", StringComparison.Ordinal))
+            {
+                section = trimmed[3..];
+                return line;
+            }
+
+            var cells = trimmed.StartsWith('|') ? trimmed.Trim('|').Split('|').Select(cell => cell.Trim()).ToList() : [];
+            if (cells.Count != 4 || (membersOnly && section != "Members"))
+            {
+                return line;
+            }
+
+            cells.RemoveAt(1);
+            return "| " + string.Join(" | ", cells) + " |";
+        }));
+    }
+
     /// <summary>Reverses each table row's cells and adds a Notes column, so no column is where Squad put it.</summary>
     private static string Reorder(string line)
     {
@@ -680,6 +974,10 @@ public sealed class SquadRosterReaderTests : IDisposable
             "no delimiter row" => Header2("<!-- squad:capabilities schema=1 specialists=2 taskTypes=3 hints=3 -->").Replace("| --- | --- | --- | --- |\n", string.Empty, StringComparison.Ordinal),
             "no specialists section" => text.Replace("### Available specialists", "### Specialists", StringComparison.Ordinal),
             "no routing hints section" => text.Replace("### Routing hints", "### Hints", StringComparison.Ordinal),
+            "unclosed capabilities comment ending in an attribute" => Header2("<!-- squad:capabilities schema=1 specialists=3 taskTypes=3 hints=3 x=1"),
+            "hint row with a missing cell" => text.Replace("| Test Engineer | Kane |", "| Kane |", StringComparison.Ordinal),
+            "no domain column" => text.Replace("| Domain | Route to |", "| Area | Route to |", StringComparison.Ordinal),
+            "no route to column" => text.Replace("| Domain | Route to |", "| Domain | Sent to |", StringComparison.Ordinal),
             _ => throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown change."),
         };
     }

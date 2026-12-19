@@ -40,6 +40,18 @@ internal sealed class SquadRosterReader : ISquadRosterReader
     /// <summary>The largest <c>team.md</c> parsed. Squad 2.0's file is about 1 KB.</summary>
     public const int MaxTeamFileBytes = 256 * 1024;
 
+    /// <summary>
+    /// The most members read from either file. Squad 2.0 writes at most 24 into the block; a
+    /// roster with more is treated as unreadable rather than cut short (T-A8, SEC-09).
+    /// </summary>
+    public const int MaxMembers = 256;
+
+    /// <summary>The most routing-hint rows read from the block; more makes the block malformed.</summary>
+    public const int MaxHints = 256;
+
+    /// <summary>The most routing hints one member may have; more makes the block malformed.</summary>
+    public const int MaxHintsPerMember = 64;
+
     /// <summary>Squad 2.0's opening marker of the generated region.</summary>
     public const string BeginMarker = "<!-- SQUAD:TEAM-CAPABILITIES:BEGIN -->";
 
@@ -80,6 +92,19 @@ internal sealed class SquadRosterReader : ISquadRosterReader
         Complete,
     }
 
+    /// <summary>What <c>team.md</c> gave.</summary>
+    internal enum TeamState
+    {
+        /// <summary>No member section has a table with Name and Role columns.</summary>
+        NoRoster,
+
+        /// <summary>The roster was read.</summary>
+        Roster,
+
+        /// <summary>The member tables hold more than <see cref="MaxMembers"/> members.</summary>
+        TooManyMembers,
+    }
+
     /// <inheritdoc />
     public async Task<SquadRoster> ReadAsync(SquadRoot root, CancellationToken ct)
     {
@@ -105,14 +130,19 @@ internal sealed class SquadRosterReader : ISquadRosterReader
         var teamFile = await ReadAsync(root, SquadPaths.TryUnderSquadDirectory(root, [TeamFileName], out var teamSegments), teamSegments, MaxTeamFileBytes, TeamFileLabel, warnings, ct).ConfigureAwait(false);
         if (teamFile is not null)
         {
-            var (hasRoster, members, teamWarnings) = ParseTeamMd(teamFile);
-            if (hasRoster)
+            var (state, members, teamWarnings) = ParseTeamMd(teamFile);
+            switch (state)
             {
-                warnings.AddRange(teamWarnings);
-                return new SquadRoster(RosterSource.TeamMd, members, warnings.AsReadOnly());
+                case TeamState.Roster:
+                    warnings.AddRange(teamWarnings);
+                    return new SquadRoster(RosterSource.TeamMd, members, warnings.AsReadOnly());
+                case TeamState.TooManyMembers:
+                    warnings.Add(new(SquadWarningKind.Unreadable, $"The Squad {TeamFileLabel} lists more than {MaxMembers.ToString(CultureInfo.InvariantCulture)} members, so it was ignored."));
+                    break;
+                default:
+                    warnings.Add(new(SquadWarningKind.Unreadable, $"The Squad {TeamFileLabel} has no roster table with Name and Role columns, so it was ignored."));
+                    break;
             }
-
-            warnings.Add(new(SquadWarningKind.Unreadable, $"The Squad {TeamFileLabel} has no roster table with Name and Role columns, so it was ignored."));
         }
 
         return new SquadRoster(RosterSource.None, [], warnings.AsReadOnly());
@@ -151,7 +181,10 @@ internal sealed class SquadRosterReader : ISquadRosterReader
             return (status == "pending" ? BlockState.Pending : BlockState.Malformed, [], []);
         }
 
-        if (!TryCount(attributes, "specialists", out var specialistCount) || !TryCount(attributes, "hints", out var hintCount))
+        if (!TryCount(attributes, "specialists", out var specialistCount)
+            || !TryCount(attributes, "hints", out var hintCount)
+            || specialistCount > MaxMembers
+            || hintCount > MaxHints)
         {
             return (BlockState.Malformed, [], []);
         }
@@ -180,16 +213,39 @@ internal sealed class SquadRosterReader : ISquadRosterReader
             return (BlockState.Malformed, [], []);
         }
 
+        // One pass over the hints, so the work and the output grow with the input, not with
+        // specialists times hints (T-A8).
+        var routes = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var hint in hints.Rows)
+        {
+            var domain = hint[domainColumn];
+            if (domain.Length == 0)
+            {
+                continue;
+            }
+
+            foreach (var target in hint[routeColumn].Split(", ").Distinct(StringComparer.Ordinal))
+            {
+                if (!routes.TryGetValue(target, out var domains))
+                {
+                    routes[target] = domains = [];
+                }
+
+                if (domains.Count == MaxHintsPerMember)
+                {
+                    return (BlockState.Malformed, [], []);
+                }
+
+                domains.Add(domain);
+            }
+        }
+
         var warnings = new List<SquadWarning>();
         var members = new List<SquadMember>();
         foreach (var row in specialists.Rows)
         {
             var name = row[agentColumn];
-            var routing = hints.Rows
-                .Where(hint => hint[routeColumn].Split(", ").Contains(name, StringComparer.Ordinal))
-                .Select(hint => hint[domainColumn])
-                .Where(domain => domain.Length > 0)
-                .ToArray();
+            string[] routing = routes.TryGetValue(name, out var found) ? [.. found] : [];
             var id = ValidId(MemberId(name), members.Count + 1, AgentFileLabel, warnings);
             members.Add(new SquadMember(
                 name,
@@ -203,10 +259,11 @@ internal sealed class SquadRosterReader : ISquadRosterReader
     }
 
     /// <summary>
-    /// Parses the member tables of <c>team.md</c>. <c>HasRoster</c> is false when no member section
-    /// has a table with Name and Role columns. Never throws.
+    /// Parses the member tables of <c>team.md</c>: the first table of each member section. A section
+    /// runs to the next level-2 heading, by the same rule that starts one, so sections never
+    /// overlap. Never throws.
     /// </summary>
-    internal static (bool HasRoster, IReadOnlyList<SquadMember> Members, IReadOnlyList<SquadWarning> Warnings) ParseTeamMd(string text)
+    internal static (TeamState State, IReadOnlyList<SquadMember> Members, IReadOnlyList<SquadWarning> Warnings) ParseTeamMd(string text)
     {
         var lines = Normalize(text).Split('\n');
         var warnings = new List<SquadWarning>();
@@ -219,7 +276,7 @@ internal sealed class SquadRosterReader : ISquadRosterReader
                 continue;
             }
 
-            var sectionEnd = Array.FindIndex(lines, i + 1, line => line.TrimStart().StartsWith("## ", StringComparison.Ordinal));
+            var sectionEnd = Array.FindIndex(lines, i + 1, IsLevel2Heading);
             var section = lines[(i + 1)..(sectionEnd < 0 ? lines.Length : sectionEnd)];
             if (!TryTable(section, escaped: false, out var table))
             {
@@ -243,12 +300,17 @@ internal sealed class SquadRosterReader : ISquadRosterReader
                     continue;
                 }
 
+                if (members.Count == MaxMembers)
+                {
+                    return (TeamState.TooManyMembers, [], []);
+                }
+
                 var id = ValidId(IdFromCharter(Cell(row, charterColumn), name), members.Count + 1, TeamFileLabel, warnings);
                 members.Add(new SquadMember(name, Optional(Cell(row, roleColumn)), null, [], id));
             }
         }
 
-        return (hasRoster, members.AsReadOnly(), warnings.AsReadOnly());
+        return (hasRoster ? TeamState.Roster : TeamState.NoRoster, members.AsReadOnly(), warnings.AsReadOnly());
     }
 
     /// <summary>
@@ -359,15 +421,21 @@ internal sealed class SquadRosterReader : ISquadRosterReader
     private static string Normalize(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
-    private static bool IsTeamSection(string line)
+    /// <summary>A level-2 heading: <c>##</c> but not <c>###</c>, with or without a space after it.</summary>
+    private static bool IsLevel2Heading(string line)
     {
         var trimmed = line.Trim();
-        if (!trimmed.StartsWith("##", StringComparison.Ordinal) || trimmed.StartsWith("###", StringComparison.Ordinal))
+        return trimmed.StartsWith("##", StringComparison.Ordinal) && !trimmed.StartsWith("###", StringComparison.Ordinal);
+    }
+
+    private static bool IsTeamSection(string line)
+    {
+        if (!IsLevel2Heading(line))
         {
             return false;
         }
 
-        var heading = trimmed[2..].Trim();
+        var heading = line.Trim()[2..].Trim();
         return TeamSections.Any(section => heading.Equals(section, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -385,14 +453,17 @@ internal sealed class SquadRosterReader : ISquadRosterReader
     }
 
     /// <summary>
-    /// The first table in <paramref name="lines"/>: a header row, a delimiter row, then rows. No
-    /// table at all is an empty table. False when the table has no delimiter row under its header.
+    /// The first table in <paramref name="lines"/>: the first run of consecutive <c>|</c> lines,
+    /// read as a header row, a delimiter row, then rows. Any later table is ignored, so its rows are
+    /// never read against this header. No table at all is an empty table. False when the table has
+    /// no delimiter row under its header.
     /// </summary>
     private static bool TryTable(string[] lines, bool escaped, out Table table)
     {
         var rows = lines
             .Select(line => line.Trim())
-            .Where(line => line.StartsWith('|'))
+            .SkipWhile(line => !line.StartsWith('|'))
+            .TakeWhile(line => line.StartsWith('|'))
             .Select(line => SplitRow(line, escaped))
             .ToList();
         if (rows.Count == 0)
