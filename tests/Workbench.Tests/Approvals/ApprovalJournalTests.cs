@@ -201,6 +201,41 @@ public sealed partial class ApprovalJournalTests : IDisposable
         Assert.Contains("Command: (not supplied by the runtime)", entries[1].Text, StringComparison.Ordinal);
     }
 
+    // #195: the transcript's approval entry shows characters that look like spaces as code points.
+    [Theory]
+    [Trait("Security", "SEC-10")]
+    [InlineData("\u00A0", "\\u{00A0}")]
+    [InlineData("\u1680", "\\u{1680}")]
+    [InlineData("\u2000", "\\u{2000}")]
+    [InlineData("\u2001", "\\u{2001}")]
+    [InlineData("\u2002", "\\u{2002}")]
+    [InlineData("\u2003", "\\u{2003}")]
+    [InlineData("\u2004", "\\u{2004}")]
+    [InlineData("\u2005", "\\u{2005}")]
+    [InlineData("\u2006", "\\u{2006}")]
+    [InlineData("\u2007", "\\u{2007}")]
+    [InlineData("\u2008", "\\u{2008}")]
+    [InlineData("\u2009", "\\u{2009}")]
+    [InlineData("\u200A", "\\u{200A}")]
+    [InlineData("\u202F", "\\u{202F}")]
+    [InlineData("\u205F", "\\u{205F}")]
+    [InlineData("\u3000", "\\u{3000}")]
+    public void TheEntryShowsSpaceLikeCharactersInTheCommandTitlePathsAndUrlsVisibly(string space, string shown)
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var _ = writer;
+        var id = ApprovalId.New();
+
+        recorder.Apply(Requested(id, Card(id, "rm" + space + "-rf", ["/p" + space + "q"]) with { Title = "Run" + space + "it", Urls = ["http://u" + space + "v"] }));
+
+        var text = Approvals(_root.Journal.Read(session.Id)).Single().Text;
+        Assert.Contains(" - Run" + shown + "it", text, StringComparison.Ordinal);
+        Assert.Contains("Command: rm" + shown + "-rf", text, StringComparison.Ordinal);
+        Assert.Contains("Paths: /p" + shown + "q", text, StringComparison.Ordinal);
+        Assert.Contains("URLs: http://u" + shown + "v", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(space, text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ALongestAllowedCommandIsJournaledWholeNeverCut()
     {
