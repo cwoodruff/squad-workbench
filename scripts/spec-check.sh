@@ -382,8 +382,18 @@ fi
 # Fetch every issue once
 # ---------------------------------------------------------------------------
 command -v "$GH" >/dev/null 2>&1 || die "GitHub CLI not found ($GH); use --offline for the local checks"
+# Issue text comes from anyone who can open an issue, so the stream gh prints
+# is framed in a way issue text cannot imitate: each issue is one header line
+# (number, state, milestone, labels, title, then the number of body lines),
+# followed by exactly that many body lines. Control characters in the header
+# fields (a tab or newline in a title, say) are replaced with "?" by jq, so a
+# header always has 7 fields. A body line that looks like a header is still
+# read as body text, because the count, not the content, ends the body.
 set -- issue list --state all --limit 2000 --json number,title,state,milestone,labels,body \
-  --jq '.[] | "\u001eISSUE\t\(.number)\t\(.state)\t\(.milestone.title // "")\t\([.labels[].name] | join(","))\t\(.title)", (.body // "")'
+  --jq 'def clean: gsub("[\\x00-\\x1f\\x7f]"; "?");
+        def nlines: if . == "" then 1 else (split("\n") | length) end;
+        .[] | (.body // "") as $b
+        | "\u001eISSUE\t\(.number)\t\(.state | clean)\t\(.milestone.title // "" | clean)\t\([.labels[].name] | join(",") | clean)\t\(.title | clean)\t\($b | nlines)", $b'
 [ -n "$GH_REPO" ] && set -- "$@" --repo "$GH_REPO"
 "$GH" "$@" > "$WORK/gh.out" 2> "$WORK/gh.err" || {
   sed 's/^/  /' "$WORK/gh.err" >&2
@@ -391,17 +401,34 @@ set -- issue list --state all --limit 2000 --json number,title,state,milestone,l
 }
 
 # live.tsv: number, state, milestone, labels, title; live/<n>.body: the body
+# Anything unexpected stops the run (exit 2): a line where a header should be,
+# a header without exactly 7 fields, an issue number or line count that is not
+# a number, an issue listed twice, or a stream that ends inside a body. Only a
+# number that passed the check is used in a file name.
 awk -v out="$WORK" '
-{ sub(/\r$/, "") }
-/^\036ISSUE\t/ {
-  if (f != "") close(f)
-  split(substr($0, 2), c, "\t")
-  printf "%s\t%s\t%s\t%s\t%s\n", c[2], c[3], c[4], c[5], c[6] > (out "/live.tsv")
-  f = out "/live/" c[2] ".body"; printf "" > f
-  next
+function fail(why) {
+  printf "spec-check: unexpected gh output at line %d: %s\n", NR, why > "/dev/stderr"
+  failed = 1; exit 2
 }
-f != "" { print > f }
-' "$WORK/gh.out"
+{ sub(/\r$/, "") }
+left > 0 { print > f; if (--left == 0) close(f); next }
+{
+  if (substr($0, 1, 7) != "\036ISSUE\t") fail("expected an issue header")
+  n = split(substr($0, 2), c, "\t")
+  if (n != 7) fail("the header has " n " fields, expected 7")
+  if (c[2] !~ /^[1-9][0-9]*$/) fail("the issue number is not a number")
+  if (c[7] !~ /^[1-9][0-9]*$/) fail("the line count is not a number")
+  if (c[2] in seen) fail("issue #" c[2] " is listed twice")
+  seen[c[2]] = 1
+  printf "%s\t%s\t%s\t%s\t%s\n", c[2], c[3], c[4], c[5], c[6] > (out "/live.tsv")
+  num = c[2]; f = out "/live/" num ".body"; left = c[7] + 0
+  printf "" > f
+}
+END {
+  if (failed) exit 2
+  if (left > 0) { printf "spec-check: gh output ends inside the body of #%s (%d lines missing)\n", num, left > "/dev/stderr"; exit 2 }
+}
+' "$WORK/gh.out" || die "could not read the issue list gh returned"
 [ -s "$WORK/live.tsv" ] || die "gh returned no issues"
 
 # ---------------------------------------------------------------------------
