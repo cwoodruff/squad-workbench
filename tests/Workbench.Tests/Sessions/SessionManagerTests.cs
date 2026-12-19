@@ -274,6 +274,81 @@ public sealed class SessionManagerTests : IDisposable
         Assert.False(manager.Remove(info.Id));
     }
 
+    [Fact]
+    public async Task AModelIsRefusedBeforeAnythingStartsWhenTheRuntimeCannotSelectOne()
+    {
+        // #163: the Copilot adapter reports ModelSelection = false (ADR-0004), as the fake does by default.
+        var runtime = new RecordingRuntime("hang", modelSelection: false);
+        var manager = Create(runtime);
+
+        var refused = await Assert.ThrowsAsync<NotSupportedException>(
+            () => manager.StartAsync(Request() with { Model = "claude-sonnet-5.5" }, TestContext.Current.CancellationToken));
+
+        Assert.Contains("model", refused.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(runtime.Requests);
+        Assert.Empty(manager.List());
+        Assert.Empty(_root.Journal.ListSessions());
+    }
+
+    [Fact]
+    public async Task AModelReachesTheRuntimeWhenItCanSelectOne()
+    {
+        var runtime = new RecordingRuntime("hang", modelSelection: true);
+        var manager = Create(runtime);
+
+        var info = await manager.StartAsync(
+            Request() with { Agent = "squad", Model = "claude-sonnet-5.5" },
+            TestContext.Current.CancellationToken);
+        await manager.StopAsync(info.Id, TestContext.Current.CancellationToken);
+
+        var received = Assert.Single(runtime.Requests);
+        Assert.Equal("claude-sonnet-5.5", received.Model);
+        Assert.Equal("squad", received.Agent);
+    }
+
+    [Fact]
+    public async Task NoModelMeansTheRuntimesDefault()
+    {
+        var runtime = new RecordingRuntime("hang", modelSelection: false);
+        var manager = Create(runtime);
+
+        var info = await manager.StartAsync(Request(), TestContext.Current.CancellationToken);
+        await manager.StopAsync(info.Id, TestContext.Current.CancellationToken);
+
+        Assert.Null(Assert.Single(runtime.Requests).Model);
+        Assert.Null(_root.Journal.Read(info.Id).Header.Model);
+    }
+
+    [Fact]
+    public async Task ARequestedModelIsRecordedOnTheSessionAndInTheJournalHeader()
+    {
+        // Ripley on #214: the runtime was given the model, but Session.Model stayed null, so the journal
+        // header (and the Info tab that reads it) said "runtime's default".
+        var runtime = new RecordingRuntime("hang", modelSelection: true);
+        var manager = Create(runtime);
+
+        var info = await manager.StartAsync(Request() with { Model = "claude-sonnet-5.5" }, TestContext.Current.CancellationToken);
+        await manager.StopAsync(info.Id, TestContext.Current.CancellationToken);
+
+        Assert.Equal("claude-sonnet-5.5", Assert.Single(runtime.Requests).Model);
+        Assert.Equal("claude-sonnet-5.5", _root.Journal.Read(info.Id).Header.Model);
+    }
+
+    [Theory]
+    [MemberData(nameof(Workbench.Tests.SquadContext.InvalidNames.Clr), MemberType = typeof(Workbench.Tests.SquadContext.InvalidNames))]
+    [Trait("Security", "SEC-11")]
+    [Trait("Security", "SEC-02")]
+    public void StartSessionRequestRefusesAnInvalidModel(string name)
+    {
+        var refused = Assert.Throws<ArgumentException>(() => Request() with { Model = name });
+
+        Assert.Equal(nameof(StartSessionRequest.Model), refused.ParamName);
+        if (name.Trim().Length >= 3)
+        {
+            Assert.DoesNotContain(name, refused.Message, StringComparison.Ordinal);
+        }
+    }
+
     private IReadOnlyList<Workbench.Core.Journal.ProcessRecord> Recorded(SessionId id) =>
         _root.Processes.Read(id)?.Processes ?? [];
 
@@ -314,6 +389,28 @@ public sealed class SessionManagerTests : IDisposable
             Entered.TrySetResult();
             await Task.Delay(Timeout.Infinite, ct);
             throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    /// <summary>Records every start request, then plays a fake scenario with or without model selection.</summary>
+    private sealed class RecordingRuntime(string scenario, bool modelSelection) : ISessionRuntime
+    {
+        private readonly FakeSessionRuntime _inner = new(
+            ScenarioCatalog.Load(scenario),
+            capabilities: FakeSessionRuntime.DefaultCapabilities(ScenarioCatalog.Load(scenario)) with { ModelSelection = modelSelection });
+
+        public List<SessionStartRequest> Requests { get; } = [];
+
+        public RuntimeCapabilities Capabilities => _inner.Capabilities;
+
+        public async Task<IRuntimeSession> StartAsync(SessionStartRequest request, CancellationToken ct)
+        {
+            lock (Requests)
+            {
+                Requests.Add(request);
+            }
+
+            return await ((ISessionRuntime)_inner).StartAsync(request, ct);
         }
     }
 }

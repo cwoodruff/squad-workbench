@@ -13,7 +13,7 @@ namespace Workbench.Core.SquadContext;
 /// The directory that holds the Squad marker (<c>.squad/</c> or
 /// <c>.github/agents/squad.agent.md</c>); null for a plain project.
 /// </param>
-internal sealed record ProjectInfo(
+public sealed record ProjectInfo(
     string WorkingDirectory,
     string? RepositoryRoot,
     ProjectKind Kind,

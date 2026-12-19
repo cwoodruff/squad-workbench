@@ -107,10 +107,18 @@ internal sealed class SessionManager : ISessionManager
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Prompt);
+        if (request.Model is not null && !_runtime.Capabilities.ModelSelection)
+        {
+            // Refused before the session exists, so nothing is listed, journaled or started (#163).
+            throw new NotSupportedException("This runtime does not support choosing a model. Leave the model on automatic.");
+        }
 
         var session = new Session(SessionId.New(), request.WorkingDirectory, request.Prompt, _time)
         {
             RequestedAgent = request.Agent,
+
+            // Set only after the refusal above, so the journal header and the Info tab name the model the runtime is given.
+            Model = request.Model,
         };
         var live = new Live(session);
 
@@ -143,6 +151,7 @@ internal sealed class SessionManager : ISessionManager
                     ApprovalBroker = new JournaledApprovalBroker(_broker, live.Recorder),
                     Prompt = request.Prompt,
                     Agent = request.Agent,
+                    Model = request.Model,
                 },
                 linked.Token).ConfigureAwait(false);
         }
