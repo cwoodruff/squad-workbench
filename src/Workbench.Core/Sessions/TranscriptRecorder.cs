@@ -240,12 +240,23 @@ internal sealed class TranscriptRecorder
         ToolCallFinished finished => (finished.Succeeded ? "Succeeded" : "Failed") + (string.IsNullOrEmpty(finished.Result) ? string.Empty : ": " + finished.Result),
         PermissionRequested requested => ApprovalRequestText(requested),
         PermissionResolved resolved => $"Approval {resolved.ApprovalId} {resolved.Outcome.ToString().ToLowerInvariant()}.",
-        MemberDispatchStarted started => $"Dispatched {started.Dispatched.Name ?? started.Dispatched.AgentId}" + (string.IsNullOrEmpty(started.Description) ? string.Empty : ": " + started.Description),
-        MemberDispatchFinished finished => $"{finished.Dispatched.Name ?? finished.Dispatched.AgentId} " + (finished.Outcome == MemberDispatchOutcome.Failed ? "failed" : "finished") + (string.IsNullOrEmpty(finished.Error) ? string.Empty : ": " + finished.Error),
+        MemberDispatchStarted started => "Dispatch started. " + DispatchedMember(started.Dispatched) + (string.IsNullOrEmpty(started.Description) ? string.Empty : "\nTask: " + started.Description),
+        MemberDispatchFinished finished => (finished.Outcome == MemberDispatchOutcome.Failed ? "Dispatch failed. " : "Dispatch finished. ") + DispatchedMember(finished.Dispatched) + (string.IsNullOrEmpty(finished.Error) ? string.Empty : "\nError: " + finished.Error),
         SessionNotice notice => notice.Kind + (string.IsNullOrEmpty(notice.Detail) ? string.Empty : ": " + notice.Detail),
         SessionFailed failed => "Session failed: " + failed.Reason,
         _ => string.Empty,
     };
+
+    /// <summary>
+    /// Who a dispatch is for, as its entry shows it (SEC-10, #196). The model writes the name, so it
+    /// carries <see cref="ApprovalText.ReportedNameLabel"/> and is escaped; it ends the line, and
+    /// the description or error follows on a line of its own, so the name cannot pass for either.
+    /// Without a name the runtime's agent id is shown (escaped too).
+    /// </summary>
+    private static string DispatchedMember(RuntimeMember dispatched) =>
+        string.IsNullOrWhiteSpace(dispatched.Name)
+            ? "The agent gave no member name (agent id " + ApprovalText.MakeVisible(dispatched.AgentId) + ")."
+            : ApprovalText.ReportedName(dispatched.Name);
 
     private int OtherPendingApprovals(RuntimeEvent runtimeEvent) =>
         runtimeEvent is PermissionResolved resolved && _pending.ContainsKey(resolved.ApprovalId) ? _pending.Count - 1 : _pending.Count;
