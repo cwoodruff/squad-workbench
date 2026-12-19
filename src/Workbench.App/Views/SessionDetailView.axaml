@@ -101,6 +101,13 @@
                    beh:TailFollow.IsEnabled="True"
                    beh:TailFollow.IsFollowing="{Binding IsFollowingTail, Mode=TwoWay}"
                    AutomationProperties.Name="Transcript">
+            <ListBox.Styles>
+              <!-- A row's screen-reader name; the default would be the entry's ToString, with the member name unlabelled (SEC-10, #196). -->
+              <Style Selector="ListBoxItem">
+                <Setter Property="AutomationProperties.Name"
+                        Value="{Binding Converter={x:Static conv:TranscriptEntryConverters.AccessibleName}, x:DataType=core:TranscriptEntry}" />
+              </Style>
+            </ListBox.Styles>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="core:TranscriptEntry">
                 <Grid ColumnDefinitions="110,*" ColumnSpacing="8">
@@ -109,10 +116,18 @@
                              Foreground="{Binding Converter={x:Static conv:TranscriptEntryConverters.Foreground}}"
                              FontWeight="SemiBold"
                              TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="1"
-                             Text="{Binding Text}"
-                             FontFamily="{Binding Converter={x:Static conv:TranscriptEntryConverters.Font}}"
-                             TextWrapping="Wrap" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <!-- The member name is model-supplied: shown labelled and escaped, wrapped, never trimmed (SEC-10, #196). -->
+                    <TextBlock x:Name="Attribution"
+                               Text="{Binding Converter={x:Static conv:TranscriptEntryConverters.Attribution}}"
+                               IsVisible="{Binding Converter={x:Static conv:TranscriptEntryConverters.HasAttribution}}"
+                               AutomationProperties.Name="{Binding Converter={x:Static conv:TranscriptEntryConverters.Attribution}}"
+                               FontStyle="Italic"
+                               TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Text}"
+                               FontFamily="{Binding Converter={x:Static conv:TranscriptEntryConverters.Font}}"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
