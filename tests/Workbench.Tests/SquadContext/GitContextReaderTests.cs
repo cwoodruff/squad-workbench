@@ -234,10 +234,15 @@ public sealed class GitContextReaderTests : IDisposable
     [Trait("Security", "SEC-13")]
     public void ThousandsOfRemoteHelperPrefixesStillLoseTheCredentials()
     {
-        var prefixes = string.Concat(Enumerable.Repeat("x::", 20_000));
+        // 600 prefixes keep the token before the 2048 cut, so only peeling every prefix hides it;
+        // 20,000 prove the loop neither recurses nor grows the result past the cap.
+        var some = string.Concat(Enumerable.Repeat("x::", 600));
+        var many = string.Concat(Enumerable.Repeat("x::", 20_000));
 
-        var sanitized = GitContextReader.SanitizeRemoteUrl(prefixes + "https://SECRET@host.example/r");
+        var peeled = GitContextReader.SanitizeRemoteUrl(some + "https://SECRET@host.example/r");
+        var sanitized = GitContextReader.SanitizeRemoteUrl(many + "https://SECRET@host.example/r");
 
+        Assert.Equal(some + "https://host.example/r", peeled);
         Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
         Assert.True(sanitized.Length <= GitContextReader.MaxUrlLength);
     }
@@ -254,6 +259,8 @@ public sealed class GitContextReaderTests : IDisposable
     [InlineData("https://u:SECRET@[::1/r", "https://(hidden)")]
     [InlineData("a b://u:SECRET@host.example/r", "(hidden)")]
     [InlineData("https://host.example/r\nhttps://u:SECRET@host.example/r", "(hidden)")]
+    [InlineData("https://[user:pa]/SECRET@host.example/r", "https://(hidden)")]
+    [InlineData("ssh://[git:tok]/SECRET@host.example/r", "ssh://(hidden)")]
     public void AUrlThatCannotBeReadWithConfidenceIsHidden(string url, string expected)
     {
         var sanitized = GitContextReader.SanitizeRemoteUrl(url);
@@ -262,10 +269,51 @@ public sealed class GitContextReaderTests : IDisposable
         Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A bracketed host is shown only when it is an IPv6 address, with a zone of unreserved
+    /// characters at most. Anything else in brackets may be user information (<c>[user:pa]</c>).
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("https://[user:pa]/SECRET@host.example/r", "https://(hidden)")]
+    [InlineData("ssh://[git:tok]/SECRET@host.example/r", "ssh://(hidden)")]
+    [InlineData("https://[a b]/r", "https://(hidden)")]
+    [InlineData("https://u:SECRET@[192.0.2.1]/r", "https://(hidden)")]
+    [InlineData("https://[fe80::1%user:pa]/SECRET@host.example/r", "https://(hidden)")]
+    [InlineData("https://[fe80::1%25en 0]/r", "https://(hidden)")]
+    [InlineData("[git:SECRET]:r", "(hidden)")]
+    public void ABracketedHostThatIsNotAnIpv6AddressIsHidden(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("user@:path", "(hidden)")]
+    [InlineData("SECRET@:r.git", "(hidden)")]
+    public void AnScpAddressWithAnEmptyHostIsHidden(string url, string expected)
+    {
+        Assert.Equal(expected, GitContextReader.SanitizeRemoteUrl(url));
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("https://[::1]x/r", "https://(hidden)")]
+    [InlineData("https://u:SECRET@[::1]9/r", "https://(hidden)")]
+    public void APortThatDoesNotFollowAColonIsHidden(string url, string expected)
+    {
+        Assert.Equal(expected, GitContextReader.SanitizeRemoteUrl(url));
+    }
+
     [Theory]
     [InlineData("ssh://git@[::1]:22/o/r.git", "ssh://[::1]:22/o/r.git")]
     [InlineData("git@[fe80::1]:o/r.git", "[fe80::1]:o/r.git")]
     [InlineData("[::1]:o/r.git", "[::1]:o/r.git")]
+    [InlineData("https://u:pw@[::ffff:192.0.2.1]:443/r", "https://[::ffff:192.0.2.1]:443/r")]
+    [InlineData("https://u:pw@[fe80::1%25en0]/r", "https://[fe80::1%25en0]/r")]
     [InlineData("C:\\repos\\r.git", "C:\\repos\\r.git")]
     [InlineData("C:/repos/r.git", "C:/repos/r.git")]
     [InlineData("/srv/my repos/r.git", "/srv/my repos/r.git")]

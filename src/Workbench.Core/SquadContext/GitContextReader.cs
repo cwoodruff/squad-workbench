@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using Workbench.Core.IO;
@@ -152,7 +154,8 @@ internal sealed class GitContextReader : IGitContextReader
     /// Fails closed: a URL that cannot be read with confidence is shown as <see cref="HiddenUrl"/>
     /// (after its scheme or transport, when those parse), never as it was written. That covers a
     /// control character anywhere, an authority that is not a host and optional port once the user
-    /// information is gone, an scp-like host that is not a host name, and a remote-helper address
+    /// information is gone (a bracketed host must be an IPv6 address, and a port must follow a ':'),
+    /// an scp-like host that is empty or not a host name, and a remote-helper address
     /// that contains white space (for example <c>ext::</c>, whose address is a command line).
     /// </remarks>
     internal static string SanitizeRemoteUrl(string url)
@@ -284,22 +287,14 @@ internal sealed class GitContextReader : IGitContextReader
     }
 
     /// <summary>
-    /// True when <paramref name="host"/> is a bracketed IP literal, or a registered name made of
+    /// True when <paramref name="host"/> is a bracketed IPv6 literal, or a registered name made of
     /// RFC 3986 unreserved characters, percent escapes and sub-delimiters.
     /// </summary>
     private static bool IsHost(ReadOnlySpan<char> host)
     {
         if (host.Length >= 2 && host[0] == '[' && host[^1] == ']')
         {
-            foreach (var c in host[1..^1])
-            {
-                if (!char.IsAsciiLetterOrDigit(c) && c is not (':' or '.' or '%' or '-' or '_' or '~'))
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            return IsIpv6Literal(host[1..^1]);
         }
 
         foreach (var c in host)
@@ -311,6 +306,36 @@ internal sealed class GitContextReader : IGitContextReader
         }
 
         return host.Length > 0;
+    }
+
+    /// <summary>
+    /// True when <paramref name="literal"/>, the text between the brackets, is an IPv6 address with
+    /// an optional zone (RFC 6874: <c>fe80::1%25en0</c>) made of unreserved characters and percent
+    /// escapes. Anything else in brackets (<c>[user:pa]</c>) may be user information, so it is not
+    /// a host. The zone is checked here, not by <see cref="IPAddress.TryParse(ReadOnlySpan{char}, out IPAddress?)"/>,
+    /// which accepts any text after the '%' and may look the zone up as a network interface.
+    /// </summary>
+    private static bool IsIpv6Literal(ReadOnlySpan<char> literal)
+    {
+        var percent = literal.IndexOf('%');
+        var address = percent < 0 ? literal : literal[..percent];
+        if (!IPAddress.TryParse(address, out var ip) || ip.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return false;
+        }
+
+        if (percent >= 0)
+        {
+            foreach (var c in literal[(percent + 1)..])
+            {
+                if (!char.IsAsciiLetterOrDigit(c) && c is not ('%' or '-' or '.' or '_' or '~'))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Parses HEAD's content: the branch, or the detached commit. False when it is neither.</summary>
