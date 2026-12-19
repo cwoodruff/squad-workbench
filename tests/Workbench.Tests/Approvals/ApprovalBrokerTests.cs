@@ -336,13 +336,18 @@ public sealed class ApprovalBrokerTests : IDisposable
         var manager = Create("concurrent-approvals", broker);
 
         var info = await manager.StartAsync(StartRequest(), Ct);
+
+        // The runtime registers each request with the broker before it announces it, and the
+        // session counts a request only when the pump applies its announcement (#204). So the
+        // broker's count leads the session's: wait on the session's own count before asserting
+        // its state, or the first announcement alone satisfies a wait on AwaitingApproval.
         var held = await WaitForPendingAsync(broker, 3);
-        Assert.Equal(3, (await WaitForAsync(manager, info.Id, SessionStatus.AwaitingApproval)).PendingApprovals);
+        Assert.Equal(SessionStatus.AwaitingApproval, (await WaitForPendingApprovalsAsync(manager, info.Id, 3)).Status);
 
         broker.Decide(held[1].Id, ApprovalDecision.Deny);
         broker.Decide(held[2].Id, ApprovalDecision.AllowOnce);
         await WaitForPendingAsync(broker, 1);
-        Assert.Equal(SessionStatus.AwaitingApproval, manager.Find(info.Id)!.Status);
+        Assert.Equal(SessionStatus.AwaitingApproval, (await WaitForPendingApprovalsAsync(manager, info.Id, 1)).Status);
 
         broker.Decide(held[0].Id, ApprovalDecision.AllowOnce);
         var ended = await manager.WaitForEndAsync(info.Id, Ct);
@@ -376,6 +381,24 @@ public sealed class ApprovalBrokerTests : IDisposable
         }
 
         return manager.Find(id)!;
+    }
+
+    /// <summary>
+    /// Waits until the session itself counts <paramref name="count"/> pending approvals, that is
+    /// until the pump has applied every announcement and outcome behind that count (#204).
+    /// </summary>
+    private static async Task<SessionInfo> WaitForPendingApprovalsAsync(SessionManager manager, SessionId id, int count)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var info = manager.Find(id)!;
+        while (info.PendingApprovals != count)
+        {
+            await Task.Delay(10, timeout.Token);
+            info = manager.Find(id)!;
+        }
+
+        return info;
     }
 
     private void PlayThrough() =>

@@ -533,6 +533,211 @@
       "overrides": [],
       "updatedAt": "2026-12-13T21:41:59.468Z",
       "successor": "kane"
+    },
+    {
+      "subject": "pr-200",
+      "paths": [
+        "docs/adr/0004-agent-runtime.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley"
+      ],
+      "reviewer": "bishop",
+      "reason": "Microsoft.Agents.AI.Abstractions 1.28.0 (2 chain links) missing hash 81e4beab..., missing from pin-bump trigger list and Consequence. Clears on Bishop re-review APPROVE.",
+      "overrides": [],
+      "updatedAt": "2026-12-18T14:46:12.431Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-194",
+      "paths": [
+        "src/Workbench.Core/Sessions/**",
+        "tests/Workbench.Tests/Approvals/ApprovalJournal*"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "bishop",
+      "reason": "Journal can record a runtime-acted allow as Cancelled when the shutdown pump timeout drops queued events; must drain or mark 'unconfirmed' and stop dropping late outcomes, with a test holding the pump past 5s. Move SEC-01 trait off two journal-only tests. Clears on Bishop re-review APPROVE.",
+      "overrides": [],
+      "updatedAt": "2026-12-18T15:03:19.712Z",
+      "successor": "ripley"
+    },
+    {
+      "subject": "pr-199",
+      "paths": [
+        "tests/Workbench.Copilot.Tests/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley"
+      ],
+      "reviewer": "kane",
+      "reason": "Test-only: (1) shared static start lock flakes across parallel classes; put all StartAndClaimAsync-using classes in one [Collection], keep 200ms waits. (2) No test for turn-settled-then-first-sweep-throws; must fail on 'if (!settled)' mutant. Clears on Kane re-review APPROVE.",
+      "overrides": [],
+      "updatedAt": "2026-12-18T16:28:03.833Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-213",
+      "paths": [
+        ".github/pull_request_template.md",
+        ".squad/routing.md",
+        "docs/security/fail-closed-self-check.md",
+        "CONTRIBUTING.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "bishop"
+      ],
+      "reviewer": "ripley",
+      "reason": "#208 self-check: scope must include file access consistently in routing.md, template, CONTRIBUTING and guide; #194 example must say 'unconfirmed' and name real methods; use Refs #208 not Closes",
+      "overrides": [],
+      "updatedAt": "2026-12-19T14:28:33.543Z",
+      "successor": "kane"
+    },
+    {
+      "subject": "pr-224",
+      "paths": [
+        "docs/spec/squad-workbench-spec.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley"
+      ],
+      "reviewer": "bishop",
+      "reason": "Write rule can allow an unseen write: diff is required in SDK 1.0.29 so an empty diff counts as sent. Clear: empty diff = not sent (deny-only if no NewFileContents/FileEdits), all FileEdits paths incl. both ends of a move shown, 5.2 records diff is required and not documented complete",
+      "overrides": [],
+      "updatedAt": "2026-12-19T14:59:22.019Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-216",
+      "paths": [
+        "scripts/spec-check.sh",
+        "scripts/tests/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley",
+        "brett"
+      ],
+      "reviewer": "bishop",
+      "reason": "R1: issue-number field from gh output used unvalidated as a file path (path traversal via hostile issue body). Clear: digits-only check or unfakeable encoding, exit 2 on parse failure, hostile-body regression test shown failing first, #208 self-check table",
+      "overrides": [],
+      "updatedAt": "2026-12-19T15:09:02.385Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-223",
+      "paths": [
+        "src/Workbench.Core/Processes/**",
+        "tests/Workbench.Tests/Processes/**",
+        "tests/Workbench.FakeSquad/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "brett"
+      ],
+      "reviewer": "kane",
+      "reason": "R1: NODE_OPTIONS passes to node child (relative --require runs planted project code); drop it, planted evil.js runner test with control, 13th self-check row with fail-first. R2: Windows CI red - ChildEnvironmentTests fixture uses /usr/bin with windows:false; fix fixture, green CI on all three",
+      "overrides": [],
+      "updatedAt": "2026-12-19T15:27:06.949Z",
+      "successor": "parker"
+    },
+    {
+      "subject": "pr-215",
+      "paths": [
+        "src/Workbench.Core/SquadContext/**",
+        "tests/Workbench.Tests/SquadContext/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "brett"
+      ],
+      "reviewer": "bishop",
+      "reason": "IsPathRooted refusal in TrySegments untested (Windows cross-drive test needed); ASpecialFileConfigIsRefused hangs instead of failing (needs Task.Run like sibling). Clear: named tests failing-not-hanging with guard removed, self-check rows corrected",
+      "overrides": [],
+      "updatedAt": "2026-12-19T15:32:17.331Z",
+      "successor": "lambert"
+    },
+    {
+      "subject": "pr-214",
+      "paths": [
+        "src/Workbench.App/**",
+        "tests/Workbench.Tests/App/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "lambert"
+      ],
+      "reviewer": "kane",
+      "reason": "DetectAsync: unhandled exception leaves screen stuck checking and next folder change throws ObjectDisposedException; RecentFoldersStore fail-closed branches missing from self-check table, read-error branch untested. Clear: every error path ends in a final state, _detection cleared on all exits, named tests; table rows + read-error test",
+      "overrides": [],
+      "updatedAt": "2026-12-19T15:45:46.319Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-230",
+      "paths": [
+        "tests/Workbench.FakeSquad/**",
+        "tests/Workbench.Tests/Health/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "kane",
+      "reason": "FakeSquad call log loses lines on Unix: concurrent File.AppendAllTextAsync from --version and health --json overwrite each other (1/13 local runs, 124/150 direct). Clear: exclusive open with retry on all OS or one file per call; Health tests green over 20 runs",
+      "overrides": [],
+      "updatedAt": "2026-12-19T16:18:29.212Z",
+      "successor": "ripley"
+    },
+    {
+      "subject": "pr-229",
+      "paths": [
+        "src/Workbench.Core/SquadContext/SquadRosterReader.cs",
+        "tests/Workbench.Tests/SquadContext/**"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker",
+        "lambert"
+      ],
+      "reviewer": "kane",
+      "reason": "TryCount specialists=/hints= presence and numeric checks untested alone: zero-row blocks with missing or non-numeric counts come back Complete, empty roster hides team.md. Clear: named zero-row tests for missing and non-numeric count on both attributes, each failing with its own clause removed",
+      "overrides": [],
+      "updatedAt": "2026-12-19T16:30:21.724Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-218",
+      "paths": [
+        "src/Workbench.Core/SquadContext/GitContextReader.cs",
+        "tests/Workbench.Tests/SquadContext/**"
+      ],
+      "state": "revision-assigned",
+      "lockedAuthors": [
+        "lambert",
+        "parker",
+        "brett",
+        "ripley",
+        "kane"
+      ],
+      "reviewer": "bishop",
+      "reason": "Lookup order inverted vs git: leading [ checked before @[, so [::1]:a@[git:SECRET]/x:r and [::1]:SECRET@[::2]:r shown verbatim (regression vs 5e1d37a). Clear: search @[ first, fall back to leading [; named rows failing under current order",
+      "overrides": [
+        {
+          "author": "kane",
+          "by": "user",
+          "reason": "PO (Chris) authorized fail-closed rewrite of SanitizeRemoteUrl bracket handling after deadlock",
+          "at": "2026-12-19T18:56:10.730Z"
+        }
+      ],
+      "updatedAt": "2026-12-19T18:56:13.712Z",
+      "successor": "kane"
     }
   ]
 }
