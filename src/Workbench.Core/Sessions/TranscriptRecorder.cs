@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Workbench.Core.Approvals;
 using Workbench.Core.Diagnostics;
@@ -469,8 +470,48 @@ internal sealed class TranscriptRecorder
             text.Append("\nURLs: ").AppendJoin(", ", request.Urls.Select(ApprovalText.MakeVisible));
         }
 
+        for (var i = 0; i < request.FileEdits.Count; i++)
+        {
+            text.Append("\nFile edit ").Append((i + 1).ToString(CultureInfo.InvariantCulture)).Append(": ").Append(FileEditPaths(request.FileEdits[i]));
+        }
+
+        // The payload's source, whether it was sent and its length, never its text: file contents can
+        // hold secrets the redactor cannot know about (spec 2.9).
+        if (request.Payload is { } payload)
+        {
+            text.Append("\nPayload: ").Append(PayloadSourceName(payload.Source)).Append(", ")
+                .Append(payload.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters (not recorded)");
+        }
+        else if (request.IsDenyOnly)
+        {
+            text.Append("\nPayload: not sent by the runtime, so only Deny was offered");
+        }
+
+        if (request.SandboxBypassRequested)
+        {
+            text.Append('\n').Append(ApprovalText.SandboxBypassWarning);
+        }
+
         return text.ToString();
     }
+
+    /// <summary>A file edit's paths as the card labels them, escaped.</summary>
+    private static string FileEditPaths(ApprovalFileEdit edit) => edit.Kind switch
+    {
+        ApprovalFileEditKind.Creation => "creation of " + ApprovalText.MakeVisible(edit.AfterPath ?? string.Empty),
+        ApprovalFileEditKind.Deletion => "deletion of " + ApprovalText.MakeVisible(edit.BeforePath ?? string.Empty),
+        ApprovalFileEditKind.Move => "move from " + ApprovalText.MakeVisible(edit.BeforePath ?? string.Empty) + "\n  to " + ApprovalText.MakeVisible(edit.AfterPath ?? string.Empty),
+        _ => "change of " + ApprovalText.MakeVisible(edit.AfterPath ?? string.Empty),
+    };
+
+    private static string PayloadSourceName(ApprovalPayloadSource source) => source switch
+    {
+        ApprovalPayloadSource.Diff => "diff",
+        ApprovalPayloadSource.NewFileContents => "new file contents",
+        ApprovalPayloadSource.FileEdits => "file edits",
+        ApprovalPayloadSource.McpArguments => "MCP arguments",
+        _ => "unknown source",
+    };
 
     private TranscriptEntry ApplyText(AssistantText text)
     {

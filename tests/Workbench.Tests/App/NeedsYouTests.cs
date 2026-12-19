@@ -24,7 +24,7 @@ namespace Workbench.Tests.App;
 /// the literal command shown in full as text, neither button the default, a decision removing the
 /// card everywhere, and sessions awaiting input with a jump.
 /// </summary>
-public sealed class NeedsYouTests(HeadlessSetup headless)
+public sealed partial class NeedsYouTests(HeadlessSetup headless)
 {
     private const string Mono = "Menlo,Consolas,DejaVu Sans Mono,monospace";
 
@@ -246,8 +246,9 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
         var window = ShowCard(card);
         try
         {
+            // Every button on the card, including the hidden "Show all" (#181), is checked below; a shell card shows only the two decisions.
             var buttons = window.GetVisualDescendants().OfType<Button>().ToList();
-            Assert.Equal(["Allow once", "Deny"], buttons.Select(button => button.Content));
+            Assert.Equal(["Allow once", "Deny"], buttons.Where(button => button.IsEffectivelyVisible).Select(button => button.Content));
             Assert.All(buttons, button => Assert.False(button.IsDefault));
             Assert.All(buttons, button => Assert.False(button.IsCancel));
 

@@ -16,6 +16,12 @@ public static class ApprovalText
     public const string ReportedNameLabel = "Reported by the agent, not verified: ";
 
     /// <summary>
+    /// The app's warning for a <c>write</c> request that asks to bypass the sandbox (spec 2.11). App
+    /// text: the card shows it above the payload and the transcript records it.
+    /// </summary>
+    public const string SandboxBypassWarning = "Asks to write outside the sandbox";
+
+    /// <summary>
     /// A member name the model supplied, as it is shown: <see cref="ReportedNameLabel"/> and then the
     /// name through <see cref="MakeVisible"/>, so the name cannot add a line or hide a character.
     /// </summary>
@@ -47,10 +53,27 @@ public static class ApprovalText
     public static string MakeVisible(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
+        return MakeVisiblePart(text, 0, text.Length);
+    }
+
+    /// <summary>
+    /// <see cref="MakeVisible"/> for the part of <paramref name="text"/> from
+    /// <paramref name="start"/> to <paramref name="end"/>, with what follows the part as context: a
+    /// backslash at the end of the part is shown as it would be in the whole text. So the parts of a
+    /// text cut at code-point boundaries (<see cref="CutIndex"/>) put back together are exactly
+    /// <see cref="MakeVisible"/> of the whole, and an escape is never split (spec 2.11:
+    /// untrusted text is cut before it is escaped, never after).
+    /// </summary>
+    public static string MakeVisiblePart(string text, int start, int end)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfLessThan(end, start);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(end, text.Length);
 
         StringBuilder? builder = null;
-        var i = 0;
-        while (i < text.Length)
+        var i = start;
+        while (i < end)
         {
             var (value, length) = CodePointAt(text, i);
             string? replacement;
@@ -73,15 +96,55 @@ public static class ApprovalText
             }
             else
             {
-                builder ??= new StringBuilder(text.Length + 8).Append(text, 0, i);
+                builder ??= new StringBuilder(end - start + 8).Append(text, start, i - start);
                 builder.Append(replacement);
             }
 
             i += length;
         }
 
-        return builder?.ToString() ?? text;
+        return builder?.ToString() ?? (start == 0 && end == text.Length ? text : text[start..end]);
     }
+
+    /// <summary>
+    /// The index at which to cut <paramref name="text"/> to keep at most <paramref name="max"/> UTF-16
+    /// code units: <paramref name="max"/> itself, or one less when that would split a surrogate pair,
+    /// so the cut is on a code-point boundary. The text's length when it is not longer than
+    /// <paramref name="max"/>.
+    /// </summary>
+    public static int CutIndex(string text, int max)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentOutOfRangeException.ThrowIfNegative(max);
+        if (text.Length <= max)
+        {
+            return text.Length;
+        }
+
+        return max > 0 && char.IsHighSurrogate(text[max - 1]) && char.IsLowSurrogate(text[max]) ? max - 1 : max;
+    }
+
+    /// <summary>
+    /// Untrusted text shortened for display (spec 2.11): the raw text is cut on a code-point boundary
+    /// at most <paramref name="max"/> code units long, then escaped by <see cref="MakeVisible"/>.
+    /// Returns the escaped part and how many raw code units were cut. The caller shows the count as app
+    /// text outside the escaped part (<see cref="CutMarker"/>).
+    /// </summary>
+    public static (string Shown, int Hidden) Shorten(string text, int max)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var cut = CutIndex(text, max);
+        return (MakeVisiblePart(text, 0, cut), text.Length - cut);
+    }
+
+    /// <summary>
+    /// The app's words for a cut (spec 2.11): how many characters are not shown. App text, never part of
+    /// the escaped text, and styled differently from it.
+    /// </summary>
+    public static string CutMarker(long hidden) =>
+        hidden == 1
+            ? "[1 more character not shown]"
+            : "[" + hidden.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) + " more characters not shown]";
 
     /// <summary>The code point at <paramref name="index"/> and its length in chars; an unpaired surrogate is its own code point.</summary>
     private static (int Value, int Length) CodePointAt(string text, int index) =>
