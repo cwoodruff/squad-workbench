@@ -483,6 +483,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
     // --- Bishop's #174 review: invisible text, backslashes, member names, outcomes, bounded approvals ---
 
     [Theory]
+    [Trait("Security", "SEC-10")]
     [InlineData("\U000E0041", "\\u{E0041}")] // Unicode Tag block: hidden ASCII
     [InlineData("\U000E007F", "\\u{E007F}")]
     [InlineData("\uFE0F", "\\u{FE0F}")] // variation selector
@@ -511,6 +512,51 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
             var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToList();
             Assert.Contains("ls" + shown, texts);
             Assert.DoesNotContain(texts, text => text is not null && text.Contains(hidden, StringComparison.Ordinal));
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    // #195: characters that look like spaces are shown as code points in every field the card shows.
+    [Theory]
+    [Trait("Security", "SEC-10")]
+    [InlineData("\u00A0", "\\u{00A0}")]
+    [InlineData("\u1680", "\\u{1680}")]
+    [InlineData("\u2000", "\\u{2000}")]
+    [InlineData("\u2001", "\\u{2001}")]
+    [InlineData("\u2002", "\\u{2002}")]
+    [InlineData("\u2003", "\\u{2003}")]
+    [InlineData("\u2004", "\\u{2004}")]
+    [InlineData("\u2005", "\\u{2005}")]
+    [InlineData("\u2006", "\\u{2006}")]
+    [InlineData("\u2007", "\\u{2007}")]
+    [InlineData("\u2008", "\\u{2008}")]
+    [InlineData("\u2009", "\\u{2009}")]
+    [InlineData("\u200A", "\\u{200A}")]
+    [InlineData("\u202F", "\\u{202F}")]
+    [InlineData("\u205F", "\\u{205F}")]
+    [InlineData("\u3000", "\\u{3000}")]
+    public Task SpaceLikeCharactersAreVisibleInTheCommandTitlePathUrlProjectAndFolder(string space, string shown) => headless.RunAsync(() =>
+    {
+        using var rig = new Rig();
+        rig.Ask("rm" + space + "-rf", "title" + space + "x", paths: ["/p" + space + "q"], urls: ["http://u" + space + "v"], workingDirectory: "/w/my" + space + "dir");
+        var card = Assert.IsType<ApprovalCardViewModel>(Assert.Single(rig.Page.Entries));
+
+        Assert.Equal("rm" + shown + "-rf", card.CommandText);
+        Assert.Equal("title" + shown + "x", card.Title);
+        Assert.Equal("/p" + shown + "q", card.Paths[0]);
+        Assert.Equal("http://u" + shown + "v", card.Urls[0]);
+        Assert.Equal("my" + shown + "dir", card.Project);
+        Assert.Equal("/w/my" + shown + "dir", card.ProjectPath);
+
+        var window = ShowCard(card);
+        try
+        {
+            var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToList();
+            Assert.Contains("rm" + shown + "-rf", texts);
+            Assert.DoesNotContain(texts, text => text is not null && text.Contains(space, StringComparison.Ordinal));
         }
         finally
         {

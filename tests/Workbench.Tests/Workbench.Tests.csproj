@@ -52,6 +52,11 @@
       next to the tests in the same way. Its code is not used from the test assembly.
     -->
     <ProjectReference Include="..\Workbench.JournalWriter\Workbench.JournalWriter.csproj" />
+    <!--
+      Test support (WB-049): the fake squad command (apphost squad, squad.exe), built and copied
+      next to the tests in the same way. Its code is not used from the test assembly.
+    -->
+    <ProjectReference Include="..\Workbench.FakeSquad\Workbench.FakeSquad.csproj" />
   </ItemGroup>
 
   <!-- Fake runtime scenarios are data (WB-013): copied next to the test assembly and loaded at run time. -->

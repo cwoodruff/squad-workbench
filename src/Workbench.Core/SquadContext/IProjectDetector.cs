@@ -4,12 +4,12 @@ namespace Workbench.Core.SquadContext;
 /// <param name="ChosenFolder">The folder the session will run in. Must be fully qualified.</param>
 /// <param name="Agent">The agent the user chose, or null for automatic.</param>
 /// <param name="Model">The model the user chose, or null for automatic.</param>
-internal sealed record ProjectDetectionRequest(string ChosenFolder, string? Agent = null, string? Model = null);
+public sealed record ProjectDetectionRequest(string ChosenFolder, string? Agent = null, string? Model = null);
 
 /// <summary>The result of <see cref="IProjectDetector.DetectAsync"/>.</summary>
 /// <param name="Project">The folder, its repository root and whether it is a Squad project.</param>
 /// <param name="Selection">The agent and model to request.</param>
-internal sealed record ProjectDetection(ProjectInfo Project, AgentSelection Selection);
+public sealed record ProjectDetection(ProjectInfo Project, AgentSelection Selection);
 
 /// <summary>
 /// Decides whether a folder is a Squad project and which agent and model to request for it
@@ -29,7 +29,7 @@ internal sealed record ProjectDetection(ProjectInfo Project, AgentSelection Sele
 /// <item><description>Nothing is resolved against the process's current directory.</description></item>
 /// </list>
 /// </remarks>
-internal interface IProjectDetector
+public interface IProjectDetector
 {
     /// <summary>Detects the project and selects the agent and model.</summary>
     /// <exception cref="ArgumentException">The chosen folder is not fully qualified.</exception>
