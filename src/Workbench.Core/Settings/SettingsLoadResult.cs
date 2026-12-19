@@ -1,7 +1,7 @@
 namespace Workbench.Core.Settings;
 
 /// <summary>How a load of <c>settings.json</c> ended.</summary>
-internal enum SettingsLoadOutcome
+public enum SettingsLoadOutcome
 {
     /// <summary>The file was read and is valid.</summary>
     Loaded,
@@ -24,7 +24,7 @@ internal enum SettingsLoadOutcome
 /// <param name="Outcome">How the load ended.</param>
 /// <param name="BackupPath">Where a corrupt file was kept, for <see cref="SettingsLoadOutcome.RecoveredFromCorrupt"/>.</param>
 /// <param name="Problem">Why the file was corrupt or unreadable.</param>
-internal sealed record SettingsLoadResult(
+public sealed record SettingsLoadResult(
     WorkbenchSettings Settings,
     SettingsLoadOutcome Outcome,
     string? BackupPath = null,
