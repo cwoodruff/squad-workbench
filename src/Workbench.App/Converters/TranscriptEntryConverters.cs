@@ -12,6 +12,12 @@ internal static class TranscriptEntryConverters
 {
     public static readonly IValueConverter Label = new EntryConverter(entry => TranscriptStyle.Label(entry));
 
+    public static readonly IValueConverter Attribution = new EntryConverter(entry => TranscriptStyle.Attribution(entry));
+
+    public static readonly IValueConverter HasAttribution = new EntryConverter(entry => TranscriptStyle.Attribution(entry) is not null);
+
+    public static readonly IValueConverter AccessibleName = new EntryConverter(entry => TranscriptStyle.AccessibleName(entry));
+
     public static readonly IValueConverter Foreground = new EntryConverter(entry => TranscriptStyle.Foreground(entry));
 
     public static readonly IValueConverter Font = new EntryConverter(

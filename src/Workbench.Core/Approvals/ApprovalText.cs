@@ -9,6 +9,23 @@ namespace Workbench.Core.Approvals;
 public static class ApprovalText
 {
     /// <summary>
+    /// The words put before a member name the model supplied (ADR-0004 <c>MemberAttribution</c>:
+    /// which dispatch an event belongs to is reliable, its name is not). The approval card and the
+    /// transcript use the same words, so a name never reads as a verified roster name (SEC-10, #196).
+    /// </summary>
+    public const string ReportedNameLabel = "Reported by the agent, not verified: ";
+
+    /// <summary>
+    /// A member name the model supplied, as it is shown: <see cref="ReportedNameLabel"/> and then the
+    /// name through <see cref="MakeVisible"/>, so the name cannot add a line or hide a character.
+    /// </summary>
+    public static string ReportedName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return ReportedNameLabel + MakeVisible(name);
+    }
+
+    /// <summary>
     /// Returns the text with every control, line-break, bidirectional, invisible and space-like
     /// character shown as a visible <c>\n</c>, <c>\t</c>, <c>\r</c> or <c>\u{XXXX}</c> escape (four to
     /// six hex digits; characters outside the Basic Multilingual Plane are escaped as one code point).
