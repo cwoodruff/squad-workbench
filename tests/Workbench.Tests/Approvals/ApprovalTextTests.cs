@@ -27,6 +27,7 @@ public sealed class ApprovalTextTests
 
     // The invisible classes that survive a UTF-16 char-by-char scan (Bishop's #174 review): each is shown as one code point.
     [Theory]
+    [Trait("Security", "SEC-10")]
     [InlineData("ls\U000E0001", "ls\\u{E0001}")] // language tag
     [InlineData("ls\U000E0041\U000E0042", "ls\\u{E0041}\\u{E0042}")] // tag letters: hidden ASCII
     [InlineData("ls\U000E007F", "ls\\u{E007F}")] // cancel tag
@@ -133,7 +134,7 @@ public sealed class ApprovalTextTests
     }
 
     /// <summary>Reads a display form back: <c>\\</c> a backslash, <c>\n \r \t</c> controls, <c>\u{X}</c> a code point, a lone backslash itself.</summary>
-    private static string Decode(string display)
+    internal static string Decode(string display)
     {
         var text = new System.Text.StringBuilder();
         for (var i = 0; i < display.Length; i++)
