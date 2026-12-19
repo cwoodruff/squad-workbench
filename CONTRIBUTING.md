@@ -50,6 +50,22 @@ public async Task AllowCreatesTheMarkerFile() { ... }
 
 CI passes `--filter-not-trait "Category=Live"`, so these tests never run there. Run them locally. A live test points the agent only at a disposable test repository, never at this working tree (working agreement 10). `LiveTestExclusionTests` is a canary: it carries the trait and fails if it ever runs on GitHub Actions.
 
+### Concurrency repeat-run
+
+The [concurrency repeat-run workflow](.github/workflows/concurrency-repeat.yml) runs the Approvals, Sessions and Journal test classes and the Copilot adapter tests up to 20 times in Debug on all three systems (#207). It runs on every push to `main`, by hand from the Actions tab, and on pull requests that are labelled `area:runtime`, `area:core` or `area:security` or that change the code those tests cover. To stay inside CI's time, it starts no new run after 15 minutes and leaves out `RealProcessStopTests`, which runs once in the Test step. When a run fails, its log, with the failing assertion text, is printed in the job and uploaded as an artifact. Loop the same classes locally before you ask for review:
+
+```sh
+dotnet build Workbench.sln --configuration Debug
+bash scripts/repeat-concurrency-tests.sh
+```
+
+## Test discipline
+
+Two rules, from the 2026-12-19 retrospective (#207). Six racy tests reached review or `main` in one week (#128, #139, #152, #184, the shared start lock in #199, and #204), and each one broke one of these rules. Reviewers check both.
+
+1. **Wait on the state you assert, not on a proxy.** If a test asserts a component's state, it waits until that component reports the expected value, then asserts on that same snapshot. Waiting on another signal that usually comes first and then reading the state is a race. Example (#204): the runtime registers a request with the `ApprovalBroker` before the session counts it, so `broker.Pending.Count` runs ahead of `SessionInfo.PendingApprovals`. A test that asserts the session's `Status`, `PendingApprovals` or Needs-you state polls `SessionManager.Find` until the session's own `PendingApprovals` is the expected value. A broker-side wait is still right for getting the request ids to decide.
+2. **No static mutable state shared across test classes, unless those classes are in one non-parallel collection.** xUnit runs test classes in parallel. A static field, a process-wide setting (the current directory, an environment variable, `TaskScheduler.UnobservedTaskException`) or a shared lock that two classes touch must be owned by one `[CollectionDefinition(DisableParallelization = true)]` collection, and every class that touches it carries `[Collection(...)]`. `tests/Workbench.Tests/Settings/SettingsCurrentDirectoryTests.cs` shows the pattern. State inside one test instance is fine; static state is not.
+
 ## Definition of done
 
 An issue is done when every item in [specification section 2.19](docs/spec/squad-workbench-spec.md#219-definition-of-done) holds. The [pull request template](.github/pull_request_template.md) repeats that list as a checklist.
