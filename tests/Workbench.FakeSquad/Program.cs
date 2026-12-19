@@ -32,6 +32,10 @@ using System.Text.Json;
 //   emit-file <path> [exit-code]      copies the file to standard output and exits with exit-code
 //                                     (default 0), the way `squad health --json` exits 1 with a report.
 //   exit <code>                       exits with code at once.
+//   print <text> [exit-code]          writes text to standard output and exits with exit-code.
+//
+// Any other command line is looked up in a scenario file (see ScenarioAsync), so WB-050 can run
+// the fake as `squad --version` and `squad health --json` exactly as the product does.
 //
 // The waiting modes end by themselves after [seconds] (default 300), so a failed test cannot leave
 // a process running for long. Children are started from the absolute path of this executable, with
@@ -41,71 +45,124 @@ const int UsageError = 2;
 const int DefaultLifetimeSeconds = 300;
 const long FloodLimit = 64L * 1024 * 1024;
 
-if (args.Length == 0)
+return await RunAsync(args, allowScenario: true);
+
+static async Task<int> RunAsync(string[] args, bool allowScenario)
 {
-    return Usage();
+    if (args.Length == 0)
+    {
+        return Usage();
+    }
+
+    switch (args[0])
+    {
+        case "hang":
+            return await HangAsync(args, withGrandchild: false);
+
+        case "hang-with-grandchild":
+            return await HangAsync(args, withGrandchild: true);
+
+        case "hang-with-escaped-grandchild":
+            return await HangWithEscapedGrandchildAsync(args);
+
+        case "detach" when args.Length is 2 or 3 && ParseInt(args[1]) is > 0 and <= 3600:
+            return Detach(args);
+
+        case "flood":
+            return Flood(args.Length > 1 ? args[1] : "stdout");
+
+        case "crash":
+            using (var self = Process.GetCurrentProcess())
+            {
+                self.Kill();
+            }
+
+            await Task.Delay(Timeout.InfiniteTimeSpan);
+            return 0;
+
+        case "print-args":
+            WriteOut(JsonSerializer.Serialize(args[1..]));
+            return 0;
+
+        case "print-env":
+            var environment = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                environment[(string)entry.Key] = (string?)entry.Value ?? string.Empty;
+            }
+
+            WriteOut(JsonSerializer.Serialize(environment));
+            return 0;
+
+        case "emit-file" when args.Length is 2 or 3:
+            var code = args.Length == 3 ? ParseInt(args[2]) : 0;
+            if (code is null)
+            {
+                return Usage();
+            }
+
+            using (var output = Console.OpenStandardOutput())
+            using (var input = File.OpenRead(args[1]))
+            {
+                input.CopyTo(output);
+            }
+
+            return code.Value;
+
+        case "exit" when args.Length == 2 && ParseInt(args[1]) is { } exitCode:
+            return exitCode;
+
+        case "print" when args.Length is 2 or 3 && (args.Length == 2 || ParseInt(args[2]) is not null):
+            Console.Out.Write(args[1]);
+            Console.Out.Flush();
+            return args.Length == 3 ? ParseInt(args[2])!.Value : 0;
+
+        default:
+            return allowScenario ? await ScenarioAsync(args) : Usage();
+    }
 }
 
-switch (args[0])
+// A scenario maps a whole command line, such as "--version" or "health --json", to one of the
+// modes above. It is read from .fake-squad.json in the current directory (each test's own project
+// folder), and every call it answers is appended to .fake-squad-calls.txt there, one line each.
+static async Task<int> ScenarioAsync(string[] args)
 {
-    case "hang":
-        return await HangAsync(args, withGrandchild: false);
-
-    case "hang-with-grandchild":
-        return await HangAsync(args, withGrandchild: true);
-
-    case "hang-with-escaped-grandchild":
-        return await HangWithEscapedGrandchildAsync(args);
-
-    case "detach" when args.Length is 2 or 3 && ParseInt(args[1]) is > 0 and <= 3600:
-        return Detach(args);
-
-    case "flood":
-        return Flood(args.Length > 1 ? args[1] : "stdout");
-
-    case "crash":
-        using (var self = Process.GetCurrentProcess())
-        {
-            self.Kill();
-        }
-
-        await Task.Delay(Timeout.InfiniteTimeSpan);
-        return 0;
-
-    case "print-args":
-        WriteOut(JsonSerializer.Serialize(args[1..]));
-        return 0;
-
-    case "print-env":
-        var environment = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
-        {
-            environment[(string)entry.Key] = (string?)entry.Value ?? string.Empty;
-        }
-
-        WriteOut(JsonSerializer.Serialize(environment));
-        return 0;
-
-    case "emit-file" when args.Length is 2 or 3:
-        var code = args.Length == 3 ? ParseInt(args[2]) : 0;
-        if (code is null)
-        {
-            return Usage();
-        }
-
-        using (var output = Console.OpenStandardOutput())
-        using (var input = File.OpenRead(args[1]))
-        {
-            input.CopyTo(output);
-        }
-
-        return code.Value;
-
-    case "exit" when args.Length == 2 && ParseInt(args[1]) is { } exitCode:
-        return exitCode;
-
-    default:
+    var scenarioPath = Path.Combine(Directory.GetCurrentDirectory(), ".fake-squad.json");
+    if (!File.Exists(scenarioPath))
+    {
         return Usage();
+    }
+
+    var scenario = JsonSerializer.Deserialize<Dictionary<string, string[]>>(await File.ReadAllTextAsync(scenarioPath));
+    var commandLine = string.Join(' ', args);
+    await AppendCallAsync(Path.Combine(Directory.GetCurrentDirectory(), ".fake-squad-calls.txt"), commandLine);
+    return scenario is not null && scenario.TryGetValue(commandLine, out var mode) && mode.Length > 0
+        ? await RunAsync(mode, allowScenario: false)
+        : Usage();
+}
+
+// Two calls can run at once (the product runs --version and health together), so each append holds
+// the log exclusively. File.AppendAllTextAsync is not enough: on macOS and Linux .NET opens it with
+// a shared lock and no O_APPEND, so two writers can both seek to the same end and one line is lost
+// or overwritten. FileShare.None is flock(LOCK_EX | LOCK_NB) there and a sharing violation on
+// Windows, so the second writer gets an IOException on every OS and retries until the first is done.
+// The end of the file is found only after the lock is held (FileMode.Append seeks once it is open).
+static async Task AppendCallAsync(string path, string commandLine)
+{
+    var line = Encoding.UTF8.GetBytes(commandLine + "\n");
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            await using var log = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.None);
+            await log.WriteAsync(line);
+            return;
+        }
+        catch (IOException) when (attempt < 500)
+        {
+            await Task.Delay(10);
+        }
+    }
 }
 
 static async Task<int> HangAsync(string[] args, bool withGrandchild)
@@ -258,6 +315,6 @@ static int? ParseInt(string value) =>
 static int Usage()
 {
     Console.Error.WriteLine(
-        "usage: squad hang [s] | hang-with-grandchild [s] [pid-file] | hang-with-escaped-grandchild [s] [pid-file] | flood [stdout|stderr|both] | crash | print-args ... | print-env | emit-file <path> [code] | exit <code>");
+        "usage: squad hang [s] | hang-with-grandchild [s] [pid-file] | hang-with-escaped-grandchild [s] [pid-file] | flood [stdout|stderr|both] | crash | print-args ... | print-env | emit-file <path> [code] | exit <code> | print <text> [code] | <scenario command>");
     return UsageError;
 }

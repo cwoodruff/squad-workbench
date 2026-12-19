@@ -1,7 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Workbench.Core.Diagnostics;
+using Workbench.Core.Health;
 using Workbench.Core.Journal;
 using Workbench.Core.Processes;
 using Workbench.Core.Settings;
@@ -14,7 +17,7 @@ public static class WorkbenchCoreServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the settings store and its options plumbing, the redacting rolling file log in the
-    /// per-user logs folder, the journal, the git context reader (WB-059), the internal Squad CLI runner (WB-049), and <see cref="IWorkbenchSettingsReader"/> and
+    /// per-user logs folder, the journal, the git context reader (WB-059), the internal Squad CLI runner (WB-049), the Squad health runner (WB-050), and <see cref="IWorkbenchSettingsReader"/> and
     /// <see cref="IWorkbenchCoreStartup"/> so the host can read settings without seeing Core's
     /// internal types, and the Squad tab readers (<see cref="ISquadConfigReader"/>, WB-051; <see cref="ISquadRosterReader"/>, WB-052). The session manager is not part of it: it needs the runtime, which the host
     /// chooses.
@@ -43,6 +46,12 @@ public static class WorkbenchCoreServiceCollectionExtensions
         services.TryAddSingleton<ISquadCliLocator>(_ => new SquadCliLocator());
         services.TryAddSingleton<IBoundedProcessRunner>(_ => new BoundedProcessRunner());
         services.TryAddSingleton<ISquadCliRunner, SquadCliRunner>();
+
+        // Squad health (WB-050): public interface, internal runner; only the Squad tab calls it.
+        services.TryAddSingleton<ISquadHealthRunner>(provider => new SquadHealthRunner(
+            provider.GetRequiredService<ISquadCliRunner>(),
+            provider.GetService<ILogger<SquadHealthRunner>>() ?? NullLogger<SquadHealthRunner>.Instance,
+            provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddSingleton<WorkbenchCoreRuntime>();
         services.TryAddSingleton<IWorkbenchSettingsReader>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
         services.TryAddSingleton<IWorkbenchCoreStartup>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
