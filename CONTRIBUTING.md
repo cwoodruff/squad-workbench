@@ -56,7 +56,7 @@ An issue is done when every item in [specification section 2.19](docs/spec/squad
 
 ### Security-path self-check
 
-Team convention, not specification text. A pull request that touches a security path (`area:security`, tool-call approvals, process spawning, file access, credentials, environment or CI secrets) fills in the security-path self-check in the pull request template. It has two items:
+Team convention, not specification text. A security path is any change labelled `area:security`, and any change, whatever its labels, that touches tool-call approvals, process spawning, file access, credentials, environment variables or CI secrets. A pull request that touches a security path fills in the security-path self-check in the pull request template. It has two items:
 
 1. Every new `catch`, timeout, cancellation, `else`/`default` or early-return branch on a security path has a named test that drives it and asserts the fail-closed outcome.
 2. Every new guard is shown to fail first: with the guard removed locally, its test fails with an assertion instead of hanging, and the pull request records what was removed and what failed.

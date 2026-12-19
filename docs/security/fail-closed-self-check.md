@@ -18,7 +18,7 @@ Each one cost at least one full review round and locked the author out of the re
 
 ## What counts as a security path
 
-Code that working agreement 5 sends to the Security reviewer: anything under `area:security`, or anything that touches tool-call approvals, process spawning, file access, credentials, environment variables or CI secrets. When unsure, treat it as a security path.
+A security path is any change labelled `area:security`, and any change, whatever its labels, that touches tool-call approvals, process spawning, file access, credentials, environment variables or CI secrets. This covers working agreement 5 (specification section 2.18: `area:security`, process spawning, file access, approvals) and the credential, environment and CI-secret areas of the review gates in `.squad/routing.md`. The pull request template, `CONTRIBUTING.md` and `.squad/routing.md` use this same sentence. When unsure, treat it as a security path.
 
 ## Item 1: every new fail-closed branch has a test that drives it
 
@@ -54,9 +54,9 @@ The template has a table. One row per new branch or guard:
 
 | Branch or guard (file and member) | Test | Safe outcome asserted | Fail-first: what was removed, what failed |
 |---|---|---|---|
-| `ApprovalPump.DrainAsync`, timeout branch | `ADrainTimeoutAfterAnExecutedAllowIsJournaledAsAllowed` | journal entry is Allowed, not Cancelled | removed the executed-allow check; test failed in 0.4 s: expected Allowed, was Cancelled |
+| `TranscriptRecorder.CloseApprovals`, a broker result of Allowed whose outcome the adapter never reported | `ApprovalJournalTests.AnOutcomeTheAdapterNeverReportedIsTheBrokersDenialOrCancelled`, `ApprovalState.Allowed` case | journal entry is unconfirmed, never Cancelled or Denied | mapped Allowed back to Cancelled in `CloseApprovals`; the Allowed cases of this test and of `ARequestWhoseAnnouncementIsOvertakenByAStopIsJournaledWithItsOutcome` failed on the journaled outcome |
 
-The names in this row are examples only. If the pull request adds no such branch or guard, write `N/A: no new fail-closed branch or guard on a security path` and say in one sentence why the change is not a security path or adds no branch.
+This row is the #194 safety net as merged (see the 2026-12-18 decision on #180). The fail-first record is the one from the #194 re-review. If the pull request adds no such branch or guard, write `N/A: no new fail-closed branch or guard on a security path` and say in one sentence why the change is not a security path or adds no branch.
 
 ## What the reviewer does
 
