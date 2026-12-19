@@ -66,29 +66,92 @@ public enum SquadDocumentRefusal
     Unreadable,
 }
 
-/// <summary>The outcome of <see cref="ISquadDocumentProvider.ReadAsync"/>.</summary>
+/// <summary>
+/// Which outcome a <see cref="SquadDocumentResult"/> is (decision 1d). All five are defined now so
+/// the backend-aware provider (#54) and the linked-team resolver (#55) do not change this shape;
+/// the local provider (#53) returns only <see cref="Found"/>, <see cref="Absent"/> and <see cref="Refused"/>.
+/// </summary>
+public enum SquadDocumentStatus
+{
+    /// <summary>The document was read: <see cref="SquadDocumentResult.Found"/>.</summary>
+    Found,
+
+    /// <summary>The document does not exist: <see cref="SquadDocumentResult.Absent"/>.</summary>
+    Absent,
+
+    /// <summary>The document was refused: <see cref="SquadDocumentResult.Refused"/>.</summary>
+    Refused,
+
+    /// <summary>The document lives in a state backend, not in the working tree: <see cref="SquadDocumentResult.StoredOnBackend"/>.</summary>
+    StoredOnBackend,
+
+    /// <summary>The team's state is linked from elsewhere and not followed: <see cref="SquadDocumentResult.LinkedTeam"/>.</summary>
+    LinkedTeam,
+}
+
+/// <summary>
+/// The outcome of <see cref="ISquadDocumentProvider.ReadAsync"/>. The set of outcomes is closed
+/// (only the nested records derive from it); <see cref="Status"/> names which one it is.
+/// </summary>
 public abstract record SquadDocumentResult
 {
     private SquadDocumentResult()
     {
     }
 
+    /// <summary>Which outcome this is.</summary>
+    public abstract SquadDocumentStatus Status { get; }
+
     /// <summary>The document was read.</summary>
     /// <param name="Content">Its text, at most <see cref="ISquadDocumentProvider.MaxBytes"/> of UTF-8. Plain text for display only (SEC-10).</param>
     /// <param name="Truncated">Whether the file was longer than the cap and only its start is shown (SEC-09).</param>
-    public sealed record Found(string Content, bool Truncated) : SquadDocumentResult;
+    public sealed record Found(string Content, bool Truncated) : SquadDocumentResult
+    {
+        /// <inheritdoc />
+        public override SquadDocumentStatus Status => SquadDocumentStatus.Found;
+    }
 
     /// <summary>The document, or a folder on its path, does not exist.</summary>
     public sealed record Absent : SquadDocumentResult
     {
         /// <summary>The one instance.</summary>
         public static Absent Instance { get; } = new();
+
+        /// <inheritdoc />
+        public override SquadDocumentStatus Status => SquadDocumentStatus.Absent;
     }
 
     /// <summary>The document was refused and nothing in it was read.</summary>
     /// <param name="Reason">Why.</param>
     /// <param name="Message">A plain-text sentence for the user. It never repeats the requested member id or a path.</param>
-    public sealed record Refused(SquadDocumentRefusal Reason, string Message) : SquadDocumentResult;
+    public sealed record Refused(SquadDocumentRefusal Reason, string Message) : SquadDocumentResult
+    {
+        /// <inheritdoc />
+        public override SquadDocumentStatus Status => SquadDocumentStatus.Refused;
+    }
+
+    /// <summary>
+    /// The document is kept in a state backend rather than the working tree, and was not read
+    /// (#54, risk 10). The local provider never returns this.
+    /// </summary>
+    /// <param name="BackendName">The backend's known display name, never a value echoed from configuration. Plain text (SEC-10).</param>
+    /// <param name="Explanation">A plain-text sentence for the user. It never contains a path.</param>
+    public sealed record StoredOnBackend(string BackendName, string Explanation) : SquadDocumentResult
+    {
+        /// <inheritdoc />
+        public override SquadDocumentStatus Status => SquadDocumentStatus.StoredOnBackend;
+    }
+
+    /// <summary>
+    /// The team's state is linked from outside the project and is not followed, so nothing was read
+    /// (#55, SEC-08). The local provider never returns this.
+    /// </summary>
+    /// <param name="Explanation">A plain-text sentence for the user that names the setting. It never contains the linked path.</param>
+    public sealed record LinkedTeam(string Explanation) : SquadDocumentResult
+    {
+        /// <inheritdoc />
+        public override SquadDocumentStatus Status => SquadDocumentStatus.LinkedTeam;
+    }
 }
 
 /// <summary>Provides the Squad tab's documents by name (WB-053, FR-14, SEC-06, SEC-07, SEC-09).</summary>

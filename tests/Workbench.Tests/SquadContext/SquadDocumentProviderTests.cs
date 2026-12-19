@@ -205,6 +205,31 @@ public sealed class SquadDocumentProviderTests : IDisposable
         Assert.DoesNotContain(".ssh", refused.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// SEC-07 (Bishop advisory A3): the same <c>../../.ssh</c> member under a normal project root.
+    /// There the id would resolve to <c>&lt;project&gt;/.ssh</c>, which is inside the accepted root,
+    /// so confinement alone would not stop it. The plain-segment guard refuses it before any path is
+    /// built, so the refusal does not depend on the root and the sentinel never appears.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MemberKinds))]
+    [Trait("Security", "SEC-07")]
+    public async Task ARosterMemberNamedDotDotSshIsRefusedUnderTheProjectRootToo(SquadDocumentKind kind)
+    {
+        const string id = "../../.ssh";
+        var squad = _tree.SquadDirectory();
+        Directory.CreateDirectory(Path.Combine(squad, "agents"));
+        WriteMemberFiles(_tree.Project, ".ssh", SquadTree.Sentinel, flat: true);
+        var target = Path.GetFullPath(Path.Combine(squad, "agents", id, FileOf(kind)));
+        Assert.True(File.Exists(target), "The sentinel must sit where the id resolves.");
+        Assert.True(ConfinedFile.IsInside(target, _tree.Root.AcceptedRoot), "Under the project root the id resolves inside the accepted root.");
+
+        var result = await new SquadDocumentProvider(Roster(id)).ReadAsync(_tree.Root, new SquadDocumentRequest(kind, id), Ct);
+
+        var refused = AssertRefused(SquadDocumentRefusal.OutsideRoot, result);
+        Assert.DoesNotContain(".ssh", refused.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>SEC-07: any roster id that is not one plain path segment is refused for confinement, never read and never thrown on.</summary>
     [Theory]
     [MemberData(nameof(NonPlainIds))]
@@ -485,6 +510,7 @@ public sealed class SquadDocumentProviderTests : IDisposable
         Assert.True(typeof(SquadDocumentRequest).IsPublic);
         Assert.True(typeof(SquadDocumentResult).IsPublic);
         Assert.True(typeof(SquadDocumentKind).IsPublic);
+        Assert.True(typeof(SquadDocumentStatus).IsPublic);
         Assert.True(typeof(SquadDocumentRefusal).IsPublic);
         Assert.False(typeof(SquadDocumentProvider).IsPublic);
 
@@ -493,6 +519,52 @@ public sealed class SquadDocumentProviderTests : IDisposable
         using var provider = services.BuildServiceProvider();
 
         Assert.IsType<SquadDocumentProvider>(provider.GetRequiredService<ISquadDocumentProvider>());
+    }
+
+    /// <summary>Decision 1d: every outcome names its status, including the two reserved for #54 and #55.</summary>
+    [Fact]
+    public void EveryOutcomeNamesItsStatus()
+    {
+        Assert.Equal(SquadDocumentStatus.Found, new SquadDocumentResult.Found("text", false).Status);
+        Assert.Equal(SquadDocumentStatus.Absent, SquadDocumentResult.Absent.Instance.Status);
+        Assert.Equal(SquadDocumentStatus.Refused, new SquadDocumentResult.Refused(SquadDocumentRefusal.NotOnRoster, "No.").Status);
+        Assert.Equal(SquadDocumentStatus.StoredOnBackend, new SquadDocumentResult.StoredOnBackend("Orphan branch", "Kept on the backend.").Status);
+        Assert.Equal(SquadDocumentStatus.LinkedTeam, new SquadDocumentResult.LinkedTeam("Linked team; the setting is off.").Status);
+        Assert.Equal(5, Enum.GetValues<SquadDocumentStatus>().Length);
+    }
+
+    /// <summary>
+    /// Decision 1d: the local provider returns only Found, Absent or Refused. Every kind is read in
+    /// each state the tree can be in here (present, missing, linked outside, member off the roster),
+    /// and none comes back as StoredOnBackend or LinkedTeam.
+    /// </summary>
+    [Fact]
+    public async Task TheLocalProviderNeverReturnsTheBackendOrLinkedOutcomes()
+    {
+        var seen = new List<SquadDocumentStatus>();
+        async Task ReadEveryKind(ISquadRosterReader roster)
+        {
+            foreach (var kind in Enum.GetValues<SquadDocumentKind>())
+            {
+                seen.Add((await new SquadDocumentProvider(roster).ReadAsync(_tree.Root, Request(kind), Ct)).Status);
+            }
+        }
+
+        _tree.SquadDirectory();
+        await ReadEveryKind(Roster(Member));
+        await ReadEveryKind(Roster("someone-else"));
+        WriteAllDocuments();
+        await ReadEveryKind(Roster(Member));
+        Directory.Delete(_tree.SquadPath, recursive: true);
+        Directory.CreateSymbolicLink(_tree.SquadPath, _tree.Outside);
+        await ReadEveryKind(Roster(Member));
+
+        Assert.Contains(SquadDocumentStatus.Found, seen);
+        Assert.Contains(SquadDocumentStatus.Absent, seen);
+        Assert.Contains(SquadDocumentStatus.Refused, seen);
+        Assert.All(seen, status => Assert.True(
+            status is SquadDocumentStatus.Found or SquadDocumentStatus.Absent or SquadDocumentStatus.Refused,
+            $"The local provider returned {status}."));
     }
 
     [Fact]
