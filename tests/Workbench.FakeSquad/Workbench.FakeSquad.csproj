@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Test support only (WB-049): the one fake `squad` command. Its apphost is named squad (squad.exe
+    on Windows) so it stands in for the real CLI wherever a test needs one. WB-050 and WB-060 reuse
+    it; do not add a second fake. It references no project and no package;
+    tests/Workbench.Tests/Architecture enforces this.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>squad</AssemblyName>
+    <RootNamespace>Workbench.FakeSquad</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    Copilot runtime integrity guard (WB-024b, ADR-0004): imported here, not from Directory.Build.*,
+    so no environment variable or global property can remove it. Every project file outside spikes/
+    must keep this import; scripts/test-copilot-runtime-integrity.sh checks it.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)../../build/copilot-runtime/CopilotRuntimeGuard.targets" />
+
+</Project>

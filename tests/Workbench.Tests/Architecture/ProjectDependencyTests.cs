@@ -32,6 +32,12 @@ public sealed partial class ProjectDependencyTests
             ForbiddenProjects: ["Workbench.Core", "Workbench.App", "Workbench.Cli", "Workbench.Tests"],
             ForbiddenPackagePrefixes: ["Avalonia", "GitHub.Copilot", "Squad.Agents"]),
 
+        // WB-049 test support, the fake squad command. ProjectDependencyTests.TestSupport.cs also holds it to allow-lists.
+        ["Workbench.FakeSquad"] = new(
+            Directory: "tests",
+            ForbiddenProjects: ["Workbench.Core", "Workbench.App", "Workbench.Cli", "Workbench.Tests"],
+            ForbiddenPackagePrefixes: ["Avalonia", "GitHub.Copilot", "Squad.Agents"]),
+
         // WB-022 test support. ProjectDependencyTests.TestSupport.cs also holds it to an allow-list.
         // It references Core, and Core takes GitHub.Copilot.SDK and Squad.Agents.AI under ADR-0004,
         // so those packages reach it transitively by design and are not forbidden here. The source
