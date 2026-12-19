@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Workbench.Core.Diagnostics;
 using Workbench.Core.Journal;
 using Workbench.Core.Settings;
+using Workbench.Core.SquadContext;
 
 namespace Workbench.Core;
 
@@ -14,7 +15,7 @@ public static class WorkbenchCoreServiceCollectionExtensions
     /// Registers the settings store and its options plumbing, the redacting rolling file log in the
     /// per-user logs folder, the journal, and <see cref="IWorkbenchSettingsReader"/> and
     /// <see cref="IWorkbenchCoreStartup"/> so the host can read settings without seeing Core's
-    /// internal types. The session manager is not part of it: it needs the runtime, which the host
+    /// internal types, and the Squad tab readers (<see cref="ISquadConfigReader"/>, WB-051). The session manager is not part of it: it needs the runtime, which the host
     /// chooses.
     /// </summary>
     public static IServiceCollection AddWorkbenchCore(this IServiceCollection services)
@@ -30,6 +31,7 @@ public static class WorkbenchCoreServiceCollectionExtensions
         services.TryAddSingleton<WorkbenchCoreRuntime>();
         services.TryAddSingleton<IWorkbenchSettingsReader>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
         services.TryAddSingleton<IWorkbenchCoreStartup>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
+        services.TryAddSingleton<ISquadConfigReader, SquadConfigReader>();
         return services;
     }
 }
