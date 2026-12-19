@@ -220,7 +220,8 @@ EOF
 }
 
 # One issue of the fixture: a header line, then the body up to the next header.
-# The fake gh turns these into the JSON that GitHub returns (to-json.jq).
+# The fake gh turns these into the JSON that GitHub returns (to-json.jq). A
+# tab after the fifth field stays in the title.
 record() { # number state milestone labels title
   printf '@@ISSUE@@\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"
 }
@@ -250,7 +251,7 @@ split("\n") | (if .[-1] == "" then .[:-1] else . end)
     state: .h[2],
     milestone: (if .h[3] == "" then null else {title: .h[3]} end),
     labels: (.h[4] | split(",") | map(select(. != "")) | map({name: .})),
-    title: .h[5],
+    title: (.h[5:] | join("\t")),
     body: (.b | join("\n"))
   })
 EOF
@@ -557,6 +558,39 @@ FAKE_GH_AWK='{ l[NR] = $0 } END { for (i = 1; i < NR; i++) print l[i] }' run
 rc_is gh-output-truncated 2
 has gh-output-truncated "ends inside the body of #40"
 lacks gh-output-truncated "No drift found."
+
+# An ADR file name is part of a PR too: it must stay one argument to awk.
+setup adr-name-with-space
+printf '# ADR-0003\n\nSee [nothing](missing.md).\n' > "$T/docs/adr/0003 third.md"
+printf '# ADR-0004\n\nSee [nothing](missing-too.md).\n' > "$T/docs/adr/x=y.md"
+run --offline
+rc_is adr-name-with-space 1
+has adr-name-with-space "docs/adr/0003 third.md:3: missing.md (no such file: docs/adr/missing.md)"
+has adr-name-with-space "docs/adr/x=y.md:3: missing-too.md (no such file: docs/adr/missing-too.md)"
+
+# A label is a literal name, never a glob or a pattern.
+setup star-label
+edit docs/spec/squad-workbench-spec.md "\`priority:p0\`, \`release:v0.1.0\`" "\`priority:p0\`, \`*\`, \`release:v0.1.0\`"
+run
+rc_is star-label 1
+has star-label "#1 (WB-001, closed) missing labels: *"
+lacks star-label "missing labels: docs"
+
+# Control characters in spec text, issue titles and issue bodies are shown as
+# "?", so an escape sequence cannot rewrite what the reviewer sees.
+setup control-characters-shown
+ESC=$(printf '\033')
+edit issues.out "[WB-001] Write the first thing" "[WB-001] Write ${ESC}[2Jthe	first thing"
+edit issues.out "- [ ] Approved" "- [ ] Approved ${ESC}]52;c;cHduZWQ=${ESC}\\"
+edit docs/spec/squad-workbench-spec.md "- Milestone: M1 Second" "- Milestone: M1 ${ESC}[31mSecond"
+edit docs/spec/squad-workbench-spec.md "### [WB-002] Product Owner: approve" "### [WB-002] Product Owner: ${ESC}[8mapprove"
+run
+rc_is control-characters-shown 1
+has control-characters-shown 'title is "[WB-001] Write ?[2Jthe?first thing"'
+has control-characters-shown '+- [ ] Approved ?]52;c;cHduZWQ=?\'
+has control-characters-shown 'its Milestone line says "M1 ?[31mSecond"'
+has control-characters-shown 'spec says "[WB-002] Product Owner: ?[8mapprove the first thing"'
+! printf '%s' "$OUT" | grep -q "$ESC"; check "control-characters-shown: no escape character in the output" $?
 
 setup gh-fails
 FAKE_GH_FAIL=1 run

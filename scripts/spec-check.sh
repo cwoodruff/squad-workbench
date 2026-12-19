@@ -80,9 +80,14 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/spec-check.XXXXXX") || die "cannot create a sc
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/expected" "$WORK/live"
 
+# Spec text, issue titles and issue bodies are printed, and an issue can be
+# written by anyone. clean replaces control characters other than tab and
+# newline with "?", so an escape sequence in them cannot rewrite the terminal.
+clean() { LC_ALL=C tr '\000-\010\013-\037\177' '?'; }
+
 DRIFT=0
 ok()    { printf '  [ok]      %s\n' "$1"; }
-drift() { printf '  [drift]   %s\n' "$1"; DRIFT=$((DRIFT + 1)); }
+drift() { printf '  [drift]   %s\n' "$1" | clean; DRIFT=$((DRIFT + 1)); }
 skip()  { printf '  [skipped] %s\n' "$1"; }
 
 # Owner/repo of this repository's GitHub URLs, from --repo or the origin remote.
@@ -102,9 +107,6 @@ printf 'spec-check at %s (%s)\n' "$head_ref" "${GH_REPO:-${SLUG:-local only}}"
 # ---------------------------------------------------------------------------
 printf '\nLinks in the specification and the ADRs\n'
 
-LINK_FILES="$SPEC_REL"
-for f in "$ADR_REL"/*.md; do LINK_FILES="$LINK_FILES $f"; done
-
 # Link text is untrusted input: a spec-change PR can put anything in a link
 # target. So the link check runs in three steps, and no step hands a link to a
 # shell or opens a path that has not been checked first.
@@ -115,7 +117,6 @@ for f in "$ADR_REL"/*.md; do LINK_FILES="$LINK_FILES $f"; done
 #      (paths.tsv: f regular file, o exists but is not a regular file, n none).
 #   c. awk reports missing files and reads headings only from regular files.
 # links.tsv: L file line target path fragment | X (external) | E file line target reason
-# shellcheck disable=SC2086
 awk -v slug="$SLUG" '
 # Normalize a relative path: drop "." segments and resolve "..". A ".." that
 # would climb above the repository root is kept, so the caller can refuse it.
@@ -164,7 +165,7 @@ FNR == 1 { fence = 0 }
     printf "L\t%s\t%d\t%s\t%s\t%s\n", FILENAME, FNR, target, resolved, frag
   }
 }
-' $LINK_FILES > "$WORK/links.tsv" || die "could not read the links in $LINK_FILES"
+' "$SPEC_REL" "$ADR_REL"/*.md > "$WORK/links.tsv" || die "could not read the links in the specification and the ADRs"
 
 # Every path here is relative to the repository root (the current directory),
 # inside it, and free of tabs and newlines. "./" keeps a leading "-" from
@@ -238,7 +239,7 @@ END {
   printf "  %d links read: %d resolved (%d with an anchor), %d broken, %d external not checked\n", total, checked, anchors, bad, external
   exit bad > 0
 }
-' "$WORK/paths.tsv" "$WORK/links.tsv"
+' "$WORK/paths.tsv" "$WORK/links.tsv" | clean
 [ $? -eq 0 ] && ok "every repository link and anchor resolves" || DRIFT=$((DRIFT + 1))
 
 # ---------------------------------------------------------------------------
@@ -367,7 +368,7 @@ END {
   } else printf "  [ok]      Total: %d issues, %d human, %d conditional\n", N, H, C
   exit bad
 }
-' "$WORK/table.tsv" "$WORK/blocks.tsv"
+' "$WORK/table.tsv" "$WORK/blocks.tsv" | clean
 DRIFT=$((DRIFT + $?))
 
 if [ "$OFFLINE" -eq 1 ]; then
@@ -396,7 +397,7 @@ set -- issue list --state all --limit 2000 --json number,title,state,milestone,l
         | "\u001eISSUE\t\(.number)\t\(.state | clean)\t\(.milestone.title // "" | clean)\t\([.labels[].name] | join(",") | clean)\t\(.title | clean)\t\($b | nlines)", $b'
 [ -n "$GH_REPO" ] && set -- "$@" --repo "$GH_REPO"
 "$GH" "$@" > "$WORK/gh.out" 2> "$WORK/gh.err" || {
-  sed 's/^/  /' "$WORK/gh.err" >&2
+  clean < "$WORK/gh.err" | sed 's/^/  /' >&2
   die "gh issue list failed; check 'gh auth status', or use --offline"
 }
 
@@ -458,7 +459,7 @@ END {
   }
   exit bad
 }
-' "$WORK/blocks.tsv" "$WORK/live.tsv"
+' "$WORK/blocks.tsv" "$WORK/live.tsv" | clean
 DRIFT=$((DRIFT + $?))
 
 # ---------------------------------------------------------------------------
@@ -473,6 +474,9 @@ normalize() { awk '{ if (match($0, /^[ \t]*[-*] \[[xX]\] /)) $0 = substr($0, 1, 
 same=0
 # Fields are read with cut, because read with a tab IFS merges empty fields.
 field() { printf '%s\n' "$1" | cut -f "$2"; }
+# Label lists are split on commas only, with globbing off, so a label such as
+# "*" or "good first issue" stays one literal label. Sets LABELS.
+split_labels() { local IFS=,; set -f; LABELS=($1); set +f; }
 while IFS= read -r row; do
   id=$(field "$row" 1); num=$(field "$row" 2); sect=$(field "$row" 3)
   title=$(field "$row" 5); owner=$(field "$row" 6); labels=$(field "$row" 8)
@@ -484,14 +488,16 @@ while IFS= read -r row; do
   [ "$ltitle" = "[$id] $title" ] || problems="$problems; title is \"$ltitle\", spec says \"[$id] $title\""
   [ "$lmile" = "$sect" ] || problems="$problems; milestone is \"${lmile:-none}\", spec says \"$sect\""
   missing=""
-  for l in squad $(printf '%s' "$labels" | tr ',' ' '); do
+  split_labels "$labels"
+  for l in squad ${LABELS[@]+"${LABELS[@]}"}; do
     case ",$llabels," in *",$l,"*) ;; *) missing="$missing $l" ;; esac
   done
   [ "$owner" = human ] && case ",$llabels," in *",human,"*) ;; *) missing="$missing human" ;; esac
   [ -n "$missing" ] && problems="$problems; missing labels:$missing"
   # Labels that section 1.7 sets must not be on the issue unless the block has them.
   extra=""
-  for l in $(printf '%s' "$llabels" | tr ',' ' '); do
+  split_labels "$llabels"
+  for l in ${LABELS[@]+"${LABELS[@]}"}; do
     case $l in type:*|priority:*|release:*|conditional|human) ;; *) continue ;; esac
     [ "$l" = human ] && [ "$owner" = human ] && continue
     case ",$labels," in *",$l,"*) ;; *) extra="$extra $l" ;; esac
@@ -505,7 +511,7 @@ while IFS= read -r row; do
   if [ -z "$problems" ]; then same=$((same + 1)); continue; fi
   drift "#$num ($id, $(printf '%s' "$state" | tr 'A-Z' 'a-z'))${problems#;}"
   if [ "$SHOW_DIFF" -eq 1 ] && ! cmp -s "$WORK/e" "$WORK/l"; then
-    diff -u --label "spec $id" --label "issue #$num" "$WORK/e" "$WORK/l" | sed 's/^/      /'
+    diff -u --label "spec $id" --label "issue #$num" "$WORK/e" "$WORK/l" | clean | sed 's/^/      /'
   fi
 done < "$WORK/blocks.tsv"
 ok "$same issues match their spec block (title, milestone, labels and body)"

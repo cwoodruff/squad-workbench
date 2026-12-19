@@ -66,7 +66,7 @@ It checks three things:
 - **Counts.** The [section 3.3](docs/spec/squad-workbench-spec.md#33-issue-counts) table matches the Part 4 blocks per milestone, and the issues in each GitHub milestone are exactly the Part 4 blocks of that milestone, compared by issue number with no exclusions, as section 1.9 requires.
 - **Issues.** Each Part 4 block is rebuilt as an issue under [section 1.7](docs/spec/squad-workbench-spec.md#17-step-5-create-issues) and [section 1.8](docs/spec/squad-workbench-spec.md#18-step-6-link-dependencies-and-write-the-map) and compared with the live issue: title, milestone, labels, and the body from "Context" plus the footer. Body drift is printed as a unified diff with the spec side first. A ticked checkbox counts as unticked.
 
-A finding means the specification, an ADR or an issue needs fixing. The `spec-change` pull request either fixes it or names it as known drift with a reason. The regression tests are in `scripts/tests/spec-check.test.sh`. They use a fake `gh` and never call GitHub.
+A finding means the specification, an ADR or an issue needs fixing. The `spec-change` pull request either fixes it or names it as known drift with a reason. The regression tests are in `scripts/tests/spec-check.test.sh`. They use a fake `gh` that applies the script's own `--jq` filter with `jq`, so they need `jq` but never call GitHub. Issue text is untrusted (anyone can open an issue on this repository): the script frames the `gh` output so an issue body cannot forge a record, stops with exit 2 on any output it does not expect, and shows control characters in printed text as `?`. Running it on a pull request head runs that pull request's copy of the script, the same trust you give `dotnet test` on it.
 
 ## Definition of done
 
