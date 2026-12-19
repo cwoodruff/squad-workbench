@@ -7,8 +7,10 @@ using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
 using Workbench.App.ViewModels;
+using Workbench.Core;
 using Workbench.Core.Approvals;
 using Workbench.Core.Notifications;
+using Workbench.Core.Runtime;
 using Workbench.Core.Runtime.Copilot;
 using Workbench.Core.Sessions;
 
@@ -28,6 +30,9 @@ internal static class AppHost
 {
     /// <summary>The application name the host reports.</summary>
     internal const string ApplicationName = "Squad Workbench";
+
+    /// <summary>The display name of the runtime every session runs on (WB-059).</summary>
+    internal const string CopilotRuntimeName = "GitHub Copilot SDK";
 
     /// <summary>
     /// Builds the host. The builder starts empty: no configuration sources (no environment
@@ -60,6 +65,9 @@ internal static class AppHost
 
         // Core services.
         services.AddSingleton(TimeProvider.System);
+        services.AddWorkbenchCore();
+        services.AddHostedService<CoreStartupService>();
+        services.AddSingleton<INotificationSetting, StoreNotificationSetting>();
 
         // Operating system services (spec 2.8).
         services.AddPlatformServices(operatingSystem);
@@ -81,9 +89,18 @@ internal static class AppHost
         // Settings screen does not carry the setting yet, so approvals wait until answered.
         services.AddSingleton<IUiDispatcher, AvaloniaUiDispatcher>();
         services.AddSingleton<IApprovalBroker>(provider => new ApprovalBroker(provider.GetRequiredService<TimeProvider>(), static () => null));
+        // One runtime: the manager starts sessions on it, and screens read what it can do (#163:
+        // the New session Model field is editable only when it can choose a model).
+        services.AddSingleton<ISessionRuntime>(provider =>
+            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(provider => provider.GetRequiredService<ISessionRuntime>().Capabilities);
         services.AddSingleton<ISessionManager>(provider => SessionManagerFactory.Create(
-            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>()),
+            provider.GetRequiredService<ISessionRuntime>(),
             new SessionManagerSettings { ApprovalBroker = provider.GetRequiredService<IApprovalBroker>() }));
+
+        // WB-059: the Info tab names the runtime the manager runs on and shows its capabilities.
+        services.AddSingleton(provider =>
+            new SessionRuntimeDescription(CopilotRuntimeName, provider.GetRequiredService<ISessionRuntime>().Capabilities));
         services.AddSingleton(provider => new NeedsYouList(provider.GetRequiredService<ISessionManager>(), provider.GetRequiredService<IApprovalBroker>()));
         services.AddSingleton<NeedsYouFeed>();
         services.AddSingleton(static p => new NeedsYouNotifier(
@@ -110,8 +127,9 @@ internal static class AppHost
         services.AddSingleton<SessionDetailViewModelFactory>();
         services.AddSingleton<NewSessionViewModelFactory>();
         services.AddSingleton<IFolderPicker, AvaloniaFolderPicker>();
-        services.AddSingleton<IProjectInspector, FolderProjectInspector>();
-        services.AddSingleton<IRecentFolders>(_ => new JsonRecentFolders(JsonRecentFolders.DefaultPath()));
+        // The project detector comes from AddWorkbenchCore (#163); recent folders live under Core's
+        // per-user data directory.
+        services.AddSingleton<IRecentFolders, RecentFoldersStore>();
 
         // Screens: one line each.
         services.AddSingleton<MainWindowViewModel>();
@@ -124,4 +142,12 @@ internal static class AppHost
 
         return builder.Build();
     }
+}
+
+/// <summary>Loads the settings store and binds the log level when the host starts (#189).</summary>
+internal sealed class CoreStartupService(IWorkbenchCoreStartup startup) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken) => startup.StartAsync(cancellationToken);
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

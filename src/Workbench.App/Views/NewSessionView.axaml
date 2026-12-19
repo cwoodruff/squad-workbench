@@ -29,7 +29,14 @@
                 PlaceholderText="Recent folders"
                 HorizontalAlignment="Stretch"
                 AutomationProperties.Name="Recent folders" />
-      <TextBlock x:Name="ProjectKind" Text="{Binding ProjectText}" TextWrapping="Wrap" />
+      <TextBlock x:Name="ProjectKind"
+                 Text="{Binding ProjectText}"
+                 TextWrapping="Wrap"
+                 AutomationProperties.LiveSetting="Polite" />
+      <TextBlock x:Name="SelectionWarnings"
+                 Text="{Binding WarningText}"
+                 IsVisible="{Binding WarningText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                 TextWrapping="Wrap" />
 
       <TextBlock Text="Prompt" FontWeight="SemiBold" />
       <TextBox x:Name="PromptBox"
@@ -48,10 +55,15 @@
       <TextBlock x:Name="AgentInfo" Text="{Binding AgentText}" TextWrapping="Wrap" />
 
       <TextBlock Text="Model" FontWeight="SemiBold" />
+      <!-- Read-only (not disabled) when the runtime cannot choose a model, so keyboard and
+           screen reader users still reach it and hear why (HelpText and ModelInfo). -->
       <TextBox x:Name="ModelBox"
-               Text="{Binding ModelText, Mode=OneWay}"
-               IsReadOnly="True"
-               AutomationProperties.Name="Model" />
+               Text="{Binding Model}"
+               IsReadOnly="{Binding IsModelReadOnly}"
+               PlaceholderText="Automatic"
+               AutomationProperties.Name="Model"
+               AutomationProperties.HelpText="{Binding ModelText}" />
+      <TextBlock x:Name="ModelInfo" Text="{Binding ModelText}" TextWrapping="Wrap" />
 
       <TextBlock x:Name="ErrorMessage"
                  Text="{Binding ErrorText}"

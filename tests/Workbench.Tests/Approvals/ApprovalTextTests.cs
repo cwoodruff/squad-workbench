@@ -27,6 +27,7 @@ public sealed class ApprovalTextTests
 
     // The invisible classes that survive a UTF-16 char-by-char scan (Bishop's #174 review): each is shown as one code point.
     [Theory]
+    [Trait("Security", "SEC-10")]
     [InlineData("ls\U000E0001", "ls\\u{E0001}")] // language tag
     [InlineData("ls\U000E0041\U000E0042", "ls\\u{E0041}\\u{E0042}")] // tag letters: hidden ASCII
     [InlineData("ls\U000E007F", "ls\\u{E007F}")] // cancel tag
@@ -43,6 +44,45 @@ public sealed class ApprovalTextTests
     [InlineData("a\u180Bb", "a\\u{180B}b")] // Mongolian free variation selector
     public void InvisibleCharactersOutsideTheBasicSetAreShownAsOneCodePoint(string input, string expected) =>
         Assert.Equal(expected, ApprovalText.MakeVisible(input));
+
+    // #195: every space separator (Unicode Zs) except U+0020 would read as an ordinary space, so each is shown as one code point.
+    [Theory]
+    [Trait("Security", "SEC-10")]
+    [InlineData("a\u00A0b", "a\\u{00A0}b")]
+    [InlineData("a\u1680b", "a\\u{1680}b")]
+    [InlineData("a\u2000b", "a\\u{2000}b")]
+    [InlineData("a\u2001b", "a\\u{2001}b")]
+    [InlineData("a\u2002b", "a\\u{2002}b")]
+    [InlineData("a\u2003b", "a\\u{2003}b")]
+    [InlineData("a\u2004b", "a\\u{2004}b")]
+    [InlineData("a\u2005b", "a\\u{2005}b")]
+    [InlineData("a\u2006b", "a\\u{2006}b")]
+    [InlineData("a\u2007b", "a\\u{2007}b")]
+    [InlineData("a\u2008b", "a\\u{2008}b")]
+    [InlineData("a\u2009b", "a\\u{2009}b")]
+    [InlineData("a\u200Ab", "a\\u{200A}b")]
+    [InlineData("a\u202Fb", "a\\u{202F}b")]
+    [InlineData("a\u205Fb", "a\\u{205F}b")]
+    [InlineData("a\u3000b", "a\\u{3000}b")]
+    public void SpaceLikeCharactersAreShownAsOneCodePoint(string input, string expected) =>
+        Assert.Equal(expected, ApprovalText.MakeVisible(input));
+
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    public void EverySpaceSeparatorButTheOrdinarySpaceIsEscaped()
+    {
+        // The whole Zs category as the runtime's Unicode data defines it, so a space added there is escaped too.
+        for (var value = 0; value <= 0xFFFF; value++)
+        {
+            if (value is >= 0xD800 and <= 0xDFFF || char.GetUnicodeCategory((char)value) != System.Globalization.UnicodeCategory.SpaceSeparator)
+            {
+                continue;
+            }
+
+            var text = "a" + (char)value + "b";
+            Assert.Equal(value == ' ' ? text : $"a\\u{{{value:X4}}}b", ApprovalText.MakeVisible(text));
+        }
+    }
 
     [Fact]
     public void UnpairedSurrogatesAreShownAsEscapesAndAPairIsOneCodePoint()
@@ -79,7 +119,7 @@ public sealed class ApprovalTextTests
     public void TheDisplayFormCanAlwaysBeReadBackToTheExactText()
     {
         var random = new Random(44);
-        const string Alphabet = "ab\\nrtu{}0 \n\r\t\u202E\u200B\u034F\u3164\uFE0F\uD800\u00E9";
+        const string Alphabet = "ab\\nrtu{}0 \n\r\t\u202E\u200B\u034F\u3164\uFE0F\uD800\u00E9\u00A0\u2007\u3000";
         for (var round = 0; round < 5_000; round++)
         {
             var chars = Enumerable.Range(0, random.Next(0, 12)).Select(_ => Alphabet[random.Next(Alphabet.Length)]).ToArray();
@@ -94,7 +134,7 @@ public sealed class ApprovalTextTests
     }
 
     /// <summary>Reads a display form back: <c>\\</c> a backslash, <c>\n \r \t</c> controls, <c>\u{X}</c> a code point, a lone backslash itself.</summary>
-    private static string Decode(string display)
+    internal static string Decode(string display)
     {
         var text = new System.Text.StringBuilder();
         for (var i = 0; i < display.Length; i++)

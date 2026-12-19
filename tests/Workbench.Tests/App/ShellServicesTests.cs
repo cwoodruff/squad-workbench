@@ -25,9 +25,14 @@ public sealed class ShellServicesTests
 
         // ValidateOnBuild is on: a missing registration fails here.
         // The test thread stands in for the UI thread, which Debug builds assert in view model constructors.
+        using var root = new Settings.SettingsTestRoot();
         using var host = AppHost.Build(
             operatingSystem,
-            services => services.AddSingleton<Workbench.App.Threading.IUiDispatcher, Sessions.ManualUiDispatcher>());
+            services =>
+            {
+                services.AddSingleton<Workbench.Core.Settings.IUserDirectories>(root.Directories);
+                services.AddSingleton<Workbench.App.Threading.IUiDispatcher, Sessions.ManualUiDispatcher>();
+            });
 
         Assert.Equal(operatingSystem, host.Services.GetRequiredService<HostPlatform>().OperatingSystem);
         Assert.NotNull(host.Services.GetRequiredService<MainWindowViewModel>());
@@ -39,9 +44,11 @@ public sealed class ShellServicesTests
     [Fact]
     public void HostStartsEmptyWithNoConfigurationSourcesOrLoggingProviders()
     {
-        using var host = AppHost.Build(HostOperatingSystem.MacOS);
+        using var root = new Settings.SettingsTestRoot();
+        using var host = AppHost.Build(HostOperatingSystem.MacOS, services => services.AddSingleton<Workbench.Core.Settings.IUserDirectories>(root.Directories));
 
-        Assert.Empty(host.Services.GetServices<ILoggerProvider>());
+        // The only provider is the app's own redacting file log (WB-021).
+        Assert.IsType<Workbench.Core.Diagnostics.RollingFileLoggerProvider>(Assert.Single(host.Services.GetServices<ILoggerProvider>()));
         Assert.Equal(AppHost.ApplicationName, host.Services.GetRequiredService<IHostEnvironment>().ApplicationName);
         Assert.Equal(Environments.Production, host.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
     }

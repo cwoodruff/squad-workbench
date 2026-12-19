@@ -41,7 +41,7 @@ public sealed partial class ApprovalJournalTests : IDisposable
         _root.Dispose();
     }
 
-    [GeneratedRegex(@"^Approval ([0-9a-f-]+) (requested|allowed|denied|expired|cancelled)")]
+    [GeneratedRegex(@"^Approval ([0-9a-f-]+) (requested|allowed|denied|expired|cancelled|unconfirmed)")]
     private static partial Regex Line();
 
     private static (string Id, string What) Parse(TranscriptEntry entry)
@@ -201,6 +201,41 @@ public sealed partial class ApprovalJournalTests : IDisposable
         Assert.Contains("Command: (not supplied by the runtime)", entries[1].Text, StringComparison.Ordinal);
     }
 
+    // #195: the transcript's approval entry shows characters that look like spaces as code points.
+    [Theory]
+    [Trait("Security", "SEC-10")]
+    [InlineData("\u00A0", "\\u{00A0}")]
+    [InlineData("\u1680", "\\u{1680}")]
+    [InlineData("\u2000", "\\u{2000}")]
+    [InlineData("\u2001", "\\u{2001}")]
+    [InlineData("\u2002", "\\u{2002}")]
+    [InlineData("\u2003", "\\u{2003}")]
+    [InlineData("\u2004", "\\u{2004}")]
+    [InlineData("\u2005", "\\u{2005}")]
+    [InlineData("\u2006", "\\u{2006}")]
+    [InlineData("\u2007", "\\u{2007}")]
+    [InlineData("\u2008", "\\u{2008}")]
+    [InlineData("\u2009", "\\u{2009}")]
+    [InlineData("\u200A", "\\u{200A}")]
+    [InlineData("\u202F", "\\u{202F}")]
+    [InlineData("\u205F", "\\u{205F}")]
+    [InlineData("\u3000", "\\u{3000}")]
+    public void TheEntryShowsSpaceLikeCharactersInTheCommandTitlePathsAndUrlsVisibly(string space, string shown)
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var _ = writer;
+        var id = ApprovalId.New();
+
+        recorder.Apply(Requested(id, Card(id, "rm" + space + "-rf", ["/p" + space + "q"]) with { Title = "Run" + space + "it", Urls = ["http://u" + space + "v"] }));
+
+        var text = Approvals(_root.Journal.Read(session.Id)).Single().Text;
+        Assert.Contains(" - Run" + shown + "it", text, StringComparison.Ordinal);
+        Assert.Contains("Command: rm" + shown + "-rf", text, StringComparison.Ordinal);
+        Assert.Contains("Paths: /p" + shown + "q", text, StringComparison.Ordinal);
+        Assert.Contains("URLs: http://u" + shown + "v", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(space, text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ALongestAllowedCommandIsJournaledWholeNeverCut()
     {
@@ -247,6 +282,43 @@ public sealed partial class ApprovalJournalTests : IDisposable
         recorder.Apply(Requested(id, null, PermissionKind.Url));
 
         Assert.Equal($"Approval {id} requested: Url", Approvals(_root.Journal.Read(session.Id)).Single().Text);
+    }
+
+    // #197: the journaled request entry (FR-23) escapes the title, command, paths and URLs the way the card does,
+    // so no raw control or invisible character reaches the journal and each field reads back to the exact text.
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    public void TheJournaledEntryEscapesTheTitlePathsAndUrlsAndReadsBackToTheExactText()
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var _ = writer;
+        var id = ApprovalId.New();
+        const string Title = "Run\u202E it\tnow \\n done";
+        const string Command = "del C:\\Temp\\x\r\necho \u200Bok \\u{202E}";
+        string[] paths = ["C:\\Temp\\new.txt", "/tmp/a\nb\U000E0041", "/x\\\\y\\"];
+        string[] urls = ["https://example.com/\u2028p\\t", "http://h\uFEFF.test/\\"];
+
+        recorder.Apply(Requested(id, Card(id, Command, paths) with { Title = Title, Urls = urls }));
+
+        var text = Approvals(_root.Journal.Read(session.Id)).Single().Text;
+        Assert.Equal(
+            $"Approval {id} requested: Shell - " + "Run\\u{202E} it\\tnow \\\\n done"
+            + "\nCommand: " + "del C:\\Temp\\x\\r\\necho \\u{200B}ok \\\\u{202E}"
+            + "\nPaths: " + "C:\\Temp\\\\new.txt, /tmp/a\\nb\\u{E0041}, /x\\\\\\y\\"
+            + "\nURLs: " + "https://example.com/\\u{2028}p\\\\t, http://h\\u{FEFF}.test/\\",
+            text);
+        foreach (var hidden in new[] { "\r", "\t", "\u202E", "\u200B", "\U000E0041", "\u2028", "\uFEFF" })
+        {
+            Assert.DoesNotContain(hidden, text, StringComparison.Ordinal);
+        }
+
+        // The entry's own line breaks are the only ones: each field is one line, and decodes to what was asked.
+        var lines = text.Split('\n');
+        Assert.Equal(4, lines.Length);
+        Assert.Equal(Title, ApprovalTextTests.Decode(lines[0][(lines[0].IndexOf(" - ", StringComparison.Ordinal) + 3)..]));
+        Assert.Equal(Command, ApprovalTextTests.Decode(lines[1]["Command: ".Length..]));
+        Assert.Equal(paths, lines[2]["Paths: ".Length..].Split(", ").Select(ApprovalTextTests.Decode));
+        Assert.Equal(urls, lines[3]["URLs: ".Length..].Split(", ").Select(ApprovalTextTests.Decode));
     }
 
     [Fact]

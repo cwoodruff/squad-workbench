@@ -118,6 +118,8 @@ internal sealed record RuntimeSeams
 
     public TimeSpan ClaimWait { get; init; } = TimeSpan.FromSeconds(5);
 
+    public CleanupLimits Cleanup { get; init; } = CleanupLimits.Default;
+
     public CopilotAgentHostFactory? Hosts { get; init; }
 }
 
@@ -238,11 +240,13 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         _processIds = await RuntimeProcessDiscovery.StartAndClaimAsync(
             (seams.Snapshot ?? (path => () => RuntimeProcessDiscovery.Snapshot(path)))(executable),
             seams.OwnPid,
-            () => SendAsync(_request.Prompt, ct),
+            () => Task.FromResult(QueueTurn(_request.Prompt)),
             AbandonAsync,
             seams.Table,
             seams.ClaimWait,
-            ct).ConfigureAwait(false);
+            ct,
+            seams.Cleanup,
+            _logger).ConfigureAwait(false);
         _claim.TrySetResult(true);
     }
 
@@ -257,6 +261,14 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
 
     public Task SendAsync(string input, CancellationToken ct)
     {
+        QueueTurn(input);
+        return Task.CompletedTask;
+    }
+
+    // Queues a turn behind the previous one and returns it. The first turn is where the SDK spawns its
+    // runtime, so the start's abandon path waits for this task to settle before it sweeps (#187).
+    private Task QueueTurn(string input)
+    {
         ArgumentNullException.ThrowIfNull(input);
 
         if (Volatile.Read(ref _stopped) != 0 || _host is null || !_ready)
@@ -267,9 +279,8 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         lock (_gate)
         {
             _lastTurn = RunTurnAsync(_lastTurn, input);
+            return _lastTurn;
         }
-
-        return Task.CompletedTask;
     }
 
     public async Task StopAsync(CancellationToken ct)
@@ -389,6 +400,21 @@ internal static class CopilotLog
 
     public static readonly Action<ILogger, string, Exception?> EventNotMapped =
         LoggerMessage.Define<string>(LogLevel.Debug, new EventId(2412, nameof(EventNotMapped)), "A Copilot event could not be mapped: {ExceptionType}");
+
+    public static readonly Action<ILogger, double, Exception?> CleanupContinues =
+        LoggerMessage.Define<double>(LogLevel.Warning, new EventId(2413, nameof(CleanupContinues)), "A stopped start's first Copilot turn did not end within {Seconds} s; the stop is unconfirmed and the clean-up keeps sweeping while new starts are refused");
+
+    public static readonly Action<ILogger, string, Exception?> SurvivedStop =
+        LoggerMessage.Define<string>(LogLevel.Error, new EventId(2414, nameof(SurvivedStop)), "Copilot runtime process {Pids} of a stopped start is still running after being killed; new starts are refused until it is gone");
+
+    public static readonly Action<ILogger, int, Exception?> LateRuntimeEnded =
+        LoggerMessage.Define<int>(LogLevel.Warning, new EventId(2415, nameof(LateRuntimeEnded)), "Copilot runtime process {Pid} appeared after its start was stopped and is being ended");
+
+    public static readonly Action<ILogger, int, Exception?> ParentUnreadable =
+        LoggerMessage.Define<int>(LogLevel.Warning, new EventId(2416, nameof(ParentUnreadable)), "A new process {Pid} runs the verified Copilot runtime, but its parent could not be read; it is not ended because it cannot be shown to be ours");
+
+    public static readonly Action<ILogger, string, Exception?> LateSweepFailed =
+        LoggerMessage.Define<string>(LogLevel.Error, new EventId(2417, nameof(LateSweepFailed)), "A clean-up sweep of a stopped start failed ({ExceptionType}); it will sweep again");
 }
 
 /// <summary>

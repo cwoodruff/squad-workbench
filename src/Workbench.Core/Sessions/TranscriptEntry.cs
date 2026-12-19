@@ -12,7 +12,11 @@ public sealed record TranscriptEntry
     /// <param name="time">When the entry was made.</param>
     /// <param name="kind">What the entry records.</param>
     /// <param name="text">The entry's text. It may be empty, never null.</param>
-    /// <param name="memberName">The Squad member the entry belongs to, or null for the coordinator.</param>
+    /// <param name="memberName">
+    /// The Squad member the entry belongs to, or null for the coordinator. The model supplies the
+    /// name (ADR-0004), so it is kept as given and is untrusted text: a view shows it only with the
+    /// "reported by the agent" label and escaped (<c>ApprovalText.ReportedName</c>, SEC-10).
+    /// </param>
     /// <param name="toolCallId">The tool call the entry belongs to, or null.</param>
     public TranscriptEntry(
         long sequence,

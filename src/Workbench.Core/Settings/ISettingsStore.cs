@@ -6,7 +6,7 @@ namespace Workbench.Core.Settings;
 /// settings through <c>IOptionsMonitor&lt;WorkbenchSettings&gt;</c>; this store is for loading at
 /// startup and for the settings screen.
 /// </summary>
-internal interface ISettingsStore
+public interface ISettingsStore
 {
     /// <summary>The settings file, <c>&lt;Settings&gt;/settings.json</c>.</summary>
     public string FilePath { get; }

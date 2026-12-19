@@ -21,6 +21,26 @@ internal static class LoggingServiceCollectionExtensions
         options.Validate();
 
         services.TryAddSingleton(options);
+        return services.AddWorkbenchFileLoggingCore();
+    }
+
+    /// <summary>As above, with the options made when the container first needs them (so they can use <c>IUserDirectories</c>).</summary>
+    public static IServiceCollection AddWorkbenchFileLogging(this IServiceCollection services, Func<IServiceProvider, FileLoggerOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(options);
+
+        services.TryAddSingleton(provider =>
+        {
+            var created = options(provider);
+            created.Validate();
+            return created;
+        });
+        return services.AddWorkbenchFileLoggingCore();
+    }
+
+    private static IServiceCollection AddWorkbenchFileLoggingCore(this IServiceCollection services)
+    {
         services.TryAddSingleton<LogLevelSwitch>(_ => new LogLevelSwitch());
         services.TryAddSingleton(provider => new RollingFileLoggerProvider(
             provider.GetRequiredService<FileLoggerOptions>(),

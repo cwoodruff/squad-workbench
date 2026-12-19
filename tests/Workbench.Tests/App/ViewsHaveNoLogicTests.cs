@@ -311,7 +311,7 @@ public sealed class ViewsHaveNoLogicTests
         {
             InitializeComponent();
             Loaded += (_, _) => Tag = "loaded";
-            DataContext = new SettingsViewModel(new Workbench.Core.Notifications.NullNotificationService("test"), new Workbench.App.Platform.DefaultNotificationSetting());
+            DataContext = new SettingsViewModel(new Workbench.Core.Notifications.NullNotificationService("test"), new AlwaysOnNotificationSetting());
         }
 
         [GeneratedCode("Avalonia.Generators.NameGenerator.InitializeComponentCodeGenerator", "test")]
@@ -357,4 +357,10 @@ public sealed class ViewsHaveNoLogicTests
         {
         }
     }
+}
+
+/// <summary>A notification setting that is always on, for views that only need one to exist.</summary>
+internal sealed class AlwaysOnNotificationSetting : Workbench.App.Platform.INotificationSetting
+{
+    public bool IsOn => true;
 }

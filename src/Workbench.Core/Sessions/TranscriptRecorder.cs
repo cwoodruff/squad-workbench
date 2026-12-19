@@ -37,8 +37,16 @@ internal sealed class TranscriptRecorder
 
     private readonly Dictionary<ApprovalId, bool> _pending = [];
 
-    // Approvals whose request is in the journal and whose outcome is not yet (WB-044).
-    private readonly HashSet<ApprovalId> _requested = [];
+    // Approvals this session knows of whose outcome is not in the journal yet: announced by the
+    // adapter (the request is journaled) or only registered with the broker (WB-044, #180).
+    private readonly Dictionary<ApprovalId, OpenApproval> _approvals = [];
+
+    // Approvals whose outcome is journaled: a repeat of either event is not journaled again.
+    private readonly HashSet<ApprovalId> _settled = [];
+
+    private bool _approvalsClosed;
+
+    private long _approvalOrder;
 
     private long _next;
 
@@ -154,6 +162,11 @@ internal sealed class TranscriptRecorder
             var effect = RuntimeEventMap.EffectOf(runtimeEvent, status, others);
 
             var recordable = TrackApprovals(runtimeEvent, status);
+            if (runtimeEvent is PermissionRequested && !recordable)
+            {
+                // A repeat, or a request already settled: nothing is pending, so nothing is awaited.
+                effect = effect with { Status = null };
+            }
 
             if (runtimeEvent is AssistantText text)
             {
@@ -227,29 +240,182 @@ internal sealed class TranscriptRecorder
         ToolCallFinished finished => (finished.Succeeded ? "Succeeded" : "Failed") + (string.IsNullOrEmpty(finished.Result) ? string.Empty : ": " + finished.Result),
         PermissionRequested requested => ApprovalRequestText(requested),
         PermissionResolved resolved => $"Approval {resolved.ApprovalId} {resolved.Outcome.ToString().ToLowerInvariant()}.",
-        MemberDispatchStarted started => $"Dispatched {started.Dispatched.Name ?? started.Dispatched.AgentId}" + (string.IsNullOrEmpty(started.Description) ? string.Empty : ": " + started.Description),
-        MemberDispatchFinished finished => $"{finished.Dispatched.Name ?? finished.Dispatched.AgentId} " + (finished.Outcome == MemberDispatchOutcome.Failed ? "failed" : "finished") + (string.IsNullOrEmpty(finished.Error) ? string.Empty : ": " + finished.Error),
+        MemberDispatchStarted started => "Dispatch started. " + DispatchedMember(started.Dispatched) + (string.IsNullOrEmpty(started.Description) ? string.Empty : "\nTask: " + started.Description),
+        MemberDispatchFinished finished => (finished.Outcome == MemberDispatchOutcome.Failed ? "Dispatch failed. " : "Dispatch finished. ") + DispatchedMember(finished.Dispatched) + (string.IsNullOrEmpty(finished.Error) ? string.Empty : "\nError: " + finished.Error),
         SessionNotice notice => notice.Kind + (string.IsNullOrEmpty(notice.Detail) ? string.Empty : ": " + notice.Detail),
         SessionFailed failed => "Session failed: " + failed.Reason,
         _ => string.Empty,
     };
 
+    /// <summary>
+    /// Who a dispatch is for, as its entry shows it (SEC-10, #196). The model writes the name, so it
+    /// carries <see cref="ApprovalText.ReportedNameLabel"/> and is escaped; it ends the line, and
+    /// the description or error follows on a line of its own, so the name cannot pass for either.
+    /// Without a name the runtime's agent id is shown (escaped too).
+    /// </summary>
+    private static string DispatchedMember(RuntimeMember dispatched) =>
+        string.IsNullOrWhiteSpace(dispatched.Name)
+            ? "The agent gave no member name (agent id " + ApprovalText.MakeVisible(dispatched.AgentId) + ")."
+            : ApprovalText.ReportedName(dispatched.Name);
+
     private int OtherPendingApprovals(RuntimeEvent runtimeEvent) =>
         runtimeEvent is PermissionResolved resolved && _pending.ContainsKey(resolved.ApprovalId) ? _pending.Count - 1 : _pending.Count;
 
     /// <summary>
-    /// Tracks pending approvals. Returns false for an outcome whose request was never recorded:
-    /// the journal never holds a decision without its request (WB-044).
+    /// Notes that the adapter is about to put <paramref name="request"/> to the broker (#180). From
+    /// here on the request is journaled, with an outcome, whatever happens to its announcement:
+    /// an outcome event that arrives without it journals the request first, and
+    /// <see cref="CloseApprovals"/> journals any still open when the session ends. Returns false,
+    /// noting nothing, once the approvals are closed: the caller must then not register the request.
+    /// <paramref name="created"/> is true when this call made the note (so a failed registration
+    /// can take it back with <see cref="ForgetRegistration"/>).
+    /// </summary>
+    internal bool NoteRegistration(ApprovalRequest request, out bool created)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        lock (_gate)
+        {
+            created = false;
+            if (_approvalsClosed)
+            {
+                return false;
+            }
+
+            if (_settled.Contains(request.Id))
+            {
+                return true;
+            }
+
+            if (_approvals.TryGetValue(request.Id, out var known))
+            {
+                known.Request ??= request;
+            }
+            else
+            {
+                _approvals[request.Id] = new OpenApproval(_approvalOrder++) { Request = request };
+                created = true;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>Attaches the broker's task to a noted request, so its outcome is known if the adapter never reports it.</summary>
+    internal void NoteRegistered(ApprovalId id, Task<ApprovalResolution> resolution)
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+
+        lock (_gate)
+        {
+            if (_approvals.TryGetValue(id, out var known))
+            {
+                known.Resolution = resolution;
+            }
+        }
+    }
+
+    /// <summary>Takes back a note made by <see cref="NoteRegistration"/> when the broker refused the request (it was never registered).</summary>
+    internal void ForgetRegistration(ApprovalId id)
+    {
+        lock (_gate)
+        {
+            if (_approvals.TryGetValue(id, out var known) && !known.RequestJournaled)
+            {
+                _approvals.Remove(id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Journals every approval still open, called once when the session's journal is about to be
+    /// completed, after the pump has applied what was left in the runtime's event stream (#180,
+    /// FR-23). A request the adapter never announced is journaled from what was put to the broker.
+    /// An outcome the adapter never reported is journaled from the broker's result:
+    /// <list type="bullet">
+    /// <item><description>Denied, Expired or Cancelled as that denial: the runtime was not allowed.</description></item>
+    /// <item><description>No result yet as Cancelled: the session's end cancels it, and the runtime is denied.</description></item>
+    /// <item><description>
+    /// Allowed as <em>unconfirmed</em>, never as Cancelled or Denied. The adapter allows once it has
+    /// published its outcome event (SEC-01), and an allow it could not publish is a denial, so a
+    /// missing report alone does not say which the runtime got. The entry says the user allowed it
+    /// and that the runtime's outcome is not recorded.
+    /// </description></item>
+    /// </list>
+    /// Afterwards no approval is noted or journaled.
+    /// </summary>
+    public void CloseApprovals(DateTimeOffset at)
+    {
+        lock (_gate)
+        {
+            if (_approvalsClosed)
+            {
+                return;
+            }
+
+            _approvalsClosed = true;
+            foreach (var (id, open) in _approvals.OrderBy(pair => pair.Value.Order))
+            {
+                if (!open.RequestJournaled && open.Request is { } request)
+                {
+                    Add(TranscriptEntryKind.Approval, Announcement(request), TextOf(Announcement(request)));
+                }
+
+                var outcome = Unreported(open.Resolution);
+                var resolved = new PermissionResolved { Sequence = -1, Timestamp = at, ApprovalId = id, Outcome = outcome };
+                Add(TranscriptEntryKind.Approval, resolved, outcome == ApprovalState.Allowed ? Unconfirmed(id) : TextOf(resolved));
+                _settled.Add(id);
+            }
+
+            _approvals.Clear();
+        }
+    }
+
+    /// <summary>The broker's result for an approval whose outcome event never arrived, or Cancelled when it has none.</summary>
+    private static ApprovalState Unreported(Task<ApprovalResolution>? resolution) =>
+        resolution is { IsCompletedSuccessfully: true, Result: { IsValid: true } result } ? result.State : ApprovalState.Cancelled;
+
+    /// <summary>The entry for an allow whose outcome the adapter never reported: it says what is known and claims nothing else.</summary>
+    private static string Unconfirmed(ApprovalId id) =>
+        $"Approval {id} unconfirmed: allowed by the user, but the runtime's outcome was not recorded before the session ended.";
+
+    /// <summary>The announcement the adapter would have made for a request it put to the broker.</summary>
+    private static PermissionRequested Announcement(ApprovalRequest request) => new()
+    {
+        Sequence = -1,
+        Timestamp = request.RequestedAt,
+        ApprovalId = request.Id,
+        ToolCallId = request.ToolCallId,
+        Kind = request.Kind,
+        Request = request,
+    };
+
+    /// <summary>
+    /// Tracks pending approvals. Returns false for an outcome whose request is unknown, and for a
+    /// repeat of an event already journaled: the journal never holds a decision without its request
+    /// (WB-044). An outcome for a request that was registered with the broker but never announced
+    /// journals that request first (#180).
     /// </summary>
     private bool TrackApprovals(RuntimeEvent runtimeEvent, SessionStatus status)
     {
         switch (runtimeEvent)
         {
             case PermissionRequested requested:
-                _requested.Add(requested.ApprovalId);
+                var id = requested.ApprovalId;
+                if (_approvalsClosed || _settled.Contains(id) || (_approvals.TryGetValue(id, out var known) && known.RequestJournaled))
+                {
+                    return false;
+                }
+
+                if (known is null)
+                {
+                    _approvals[id] = known = new OpenApproval(_approvalOrder++);
+                }
+
+                known.RequestJournaled = true;
                 if (!PermissionKinds.IsAlwaysDenied(requested.Kind)
                     && status is SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.AwaitingInput
-                    && _pending.TryAdd(requested.ApprovalId, true))
+                    && _pending.TryAdd(id, true))
                 {
                     _session.AddPendingApproval();
                 }
@@ -261,7 +427,18 @@ internal sealed class TranscriptRecorder
                     _session.ResolvePendingApproval();
                 }
 
-                return _requested.Remove(resolved.ApprovalId);
+                if (_approvalsClosed || !_approvals.Remove(resolved.ApprovalId, out var open))
+                {
+                    return false;
+                }
+
+                _settled.Add(resolved.ApprovalId);
+                if (!open.RequestJournaled && open.Request is { } request)
+                {
+                    Add(TranscriptEntryKind.Approval, Announcement(request), TextOf(Announcement(request)));
+                }
+
+                return true;
             default:
                 return true;
         }
@@ -401,5 +578,21 @@ internal sealed class TranscriptRecorder
         var reason = runtimeEvent is SessionFailed failed ? failed.Reason : null;
 
         _journal.AppendState(_session.TransitionTo(next, exit, reason));
+    }
+
+    /// <summary>An approval whose outcome is not journaled yet.</summary>
+    private sealed class OpenApproval(long order)
+    {
+        /// <summary>The order the recorder learnt of it, so open approvals are closed oldest first.</summary>
+        public long Order { get; } = order;
+
+        /// <summary>What was put to the broker; null when only the announcement is known.</summary>
+        public ApprovalRequest? Request { get; set; }
+
+        /// <summary>The broker's task for it, once registered.</summary>
+        public Task<ApprovalResolution>? Resolution { get; set; }
+
+        /// <summary>Whether its request entry is in the journal.</summary>
+        public bool RequestJournaled { get; set; }
     }
 }
