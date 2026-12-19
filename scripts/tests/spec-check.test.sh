@@ -403,6 +403,29 @@ run
 rc_is extra-type-label 1
 has extra-type-label "labels not in the spec block: type:chore"
 
+setup human-label-from-owner-role
+# The block's Labels line no longer lists `human`; owner role human still requires it.
+edit docs/spec/squad-workbench-spec.md "\`release:v0.1.0\`, \`human\`" "\`release:v0.1.0\`"
+edit issues.out "squad,type:chore,priority:p1,release:v0.1.0,human" "squad,type:chore,priority:p1,release:v0.1.0"
+run
+rc_is human-label-from-owner-role 1
+has human-label-from-owner-role "#2 (WB-002, open) missing labels: human"
+
+setup link-in-fence-skipped
+cat >> "$T/docs/adr/0001-first.md" <<'EOF'
+
+```markdown
+See [a missing file](nowhere.md) and [a missing anchor](#nowhere).
+```
+
+~~~
+[also missing](nowhere-either.md)
+~~~
+EOF
+run --offline
+rc_is link-in-fence-skipped 0
+lacks link-in-fence-skipped "nowhere"
+
 # A link target is text from a spec-change PR: it must never reach a shell.
 # Each target below breaks out of the quoting the first version of the link
 # check used (system("test -e \"" p "\"")) or tries to. None may create a file.
