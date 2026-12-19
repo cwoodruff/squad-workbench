@@ -54,7 +54,7 @@ internal sealed class SquadConfigReader : ISquadConfigReader
         {
             read = await ConfinedFile.ReadAsync(root.AcceptedRoot, segments, MaxBytes, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is UnauthorizedAccessException or ArgumentException)
         {
             return SquadConfig.Empty(ConfigStatus.Unreadable, new SquadWarning(
                 SquadWarningKind.Unreadable, $"The Squad {FileName} could not be read, so it was ignored."));
@@ -125,11 +125,6 @@ internal sealed class SquadConfigReader : ISquadConfigReader
         }
 
         var relative = Path.GetRelativePath(root.AcceptedRoot, root.SquadDirectory);
-        if (Path.IsPathRooted(relative))
-        {
-            return false;
-        }
-
         var parts = relative == "."
             ? []
             : relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
