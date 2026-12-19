@@ -25,7 +25,8 @@
 # WB-nnn is issue #nnn unless the block has an "Issue: #n" line.
 #
 # It only reads: git, the files in this repository, and `gh issue list`. It
-# never edits an issue or a file. Requires bash 3.2 or later, awk, diff, and
+# never edits an issue or a file. Requires bash 3.2 or later, a POSIX awk
+# (BSD awk, gawk, or mawk 1.3.4 as on Ubuntu 22.04: no regex intervals), diff, and
 # for the GitHub checks the GitHub CLI signed in with read access.
 #
 # Usage: scripts/spec-check.sh [--offline] [--repo OWNER/REPO] [--no-diff]
@@ -104,16 +105,25 @@ printf '\nLinks in the specification and the ADRs\n'
 LINK_FILES="$SPEC_REL"
 for f in "$ADR_REL"/*.md; do LINK_FILES="$LINK_FILES $f"; done
 
+# Link text is untrusted input: a spec-change PR can put anything in a link
+# target. So the link check runs in three steps, and no step hands a link to a
+# shell or opens a path that has not been checked first.
+#   a. awk reads the links and resolves each to a path relative to the
+#      repository root (links.tsv). A path that leaves the repository, or a
+#      target with a control character, is reported, never looked up.
+#   b. bash looks up each distinct path with `test` on a quoted variable
+#      (paths.tsv: f regular file, o exists but is not a regular file, n none).
+#   c. awk reports missing files and reads headings only from regular files.
+# links.tsv: L file line target path fragment | X (external) | E file line target reason
 # shellcheck disable=SC2086
 awk -v slug="$SLUG" '
-function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-
-# Normalize a relative path: drop "." segments and resolve "..".
+# Normalize a relative path: drop "." segments and resolve "..". A ".." that
+# would climb above the repository root is kept, so the caller can refuse it.
 function normpath(p,   n, parts, out, i, k) {
   n = split(p, parts, "/"); k = 0
   for (i = 1; i <= n; i++) {
     if (parts[i] == "" || parts[i] == ".") continue
-    if (parts[i] == "..") { if (k > 0) k--; else out[++k] = ".."; continue }
+    if (parts[i] == "..") { if (k > 0 && out[k] != "..") k--; else out[++k] = ".."; continue }
     out[++k] = parts[i]
   }
   p = ""
@@ -123,16 +133,54 @@ function normpath(p,   n, parts, out, i, k) {
 
 function dirname(p) { if (p !~ /\//) return ""; sub(/\/[^\/]*$/, "", p); return p }
 
-function exists(p,   r) {
-  if (p in EXISTS) return EXISTS[p]
-  r = (system("test -e \"" p "\"") == 0)
-  EXISTS[p] = r
-  return r
+# Control characters (a tab, say) would break the record, so show them as "?".
+function shown(s) { gsub(/[[:cntrl:]]/, "?", s); return s }
+
+FNR == 1 { fence = 0 }
+{
+  sub(/\r$/, "")
+  if ($0 ~ /^ ? ? ?(```|~~~)/) { fence = !fence; next }
+  if (fence) next
+  line = $0
+  gsub(/`[^`]*`/, "", line)            # links inside code spans are not links
+  while (match(line, /\]\([^) ]+( "[^"]*")?\)/)) {
+    target = substr(line, RSTART + 2, RLENGTH - 3)
+    line = substr(line, RSTART + RLENGTH)
+    sub(/ ".*$/, "", target)
+    if (target ~ /[[:cntrl:]]/) { printf "E\t%s\t%d\t%s\t%s\n", FILENAME, FNR, shown(target), "control character in the link target"; continue }
+    path = target; frag = ""
+    if (index(target, "#")) { path = substr(target, 1, index(target, "#") - 1); frag = substr(target, index(target, "#") + 1) }
+    if (path ~ /^(https?:|mailto:)/) {
+      prefix = "https://github.com/" slug "/blob/main/"
+      if (slug == "" || index(path, prefix) != 1) { print "X"; continue }
+      resolved = normpath(substr(path, length(prefix) + 1))
+    } else if (path == "") {
+      resolved = FILENAME
+    } else {
+      resolved = normpath((dirname(FILENAME) == "" ? "" : dirname(FILENAME) "/") path)
+    }
+    if (resolved == ".." || resolved ~ /^\.\.\//) { printf "E\t%s\t%d\t%s\t%s\n", FILENAME, FNR, target, "outside the repository: " resolved; continue }
+    if (resolved == "") resolved = "."
+    printf "L\t%s\t%d\t%s\t%s\t%s\n", FILENAME, FNR, target, resolved, frag
+  }
 }
+' $LINK_FILES > "$WORK/links.tsv" || die "could not read the links in $LINK_FILES"
+
+# Every path here is relative to the repository root (the current directory),
+# inside it, and free of tabs and newlines. "./" keeps a leading "-" from
+# reading as an option.
+awk -F'\t' '$1 == "L" { print $5 }' "$WORK/links.tsv" | LC_ALL=C sort -u |
+  while IFS= read -r p; do
+    if [ -f "./$p" ]; then k=f; elif [ -e "./$p" ]; then k=o; else k=n; fi
+    printf '%s\t%s\n' "$k" "$p"
+  done > "$WORK/paths.tsv"
+
+awk -F'\t' '
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 
 # GitHub heading slug: rendered text, lower case, ASCII letters, digits,
 # spaces, "-" and "_" kept, everything else dropped, spaces become "-".
-function ghslug(t) {
+function ghslug(t,   s) {
   gsub(/`/, "", t)
   while (match(t, /\[[^]]*\]\([^)]*\)/)) {
     s = substr(t, RSTART, RLENGTH); sub(/^\[/, "", s); sub(/\]\(.*$/, "", s)
@@ -145,21 +193,22 @@ function ghslug(t) {
   return t
 }
 
-# Load the anchors of a markdown file into ANCH[file SUBSEP anchor].
+# Load the anchors of a markdown file into ANCH[file SUBSEP anchor]. Only
+# called for a path that step b found to be a regular file in the repository.
 function load_anchors(file,   line, fence, t, s, n, seen) {
   if (file in LOADED) return
   LOADED[file] = 1
   fence = 0
   while ((getline line < file) > 0) {
     sub(/\r$/, "", line)
-    if (line ~ /^[ ]{0,3}(```|~~~)/) { fence = !fence; continue }
+    if (line ~ /^ ? ? ?(```|~~~)/) { fence = !fence; continue }
     if (fence) continue
     while (match(line, /<a (id|name)="[^"]+"/)) {
       s = substr(line, RSTART, RLENGTH); sub(/^<a (id|name)="/, "", s); sub(/"$/, "", s)
       ANCH[file SUBSEP s] = 1
       line = substr(line, RSTART + RLENGTH)
     }
-    if (line !~ /^#{1,6} /) continue
+    if (line !~ /^##?#?#?#?#? /) continue
     t = line; sub(/^#+ +/, "", t); sub(/ +#+ *$/, "", t)
     s = ghslug(trim(t))
     n = seen[s]++
@@ -173,41 +222,23 @@ function report(file, lineno, target, why) {
   bad++
 }
 
-FNR == 1 { fence = 0 }
-{
-  sub(/\r$/, "")
-  if ($0 ~ /^[ ]{0,3}(```|~~~)/) { fence = !fence; next }
-  if (fence) next
-  line = $0
-  gsub(/`[^`]*`/, "", line)            # links inside code spans are not links
-  while (match(line, /\]\([^) ]+( "[^"]*")?\)/)) {
-    target = substr(line, RSTART + 2, RLENGTH - 3)
-    line = substr(line, RSTART + RLENGTH)
-    sub(/ ".*$/, "", target)
-    total++
-    path = target; frag = ""
-    if (index(target, "#")) { path = substr(target, 1, index(target, "#") - 1); frag = substr(target, index(target, "#") + 1) }
-    if (path ~ /^(https?:|mailto:)/) {
-      prefix = "https://github.com/" slug "/blob/main/"
-      if (slug == "" || index(path, prefix) != 1) { external++; continue }
-      resolved = normpath(substr(path, length(prefix) + 1))
-    } else if (path == "") {
-      resolved = FILENAME
-    } else {
-      resolved = normpath((dirname(FILENAME) == "" ? "" : dirname(FILENAME) "/") path)
-    }
-    if (!exists(resolved)) { report(FILENAME, FNR, target, "no such file: " resolved); continue }
-    if (frag == "" || resolved !~ /\.md$/) { checked++; continue }
-    load_anchors(resolved)
-    if (!((resolved SUBSEP frag) in ANCH)) { report(FILENAME, FNR, target, "no heading with anchor #" frag " in " resolved); continue }
-    checked++; anchors++
-  }
+FILENAME == ARGV[1] { kind[$2] = $1; next }
+$1 == "X" { total++; external++; next }
+$1 == "E" { total++; report($2, $3, $4, $5); next }
+$1 == "L" {
+  total++
+  file = $2; lineno = $3; target = $4; resolved = $5; frag = $6
+  if (kind[resolved] == "n") { report(file, lineno, target, "no such file: " resolved); next }
+  if (frag == "" || resolved !~ /\.md$/) { checked++; next }
+  if (kind[resolved] == "f") load_anchors(resolved)
+  if (!((resolved SUBSEP frag) in ANCH)) { report(file, lineno, target, "no heading with anchor #" frag " in " resolved); next }
+  checked++; anchors++
 }
 END {
   printf "  %d links read: %d resolved (%d with an anchor), %d broken, %d external not checked\n", total, checked, anchors, bad, external
   exit bad > 0
 }
-' $LINK_FILES
+' "$WORK/paths.tsv" "$WORK/links.tsv"
 [ $? -eq 0 ] && ok "every repository link and anchor resolves" || DRIFT=$((DRIFT + 1))
 
 # ---------------------------------------------------------------------------
@@ -253,7 +284,7 @@ in33 && /^\|/ && $0 !~ /^\|[- |]+\|$/ {
 /^# Part 5\./ { close_block(); in4 = 0; next }
 !in4 { next }
 
-/^[ ]{0,3}(```|~~~)/ { fence = !fence }
+/^ ? ? ?(```|~~~)/ { fence = !fence }
 !fence && /^## Milestone / { close_block(); section = substr($0, 14); next }
 !fence && /^### \[WB-[0-9]+[a-z]?\] / {
   close_block()
@@ -263,7 +294,7 @@ in33 && /^\|/ && $0 !~ /^\|[- |]+\|$/ {
   title[cur] = t; sect[cur] = section; inbody[cur] = 0; nbody[cur] = 0
   next
 }
-!fence && (/^#{1,3} / || /^---[ \t]*$/) { close_block(); next }
+!fence && (/^##?#? / || /^---[ \t]*$/) { close_block(); next }
 cur == "" { next }
 
 !inbody[cur] && /^\*\*Context\*\*/ { inbody[cur] = 1 }

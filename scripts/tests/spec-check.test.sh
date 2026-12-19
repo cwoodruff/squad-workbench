@@ -403,6 +403,46 @@ run
 rc_is extra-type-label 1
 has extra-type-label "labels not in the spec block: type:chore"
 
+# A link target is text from a spec-change PR: it must never reach a shell.
+# Each target below breaks out of the quoting the first version of the link
+# check used (system("test -e \"" p "\"")) or tries to. None may create a file.
+setup hostile-link-targets
+cat >> "$T/docs/adr/0001-first.md" <<'EOF'
+
+[a](a";touch${IFS}PWNED-a;") [b](b";touch${IFS}PWNED-b;#frag) [c](c$(touch${IFS}PWNED-c)
+[d](d"`touch${IFS}PWNED-d;") [e](e';touch${IFS}PWNED-e;') [f](f";touch${IFS}PWNED-f;echo${IFS}")
+[g](https://github.com/acme/widget/blob/main/g";touch${IFS}PWNED-g;") [h](h"|touch${IFS}PWNED-h|")
+[i](i"&&touch${IFS}PWNED-i&&") [j](j";touch${IFS}PWNED-j;".md#x) [k](-e)
+EOF
+printf '[t](t\t";touch${IFS}PWNED-t;")\n' >> "$T/docs/adr/0001-first.md"
+run --offline
+rc_is hostile-link-targets 1
+markers=$(find "$S" -name 'PWNED*' 2>/dev/null | sed "s#^$S/##" | tr '\n' ' ')
+[ -z "$markers" ]; check "hostile-link-targets: no command ran (found: ${markers:-none})" $?
+has hostile-link-targets 'a";touch${IFS}PWNED-a;" (no such file: docs/adr/a";touch${IFS}PWNED-a;")'
+has hostile-link-targets 'b";touch${IFS}PWNED-b;#frag (no such file: docs/adr/b";touch${IFS}PWNED-b;)'
+has hostile-link-targets '(no such file: g";touch${IFS}PWNED-g;")'
+has hostile-link-targets '(no such file: docs/adr/-e)'
+has hostile-link-targets 't?";touch${IFS}PWNED-t;" (control character in the link target)'
+has hostile-link-targets "12 broken"
+
+# A link may not climb out of the repository: what exists outside it depends
+# on the machine, so the result would too.
+setup link-outside-repository
+echo "# Outside" > "$S/outside-repository.md"
+cat >> "$T/docs/adr/0001-first.md" <<'EOF'
+
+[out](../../../outside-repository.md) [deeper](../../../../../../../../../../../../etc/hosts)
+[blob](https://github.com/acme/widget/blob/main/../outside-repository.md) [root](../../)
+EOF
+run --offline
+rc_is link-outside-repository 1
+has link-outside-repository "../../../outside-repository.md (outside the repository: ../outside-repository.md)"
+has link-outside-repository "(outside the repository: ../../../../../../../../../../etc/hosts)"
+has link-outside-repository "(outside the repository: ../outside-repository.md)"
+has link-outside-repository "3 broken"
+rm -f "$S/outside-repository.md"
+
 setup gh-fails
 FAKE_GH_FAIL=1 run
 rc_is gh-fails 2
