@@ -290,6 +290,28 @@ public sealed class GitContextReaderTests : IDisposable
         Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Git reads an address as scp-like once a ':' comes before the first '/', and a ':' inside
+    /// brackets counts, so <c>[git:SECRET]/x:r</c> goes over SSH to host <c>git:SECRET</c>. A host
+    /// that starts with '[' is checked wherever its ':' is, not shown as a local path. Kane's
+    /// re-review of #218 at 61dc873 found the first four shown as written.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[git:SECRET]/x:r", "(hidden)")]
+    [InlineData("[user:pa]/SECRET@host.example:r", "(hidden)")]
+    [InlineData("git@[user:pa]/SECRET@h:r", "(hidden)")]
+    [InlineData("x::[git:SECRET]/y:r", "x::(hidden)")]
+    [InlineData("git@[user]/SECRET@h:r", "(hidden)")]
+    [InlineData("[::1]/SECRET@h:r", "(hidden)")]
+    public void AnScpHostThatStartsWithABracketIsCheckedWhereverItsColonIs(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
     [Theory]
     [Trait("Security", "SEC-13")]
     [InlineData("user@:path", "(hidden)")]
@@ -312,6 +334,7 @@ public sealed class GitContextReaderTests : IDisposable
     [InlineData("ssh://git@[::1]:22/o/r.git", "ssh://[::1]:22/o/r.git")]
     [InlineData("git@[fe80::1]:o/r.git", "[fe80::1]:o/r.git")]
     [InlineData("[::1]:o/r.git", "[::1]:o/r.git")]
+    [InlineData("[draft]/r.git", "[draft]/r.git")]
     [InlineData("https://u:pw@[::ffff:192.0.2.1]:443/r", "https://[::ffff:192.0.2.1]:443/r")]
     [InlineData("https://u:pw@[fe80::1%25en0]/r", "https://[fe80::1%25en0]/r")]
     [InlineData("C:\\repos\\r.git", "C:\\repos\\r.git")]

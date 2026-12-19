@@ -155,7 +155,8 @@ internal sealed class GitContextReader : IGitContextReader
     /// (after its scheme or transport, when those parse), never as it was written. That covers a
     /// control character anywhere, an authority that is not a host and optional port once the user
     /// information is gone (a bracketed host must be an IPv6 address, and a port must follow a ':'),
-    /// an scp-like host that is empty or not a host name, and a remote-helper address
+    /// an scp-like host that is empty or not a host name (one that starts with '[' is checked
+    /// wherever its ':' is), and a remote-helper address
     /// that contains white space (for example <c>ext::</c>, whose address is a command line).
     /// </remarks>
     internal static string SanitizeRemoteUrl(string url)
@@ -223,6 +224,20 @@ internal sealed class GitContextReader : IGitContextReader
         var head = slash < 0 ? value : value[..slash];
         var userEnd = head.LastIndexOf('@');
         var remainder = userEnd >= 0 ? value[(userEnd + 1)..] : value;
+
+        // Git reads an address as scp-like once a ':' comes before the first '/', and a ':' inside
+        // brackets counts: [git:SECRET]/x:r goes over SSH to host "git:SECRET". So a host that
+        // starts with '[' is always checked, wherever its ':' is: the brackets must hold an IPv6
+        // address, and only a ':' may follow them. Otherwise the brackets may hold user
+        // information, and the address is hidden rather than shown as a local path.
+        if (remainder.StartsWith('[') && remainder.Contains(':'))
+        {
+            var close = remainder.IndexOf(']');
+            if (close < 0 || !IsHost(remainder.AsSpan(0, close + 1)) || (close + 1 < remainder.Length && remainder[close + 1] != ':'))
+            {
+                return HiddenUrl;
+            }
+        }
 
         var hostEnd = ScpHostLength(remainder);
         if (hostEnd < 0 || (userEnd < 0 && hostEnd == 1 && char.IsAsciiLetter(remainder[0])))
