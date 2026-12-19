@@ -54,6 +54,15 @@ CI passes `--filter-not-trait "Category=Live"`, so these tests never run there. 
 
 An issue is done when every item in [specification section 2.19](docs/spec/squad-workbench-spec.md#219-definition-of-done) holds. The [pull request template](.github/pull_request_template.md) repeats that list as a checklist.
 
+### Security-path self-check
+
+Team convention, not specification text. A pull request that touches a security path (`area:security`, tool-call approvals, process spawning, file access, credentials, environment or CI secrets) fills in the security-path self-check in the pull request template. It has two items:
+
+1. Every new `catch`, timeout, cancellation, `else`/`default` or early-return branch on a security path has a named test that drives it and asserts the fail-closed outcome.
+2. Every new guard is shown to fail first: with the guard removed locally, its test fails with an assertion instead of hanging, and the pull request records what was removed and what failed.
+
+Reviewers check every new branch against the table and repeat the fail-first step for at least one guard. A missing row, a test that does not reach its branch, or a test that hangs with the guard removed is a REJECT. The details and an example row are in [docs/security/fail-closed-self-check.md](docs/security/fail-closed-self-check.md).
+
 ## Getting set up
 
 Follow the [developer setup guide](docs/dev/setup.md). It covers what to install (from [specification section 0.1](docs/spec/squad-workbench-spec.md#01-what-you-need-installed)), the prerequisite check script in `scripts/`, and how to build, run and test.

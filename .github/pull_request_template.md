@@ -12,6 +12,17 @@ Closes #
 
 - [ ] Criterion: how it is met
 
+## Security-path self-check
+
+<!-- Required when the change touches a security path: area:security, tool-call approvals, process spawning, file access, credentials, environment or CI secrets. Guidance: docs/security/fail-closed-self-check.md. Otherwise write "N/A: not a security path" and say why in one sentence. -->
+
+- [ ] Every new `catch`, timeout, cancellation, `else`/`default` or early-return branch on a security path is driven by a named test that asserts the fail-closed outcome (deny, refuse, report unavailable), not only that nothing threw
+- [ ] Every new guard was shown to fail first: with the guard removed or inverted locally, its test fails with an assertion (it does not hang), and the row below says what was removed and what failed
+
+| Branch or guard (file and member) | Test | Safe outcome asserted | Fail-first: what was removed, what failed |
+|---|---|---|---|
+| | | | |
+
 ## Definition of done
 
 From [specification section 2.19](https://github.com/cwoodruff/squad-workbench/blob/main/docs/spec/squad-workbench-spec.md#219-definition-of-done). Mark an item N/A with a reason when it does not apply.

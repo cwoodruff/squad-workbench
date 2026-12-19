@@ -29,6 +29,15 @@ How to decide who handles what.
 | Milestone exit | Kane (evidence) → Bishop (security) → Ripley (technical) → **Chris Woodruff sign-off** |
 | Publish / tag / release | **Chris Woodruff sign-off required before any step** |
 
+### Security-path self-check (reviewer protocol)
+
+Every reviewer of a pull request that touches a security path (the Bishop row above, or `area:security`) applies [docs/security/fail-closed-self-check.md](../docs/security/fail-closed-self-check.md) before approving:
+
+1. **Fail-closed branches are tested.** Every new `catch`, timeout, cancellation, `else`/`default` or early-return branch on a security path has a row in the pull request's self-check table naming a test that drives that branch and asserts the fail-closed outcome. A branch with no row, or a test that does not reach its branch, is a REJECT.
+2. **Guards fail first.** Every new guard has a fail-first record: with the guard removed, its test fails with an assertion rather than hanging. The reviewer repeats the removal for at least one guard and records the result. A test that hangs or passes with the guard removed is a REJECT.
+
+An `N/A` in the self-check that does not hold up is also a REJECT. The REJECT then follows the reviewer protocol's lockout rules as usual.
+
 ## Issue Routing
 
 | Label | Action | Who |
