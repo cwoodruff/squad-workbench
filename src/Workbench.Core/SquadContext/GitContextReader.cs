@@ -155,8 +155,9 @@ internal sealed class GitContextReader : IGitContextReader
     /// (after its scheme or transport, when those parse), never as it was written. That covers a
     /// control character anywhere, an authority that is not a host and optional port once the user
     /// information is gone (a bracketed host must be an IPv6 address, and a port must follow a ':'),
-    /// an scp-like host that is empty or not a host name (one that starts with '[' is checked
-    /// wherever its ':' is), and a remote-helper address
+    /// an scp-like host that is empty or not a host name (a bracketed host, found where git finds
+    /// it, at the start or after the first "@[", is checked wherever its ':' is and must hold an
+    /// IPv6 address), and a remote-helper address
     /// that contains white space (for example <c>ext::</c>, whose address is a command line).
     /// </remarks>
     internal static string SanitizeRemoteUrl(string url)
@@ -218,26 +219,31 @@ internal sealed class GitContextReader : IGitContextReader
             return string.Concat(value.AsSpan(0, scheme + 3), authority, path);
         }
 
-        // scp-like "user@host:path", or a local path. User information can only come before
-        // the first '/', so a local path such as /srv/a@b/repo is left alone.
-        var slash = value.IndexOfAny(['/', '\\']);
-        var head = slash < 0 ? value : value[..slash];
-        var userEnd = head.LastIndexOf('@');
-        var remainder = userEnd >= 0 ? value[(userEnd + 1)..] : value;
-
-        // Git reads an address as scp-like once a ':' comes before the first '/', and a ':' inside
-        // brackets counts: [git:SECRET]/x:r goes over SSH to host "git:SECRET". So a host that
-        // starts with '[' is always checked, wherever its ':' is: the brackets must hold an IPv6
-        // address, and only a ':' may follow them. Otherwise the brackets may hold user
-        // information, and the address is hidden rather than shown as a local path.
-        if (remainder.StartsWith('[') && remainder.Contains(':'))
+        // Git reads an address as scp-like once a ':' comes before the first '/', and a ':' or '@'
+        // inside brackets counts: [git:SECRET]/x:r and [a@git:SECRET]/x:r both go over SSH to
+        // host "git:SECRET". Git finds a bracketed host the way connect.c's host_end does: at the
+        // start of the address, or else after the first "@[" anywhere in it. So the bracket is
+        // located that way, before any user information is removed, and checked wherever its
+        // ':' is: the brackets must hold an IPv6 address, and only a ':' (or the end) may follow
+        // them. Otherwise the brackets may hold user information, and the address is hidden
+        // rather than shown as a local path.
+        var bracket = BracketedHostStart(value);
+        if (bracket >= 0 && value.Contains(':'))
         {
-            var close = remainder.IndexOf(']');
-            if (close < 0 || !IsHost(remainder.AsSpan(0, close + 1)) || (close + 1 < remainder.Length && remainder[close + 1] != ':'))
+            var close = value.IndexOf(']', bracket);
+            if (close < 0 || !IsHost(value.AsSpan(bracket, close + 1 - bracket)) || (close + 1 < value.Length && value[close + 1] != ':'))
             {
                 return HiddenUrl;
             }
         }
+
+        // scp-like "user@host:path", or a local path. User information can only come before
+        // the first '/' (or before a bracketed host), so a local path such as /srv/a@b/repo is
+        // left alone.
+        var slash = value.IndexOfAny(['/', '\\']);
+        var head = bracket >= 0 ? value[..bracket] : slash < 0 ? value : value[..slash];
+        var userEnd = head.LastIndexOf('@');
+        var remainder = userEnd >= 0 ? value[(userEnd + 1)..] : value;
 
         var hostEnd = ScpHostLength(remainder);
         if (hostEnd < 0 || (userEnd < 0 && hostEnd == 1 && char.IsAsciiLetter(remainder[0])))
@@ -258,6 +264,22 @@ internal sealed class GitContextReader : IGitContextReader
     {
         var separator = value.IndexOf("::", StringComparison.Ordinal);
         return separator > 0 && IsScheme(value[..separator]) ? separator : 0;
+    }
+
+    /// <summary>
+    /// Where git's <c>host_end</c> (connect.c) finds a bracketed host in an address with no
+    /// scheme: index 0 when the address starts with '[', otherwise the '[' of the first "@[",
+    /// or -1 when there is neither.
+    /// </summary>
+    private static int BracketedHostStart(string value)
+    {
+        if (value.StartsWith('['))
+        {
+            return 0;
+        }
+
+        var at = value.IndexOf("@[", StringComparison.Ordinal);
+        return at < 0 ? -1 : at + 1;
     }
 
     /// <summary>

@@ -312,6 +312,65 @@ public sealed class GitContextReaderTests : IDisposable
         Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Git finds a bracketed host the way connect.c's <c>host_end</c> does: at the start of the
+    /// address, or after the first <c>@[</c>. An '@' inside the brackets is part of the host, so
+    /// <c>[a@git:SECRET]/x:r</c> goes over SSH as <c>a@git:SECRET</c> (git 2.56.1, checked with a
+    /// GIT_SSH_COMMAND stub). Kane's and Bishop's re-reviews of #218 at 5e1d37a found each of
+    /// these shown with the '[' and the user part cut off.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[a@git:SECRET]/x:r", "(hidden)")]
+    [InlineData("[a@git:SECRET]:r", "(hidden)")]
+    [InlineData("git@[a@git:SECRET]/x:r", "(hidden)")]
+    [InlineData("[a:b@git:SECRET]/x:r", "(hidden)")]
+    [InlineData("[a@b@git:SECRET]/x:r", "(hidden)")]
+    [InlineData("[fe80::1%en0@git:SECRET]/x:r", "(hidden)")]
+    [InlineData("x::[a@git:SECRET]/y:r", "x::(hidden)")]
+    [InlineData("[u@h:SECRET]/o/r.git", "(hidden)")]
+    [InlineData("a@[git@h:SECRET]/y:r", "(hidden)")]
+    public void AnAtSignInsideTheBracketsDoesNotSkipTheBracketCheck(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The brackets of an scp-like host must hold an IPv6 address even when nothing follows them,
+    /// so the "only ':' may follow" rule cannot hide these on its own. Kane's re-review of #218 at
+    /// 5e1d37a found both shown with the IPv6 check removed.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[git:SECRET]", "(hidden)")]
+    [InlineData("git@[u:SECRET]", "(hidden)")]
+    public void BracketsWithNothingAfterThemMustHoldAnIpv6Address(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A bracketed host with no ']' is not a host: git sends <c>[a@git</c> to SSH as the host for
+    /// the first row. It is hidden, and reading it does not throw.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[a@git:SECRET/x:r", "(hidden)")]
+    [InlineData("git@[a@git:SECRET", "(hidden)")]
+    public void ABracketedHostWithoutItsClosingBracketIsHidden(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
     [Theory]
     [Trait("Security", "SEC-13")]
     [InlineData("user@:path", "(hidden)")]
@@ -334,6 +393,9 @@ public sealed class GitContextReaderTests : IDisposable
     [InlineData("ssh://git@[::1]:22/o/r.git", "ssh://[::1]:22/o/r.git")]
     [InlineData("git@[fe80::1]:o/r.git", "[fe80::1]:o/r.git")]
     [InlineData("[::1]:o/r.git", "[::1]:o/r.git")]
+    [InlineData("[fe80::1%en0]:o/r.git", "[fe80::1%en0]:o/r.git")]
+    [InlineData("git@[::1]:o@x/r.git", "[::1]:o@x/r.git")]
+    [InlineData("ssh://[::1]:22/o/r.git", "ssh://[::1]:22/o/r.git")]
     [InlineData("[draft]/r.git", "[draft]/r.git")]
     [InlineData("https://u:pw@[::ffff:192.0.2.1]:443/r", "https://[::ffff:192.0.2.1]:443/r")]
     [InlineData("https://u:pw@[fe80::1%25en0]/r", "https://[fe80::1%25en0]/r")]
