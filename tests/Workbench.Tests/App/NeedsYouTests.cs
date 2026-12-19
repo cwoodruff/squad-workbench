@@ -340,7 +340,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
     {
         using var rig = new Rig();
         var (id, request, _) = rig.Ask("dotnet test");
-        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou);
+        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou, Workbench.Tests.App.Sessions.InfoTabs.For(rig.Ui));
 
         var onPage = Assert.IsType<ApprovalCardViewModel>(Assert.Single(rig.Page.Entries));
         var inline = Assert.Single(detail.Approvals);
@@ -365,7 +365,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
         using var rig = new Rig();
         var (first, _, _) = rig.Ask("one");
         var (second, _, _) = rig.Ask("two");
-        using var detail = new SessionDetailViewModel(second, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou);
+        using var detail = new SessionDetailViewModel(second, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou, Workbench.Tests.App.Sessions.InfoTabs.For(rig.Ui));
 
         Assert.Equal(2, rig.Page.Entries.Count);
         Assert.Equal("two", Assert.Single(detail.Approvals).CommandText);
@@ -377,7 +377,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
     {
         using var rig = new Rig();
         var (id, _, _) = rig.Ask("make install");
-        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou);
+        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou, Workbench.Tests.App.Sessions.InfoTabs.For(rig.Ui));
         var window = Show(new SessionDetailView { DataContext = detail });
         try
         {
@@ -683,7 +683,7 @@ public sealed class NeedsYouTests(HeadlessSetup headless)
         using var rig = new Rig();
         var (id, _, _) = rig.Ask(string.Join(' ', Enumerable.Range(0, 800).Select(i => "argument" + i)));
         rig.Ask("second approval", existing: id);
-        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou);
+        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou, Workbench.Tests.App.Sessions.InfoTabs.For(rig.Ui));
         var window = new Window { Width = 700, Height = 600, Content = new SessionDetailView { DataContext = detail } };
         window.Show();
         Dispatcher.UIThread.RunJobs();

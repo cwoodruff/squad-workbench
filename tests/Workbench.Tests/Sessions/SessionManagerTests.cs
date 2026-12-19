@@ -73,6 +73,23 @@ public sealed class SessionManagerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "WB-059")]
+    public async Task TheSessionInfoNamesItsJournalFileAndTheDefaultModel()
+    {
+        PlayThrough();
+        var manager = Create("plain-completion");
+
+        var info = await manager.StartAsync(Request(), TestContext.Current.CancellationToken);
+        await manager.WaitForEndAsync(info.Id, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(info.JournalPath);
+        Assert.True(File.Exists(info.JournalPath), "the journal path does not name the session's journal file");
+        Assert.Equal(_root.Journal.Read(info.Id).Header.SessionId, info.Id);
+        Assert.Equal(Path.Combine(_root.Journal.Directory, Path.GetFileName(info.JournalPath)), info.JournalPath);
+        Assert.Null(info.Model);
+    }
+
+    [Fact]
     public async Task AFailingSessionEndsFailed()
     {
         PlayThrough();
