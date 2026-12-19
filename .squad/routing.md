@@ -22,7 +22,7 @@ How to decide who handles what.
 | Change | Reviewer(s) |
 |--------|-------------|
 | Any code or test change | Kane (correctness/tests), plus Ripley for cross-component or architectural changes |
-| Engine or UI code touching tool-call approval, process spawning, credentials, environment or CI secrets | Bishop (blocking) |
+| Engine or UI code touching tool-call approval, process spawning, file access (reading repository-controlled paths), credentials, environment or CI secrets | Bishop (blocking) |
 | CI workflows, packaging, dependency changes | Bishop (supply chain) and Ripley |
 | Tests written by Kane | Ripley (a reviewer is never the author) |
 | User-facing UI and text | Rai (background RAI check) |
