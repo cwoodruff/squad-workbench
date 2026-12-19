@@ -1,0 +1,419 @@
+#!/usr/bin/env bash
+# Regression tests for scripts/spec-check.sh (#209).
+#
+# Each test builds a small fake repository under $TMPDIR (a spec with a
+# section 3.3 table and Part 4 blocks, two ADRs) with a copy of the script, and
+# a fake `gh` that prints a canned issue list. The issue bodies below are
+# written by hand from the section 1.7 and 1.8 rules, not produced by the
+# script, so the rebuild is checked against an independent copy. Nothing
+# touches GitHub or this repository.
+#
+# Usage: scripts/tests/spec-check.test.sh
+#        SPEC_CHECK_SCRIPT=/path/to/spec-check.sh scripts/tests/spec-check.test.sh
+
+set -uo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+SCRIPT=${SPEC_CHECK_SCRIPT:-$HERE/../spec-check.sh}
+[ -f "$SCRIPT" ] || { echo "script not found: $SCRIPT" >&2; exit 2; }
+
+S=$(mktemp -d "${TMPDIR:-/tmp}/spec-check-test.XXXXXX") || exit 2
+S=$(cd "$S" && pwd -P)
+trap 'rm -rf "$S"' EXIT
+
+PASS=0
+FAIL=0
+FAILED=()
+T=""
+OUT=""
+RC=0
+RS=$(printf '\036')
+
+# --- fixture -----------------------------------------------------------------
+
+write_spec() {
+  cat > "$T/docs/spec/squad-workbench-spec.md" <<'EOF'
+# Test spec
+
+## 1.7 Step 5: create issues
+
+Rules live in the real spec.
+
+## 3.3 Issue counts
+
+| Milestone | Release | Issues | Human-owned | Conditional |
+|---|---|---|---|---|
+| M0 First | v0.1.0 | 2 | 1 | 0 |
+| M1 Second | v0.1.0 | 1 | 0 | 1 |
+| Total | | 3 | 1 | 1 |
+
+Prose with a link to [the counts](#33-issue-counts).
+
+---
+
+# Part 4. Backlog
+
+## Milestone M0 First
+
+### [WB-001] Write the first thing
+
+- Milestone: M0 First
+- Labels: `type:docs`, `priority:p0`, `release:v0.1.0`
+- Owner role: lead
+- Depends on: none
+- Spec refs: 2.4
+
+**Context**
+
+The first thing.
+
+```text
+### [WB-999] not a block, inside a fence
+```
+
+**Tasks**
+
+- [ ] Do it
+
+**Acceptance criteria**
+
+- [ ] It is done
+
+### [WB-002] Product Owner: approve the first thing
+
+- Milestone: M0 First
+- Labels: `type:chore`, `priority:p1`, `release:v0.1.0`, `human`
+- Owner role: human
+- Depends on: WB-001
+- Spec refs: 2.4
+
+**Context**
+
+Approve it.
+
+**Acceptance criteria**
+
+- [ ] Approved
+
+## Milestone M1 Second
+
+### [WB-003b] A suffixed follow-up
+
+- Milestone: M1 Second
+- Issue: #40 (the suffixed ID does not follow WB-N = #N)
+- Labels: `type:feature`, `priority:p0`, `release:v0.1.0`, `conditional`
+- Owner role: core
+- Reviewer: Bishop (security)
+- Depends on: WB-001, WB-002
+- Related: WB-002
+- Blocks: WB-001 must not merge before this issue
+- Spec refs: 2.13, ADR-0001
+
+**Context**
+
+Follow-up.
+
+**Acceptance criteria**
+
+- [ ] Followed up
+
+---
+
+# Part 5. Appendices
+EOF
+}
+
+write_adrs() {
+  cat > "$T/docs/adr/0001-first.md" <<'EOF'
+# ADR-0001: First
+
+See [section 3.3](../spec/squad-workbench-spec.md#33-issue-counts), [WB-003b](../spec/squad-workbench-spec.md#wb-003b-a-suffixed-follow-up),
+[the second record](0002-second.md#decision), [it on GitHub](https://github.com/acme/widget/blob/main/docs/adr/0002-second.md#decision-1)
+and [an outside page](https://example.com/x#y). `[not a link](#nowhere)`
+
+## Decision
+
+Text.
+EOF
+  cat > "$T/docs/adr/0002-second.md" <<'EOF'
+# ADR-0002: Second
+
+## Decision
+
+## Decision
+
+<a id="custom-anchor"></a>
+Back to [the first](0001-first.md#decision) and [here](#custom-anchor).
+EOF
+}
+
+body1() {
+  cat <<'EOF'
+**Context**
+
+The first thing.
+
+```text
+### [WB-999] not a block, inside a fence
+```
+
+**Tasks**
+
+- [ ] Do it
+
+**Acceptance criteria**
+
+- [ ] It is done
+
+---
+Specification: docs/spec/squad-workbench-spec.md, issue WB-001
+Spec references: 2.4
+Owner role: lead
+Depends on: none
+Definition of done: specification section 2.19
+EOF
+}
+
+body2() {
+  cat <<'EOF'
+**Context**
+
+Approve it.
+
+**Acceptance criteria**
+
+- [ ] Approved
+
+---
+Specification: docs/spec/squad-workbench-spec.md, issue WB-002
+Spec references: 2.4
+Owner role: human
+Depends on: #1 (WB-001)
+Definition of done: specification section 2.19
+EOF
+}
+
+body40() {
+  cat <<'EOF'
+**Context**
+
+Follow-up.
+
+**Acceptance criteria**
+
+- [ ] Followed up
+
+---
+Specification: docs/spec/squad-workbench-spec.md, issue WB-003b
+Spec references: 2.13, ADR-0001
+Owner role: core
+Reviewer: Bishop (security)
+Depends on: #1 (WB-001), #2 (WB-002)
+Related: #2 (WB-002)
+Blocks: #1 (WB-001) must not merge before this issue
+Definition of done: specification section 2.19
+EOF
+}
+
+# One record of the stream the script asks gh to print (its --jq output).
+record() { # number state milestone labels title
+  printf '%sISSUE\t%s\t%s\t%s\t%s\t%s\n' "$RS" "$1" "$2" "$3" "$4" "$5"
+}
+
+write_issues() {
+  {
+    record 1 CLOSED "M0 First" "squad,type:docs,priority:p0,release:v0.1.0,squad:ripley" "[WB-001] Write the first thing"
+    body1
+    record 2 OPEN "M0 First" "squad,type:chore,priority:p1,release:v0.1.0,human" "[WB-002] Product Owner: approve the first thing"
+    body2
+    record 40 OPEN "M1 Second" "squad,type:feature,priority:p0,release:v0.1.0,conditional,squad:parker,go:yes" "[WB-003b] A suffixed follow-up"
+    body40
+  } > "$T/issues.out"
+}
+
+write_fake_gh() {
+  cat > "$T/fake-gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$FAKE_DIR/gh.args"
+if [ -n "${FAKE_GH_FAIL:-}" ]; then echo "HTTP 401: Bad credentials" >&2; exit 1; fi
+cat "$FAKE_DIR/issues.out"
+EOF
+  chmod +x "$T/fake-gh"
+}
+
+setup() {
+  T="$S/$1"
+  mkdir -p "$T/scripts" "$T/docs/spec" "$T/docs/adr"
+  cp "$SCRIPT" "$T/scripts/spec-check.sh"
+  git -C "$T" init -q
+  git -C "$T" remote add origin https://github.com/acme/widget.git
+  write_spec; write_adrs; write_issues; write_fake_gh
+}
+
+run() {
+  OUT=$(cd "$T" && FAKE_DIR="$T" SPEC_CHECK_GH="$T/fake-gh" bash scripts/spec-check.sh "$@" 2>&1)
+  RC=$?
+}
+
+# Replace text in a fixture file: file, old, new (literal, first match per line).
+edit() {
+  awk -v o="$2" -v n="$3" '{ i = index($0, o); if (i) $0 = substr($0, 1, i - 1) n substr($0, i + length(o)); print }' "$T/$1" > "$T/$1.tmp" && mv "$T/$1.tmp" "$T/$1"
+}
+
+# --- assertions ----------------------------------------------------------------
+
+check() { # name, condition result (0 = pass)
+  if [ "$2" -eq 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); FAILED+=("$1"); printf 'FAIL %s\n%s\n\n' "$1" "$OUT" | sed 's/^/  /'; fi
+}
+rc_is()     { [ "$RC" -eq "$2" ]; check "$1: exit $2 (got $RC)" $?; }
+has()       { printf '%s' "$OUT" | grep -qF -- "$2"; check "$1: output has '$2'" $?; }
+lacks()     { ! printf '%s' "$OUT" | grep -qF -- "$2"; check "$1: output lacks '$2'" $?; }
+
+# --- tests ---------------------------------------------------------------------
+
+setup clean-offline
+run --offline
+rc_is clean-offline 0
+has clean-offline "0 broken"
+has clean-offline "[ok]      M0 First: 2 issues, 1 human, 0 conditional"
+has clean-offline "[ok]      Total: 3 issues, 1 human, 1 conditional"
+has clean-offline "[skipped]"
+lacks clean-offline "WB-999"
+
+setup clean-online
+run
+rc_is clean-online 0
+has clean-online "[ok]      M1 Second: 1 issues on GitHub, the same issue numbers as Part 4"
+has clean-online "[ok]      3 issues match their spec block"
+has clean-online "No drift found."
+
+setup ticked-checkbox
+edit issues.out "- [ ] Do it" "- [x] Do it"
+run
+rc_is ticked-checkbox 0
+
+setup crlf-and-trailing-newlines
+awk '{ printf "%s\r\n", $0 } END { printf "\r\n\r\n" }' "$T/issues.out" > "$T/x" && mv "$T/x" "$T/issues.out"
+run
+rc_is crlf-and-trailing-newlines 0
+
+setup repo-flag
+run --repo acme/widget
+rc_is repo-flag 0
+grep -q -- '--repo acme/widget' "$T/gh.args"; check "repo-flag: passed to gh" $?
+
+setup broken-anchor
+edit docs/adr/0001-first.md "0002-second.md#decision)" "0002-second.md#decisions)"
+run --offline
+rc_is broken-anchor 1
+has broken-anchor "docs/adr/0001-first.md:4: 0002-second.md#decisions (no heading with anchor #decisions in docs/adr/0002-second.md)"
+
+setup duplicate-heading-anchor
+edit docs/adr/0001-first.md "0002-second.md#decision-1)" "0002-second.md#decision-2)"
+run --offline
+rc_is duplicate-heading-anchor 1
+has duplicate-heading-anchor "#decision-2"
+
+setup missing-file
+edit docs/adr/0002-second.md "(0001-first.md#decision)" "(0003-third.md)"
+run --offline
+rc_is missing-file 1
+has missing-file "no such file: docs/adr/0003-third.md"
+
+setup stale-count
+edit docs/spec/squad-workbench-spec.md "| M0 First | v0.1.0 | 2 | 1 | 0 |" "| M0 First | v0.1.0 | 3 | 1 | 0 |"
+run --offline
+rc_is stale-count 1
+has stale-count "M0 First: section 3.3 says 3/1/0, Part 4 has 2/1/0"
+
+setup stale-total
+edit docs/spec/squad-workbench-spec.md "| Total | | 3 | 1 | 1 |" "| Total | | 3 | 2 | 1 |"
+run --offline
+rc_is stale-total 1
+has stale-total "Total: section 3.3 says 3/2/1, Part 4 has 3/1/1"
+
+setup milestone-line
+edit docs/spec/squad-workbench-spec.md "- Milestone: M1 Second" "- Milestone: M0 First"
+run --offline
+rc_is milestone-line 1
+has milestone-line 'WB-003b sits under "M1 Second" but its Milestone line says "M0 First"'
+
+setup suffix-without-issue-line
+edit docs/spec/squad-workbench-spec.md "- Issue: #40" "- Note: #40"
+run --offline
+rc_is suffix-without-issue-line 1
+has suffix-without-issue-line 'WB-003b has a suffix and no "Issue: #n" line'
+
+setup body-drift
+edit issues.out "- [ ] Approved" "- [ ] Approved by someone"
+run
+rc_is body-drift 1
+has body-drift "#2 (WB-002, open) body differs from the spec block"
+has body-drift "+- [ ] Approved by someone"
+run --no-diff
+lacks body-drift "+- [ ] Approved by someone"
+
+setup footer-not-relinked
+edit issues.out "Depends on: #1 (WB-001), #2 (WB-002)" "Depends on: WB-001, WB-002"
+run
+rc_is footer-not-relinked 1
+has footer-not-relinked "#40 (WB-003b, open) body differs"
+
+setup spec-changed-issue-not
+edit docs/spec/squad-workbench-spec.md "Follow-up." "Follow-up, rescoped."
+run
+rc_is spec-changed-issue-not 1
+has spec-changed-issue-not "-Follow-up, rescoped."
+
+setup issue-in-wrong-milestone
+edit issues.out "40	OPEN	M1 Second" "40	OPEN	M0 First"
+run
+rc_is issue-in-wrong-milestone 1
+has issue-in-wrong-milestone "M0 First: issues in this GitHub milestone with no Part 4 block here: #40 (WB-003b)"
+has issue-in-wrong-milestone "M1 Second: Part 4 blocks whose issue is not in this GitHub milestone: #40 (WB-003b)"
+has issue-in-wrong-milestone 'milestone is "M0 First", spec says "M1 Second"'
+
+setup extra-issue-in-milestone
+{ record 77 OPEN "M1 Second" "squad,type:chore" "Retro: something"; echo "Body."; } >> "$T/issues.out"
+run
+rc_is extra-issue-in-milestone 1
+has extra-issue-in-milestone "M1 Second: issues in this GitHub milestone with no Part 4 block here: #77"
+
+setup missing-issue
+awk '/^\036ISSUE\t40\t/ { skip = 1; next } /^\036ISSUE/ { skip = 0 } !skip' "$T/issues.out" > "$T/x" && mv "$T/x" "$T/issues.out"
+run
+rc_is missing-issue 1
+has missing-issue "#40 (WB-003b): no such issue on GitHub"
+
+setup title-drift
+edit issues.out "[WB-001] Write the first thing" "[WB-001] Write the first thing again"
+run
+rc_is title-drift 1
+has title-drift 'title is "[WB-001] Write the first thing again"'
+
+setup missing-label
+edit issues.out "squad,type:chore,priority:p1,release:v0.1.0,human" "squad,type:chore,priority:p1,release:v0.1.0"
+run
+rc_is missing-label 1
+has missing-label "missing labels: human"
+
+setup extra-type-label
+edit issues.out "squad,type:docs,priority:p0" "squad,type:docs,type:chore,priority:p0"
+run
+rc_is extra-type-label 1
+has extra-type-label "labels not in the spec block: type:chore"
+
+setup gh-fails
+FAKE_GH_FAIL=1 run
+rc_is gh-fails 2
+has gh-fails "gh issue list failed"
+
+setup bad-argument
+run --bogus
+rc_is bad-argument 2
+has bad-argument "unknown argument: --bogus"
+
+echo
+echo "spec-check tests: $PASS passed, $FAIL failed"
+if [ "$FAIL" -gt 0 ]; then printf '  - %s\n' "${FAILED[@]}"; exit 1; fi
+exit 0
