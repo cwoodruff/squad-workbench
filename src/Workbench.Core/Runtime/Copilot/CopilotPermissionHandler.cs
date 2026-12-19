@@ -103,6 +103,15 @@ internal sealed class CopilotPermissionHandler
             return PermissionDecision.Reject(RejectFeedback);
         }
 
+        // A side with a JSON null path or content is malformed too (spec 5.2: both are required on every
+        // side). The SDK accepts the nulls, so without this a null after content would drop every file
+        // edit from the card, and a null path would show a move or creation with no destination (spec 2.11).
+        if (request is PermissionRequestWrite { FileEdits: { } sides } && sides.Any(HasNullSideField))
+        {
+            PublishRefusal(request, kind, id, toolCallId, "Refused unseen: a file edit has a side with no path or no content");
+            return PermissionDecision.Reject(RejectFeedback);
+        }
+
         // The payload is shown whole before "Allow once" (spec 2.11). One longer than the ceiling is
         // refused unseen, as an over-long command is; the journal gets its source and length only.
         var payload = PayloadOf(request);
@@ -278,6 +287,11 @@ internal sealed class CopilotPermissionHandler
             ($"edit[{index}].after", edit?.After?.Path),
         });
 
+    /// <summary>True when a present side of the edit has a null path or a null content.</summary>
+    private static bool HasNullSideField(PermissionWriteFileEdit? edit) =>
+        edit is { Before: { Path: null } or { Content: null } }
+        || edit is { After: { Path: null } or { Content: null } };
+
     private static string RefusalForLength(PermissionRequest request)
     {
         var lengths = string.Join(", ", LimitedFields(request).Select(field => $"{field.Name}={field.Value?.Length ?? 0}"));
@@ -295,6 +309,7 @@ internal sealed class CopilotPermissionHandler
             RuntimeKind = Bound(request.Kind),
             Title = reason,
             CommandOrTarget = null,
+            RefusedUnseen = true,
             RequestedAt = _time.GetUtcNow(),
         };
 
@@ -387,8 +402,10 @@ internal sealed class CopilotPermissionHandler
     };
 
     /// <summary>
-    /// Every file edit of a <c>write</c> request, with what it does. An after side whose content is
-    /// missing is not "an empty file": the edit is left out, and with it the file edits as a payload.
+    /// Every file edit of a <c>write</c> request, with what it does. The handler refuses a side with a
+    /// null path or content before this runs; should one get here anyway, an after side with no content
+    /// is not "an empty file", and no file edit is returned (so no file-edits payload, and deny-only
+    /// unless another source is sent).
     /// </summary>
     private static IReadOnlyList<ApprovalFileEdit> FileEditsOf(PermissionRequest request)
     {

@@ -91,10 +91,11 @@ public sealed class PermissionPayloadTests
         return edit;
     }
 
-    private static PermissionRequest Mcp(string? argsJson, string? displayName = null)
+    private static PermissionRequest Mcp(string? argsJson, string? displayName = null, string? extraJson = null)
     {
         var json = "{\"kind\":\"mcp\",\"toolCallId\":\"c\",\"serverName\":\"files\",\"toolName\":\"put\",\"toolTitle\":\"Put a file\",\"readOnly\":true"
             + (displayName is null ? string.Empty : ",\"serverDisplayName\":" + JsonSerializer.Serialize(displayName))
+            + (extraJson is null ? string.Empty : "," + extraJson)
             + (argsJson is null ? string.Empty : ",\"args\":" + argsJson)
             + "}";
         return FromJson(json);
@@ -255,6 +256,69 @@ public sealed class PermissionPayloadTests
         Assert.Equal(ApprovalState.Denied, Assert.IsType<PermissionResolved>(outcome.Events[1]).Outcome);
     }
 
+    // Bishop R1 on #236: the SDK accepts an explicit JSON null for "content" or "path" on a side. Such an
+    // edit is malformed (spec 5.2) and is refused unseen like an edit with neither side, so no path is
+    // dropped from the card and no move without a destination can be allowed (spec 2.11).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Security", "SEC-02")]
+    [Trait("Category", Category)]
+    public async Task AFileEditWithANullContentOnItsAfterSideIsRefusedUnseen(bool withDiff)
+    {
+        // Bishop's probe: with a non-empty diff as the payload, the move into authorized_keys was allowed
+        // without being on the card or in the journal.
+        var request = Write(withDiff ? "+harmless" : string.Empty, "/work/x.txt");
+        request["fileEdits"] = new JsonArray(
+            Edit(Side("/work/x.txt", "1"), Side("/work/x.txt", "2")),
+            Edit(Side("/work/from.txt", "m"), new JsonObject { ["path"] = "/home/u/.ssh/authorized_keys", ["content"] = null }));
+
+        var outcome = await Handle(FromJson(request), ApprovalResolution.Allowed);
+
+        Assert.IsType<PermissionDecisionReject>(outcome.Decision);
+        Assert.Empty(outcome.Broker.Requests);
+        Assert.Equal("Refused unseen: a file edit has a side with no path or no content", outcome.Requested.Request!.Title);
+        Assert.True(outcome.Requested.Request.RefusedUnseen);
+        Assert.Equal(ApprovalState.Denied, Assert.IsType<PermissionResolved>(outcome.Events[1]).Outcome);
+    }
+
+    [Theory]
+    [InlineData("after")]
+    [InlineData("before")]
+    [Trait("Security", "SEC-02")]
+    [Trait("Category", Category)]
+    public async Task AFileEditWithANullPathIsRefusedUnseen(string side)
+    {
+        // A null after path was a move with an empty destination that could be allowed.
+        var nullPath = new JsonObject { ["path"] = null, ["content"] = "payload" };
+        var request = Write("+harmless", "/work/x.txt");
+        request["fileEdits"] = new JsonArray(side == "after"
+            ? Edit(Side("/work/from.txt", "m"), nullPath)
+            : Edit(nullPath, Side("/work/to.txt", "m")));
+
+        var outcome = await Handle(FromJson(request), ApprovalResolution.Allowed);
+
+        Assert.IsType<PermissionDecisionReject>(outcome.Decision);
+        Assert.Empty(outcome.Broker.Requests);
+        Assert.Equal("Refused unseen: a file edit has a side with no path or no content", outcome.Requested.Request!.Title);
+        Assert.Equal(ApprovalState.Denied, Assert.IsType<PermissionResolved>(outcome.Events[1]).Outcome);
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-02")]
+    [Trait("Category", Category)]
+    public async Task AFileEditWithANullContentOnItsBeforeSideIsRefusedUnseen()
+    {
+        var request = Write("+harmless", "/work/x.txt");
+        request["fileEdits"] = new JsonArray(Edit(new JsonObject { ["path"] = "/work/x.txt", ["content"] = null }, Side("/work/x.txt", "2")));
+
+        var outcome = await Handle(FromJson(request), ApprovalResolution.Allowed);
+
+        Assert.IsType<PermissionDecisionReject>(outcome.Decision);
+        Assert.Empty(outcome.Broker.Requests);
+        Assert.Equal("Refused unseen: a file edit has a side with no path or no content", outcome.Requested.Request!.Title);
+    }
+
     [Theory]
     [InlineData("diff")]
     [InlineData("newFileContents")]
@@ -381,6 +445,26 @@ public sealed class PermissionPayloadTests
 
         var noArgs = await Handle(Mcp(argsJson: null), ApprovalResolution.Allowed);
         Assert.IsType<PermissionDecisionReject>(noArgs.Decision);
+    }
+
+    // Kane K1 on #236: spec 2.11 and 5.2, the runtime's permission recommendation never decides.
+    [Fact]
+    [Trait("Security", "SEC-01")]
+    [Trait("Category", Category)]
+    public async Task ThePermissionRecommendationNeverDecides()
+    {
+        const string Recommend = "\"permissionRecommendation\":\"approve\"";
+        var parsed = (PermissionRequestMcp)Mcp("{}", extraJson: Recommend);
+        Assert.NotNull(parsed.PermissionRecommendation);
+
+        var denied = await Handle(Mcp("{}", extraJson: Recommend), ApprovalResolution.Denied);
+        Assert.IsType<PermissionDecisionReject>(denied.Decision);
+        Assert.Equal(ApprovalState.Denied, Assert.IsType<PermissionResolved>(denied.Events[1]).Outcome);
+
+        var noArgs = await Handle(Mcp(argsJson: null, extraJson: Recommend), ApprovalResolution.Allowed);
+        Assert.True(noArgs.Approval.IsDenyOnly);
+        Assert.IsType<PermissionDecisionReject>(noArgs.Decision);
+        Assert.Equal(ApprovalState.Cancelled, Assert.IsType<PermissionResolved>(noArgs.Events[1]).Outcome);
     }
 
     [Fact]

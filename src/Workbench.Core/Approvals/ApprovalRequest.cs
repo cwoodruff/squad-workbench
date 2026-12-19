@@ -74,6 +74,13 @@ public sealed record ApprovalRequest
     public string? ServerDisplayName { get; init; }
 
     /// <summary>
+    /// True when the adapter refused the request unseen (over-long field, payload over the ceiling,
+    /// malformed file edit): it was denied without a card, so no payload was shown and no button was
+    /// offered. The journal says so instead of "not sent by the runtime" (spec 2.9).
+    /// </summary>
+    public bool RefusedUnseen { get; init; }
+
+    /// <summary>
     /// True when the request can only be denied: a <c>write</c> or <c>mcp</c> request whose runtime sent
     /// no payload (spec 2.11). Worked out from the kind, so a request built without a payload fails closed.
     /// </summary>

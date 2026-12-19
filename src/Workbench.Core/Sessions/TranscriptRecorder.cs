@@ -477,7 +477,13 @@ internal sealed class TranscriptRecorder
 
         // The payload's source, whether it was sent and its length, never its text: file contents can
         // hold secrets the redactor cannot know about (spec 2.9).
-        if (request.Payload is { } payload)
+        // A refused-unseen request carries no payload whether or not the runtime sent one, and no card
+        // offered Deny: the title already gives the reason, so the entry says only that nothing was shown.
+        if (request.RefusedUnseen)
+        {
+            text.Append("\nPayload: not shown, the request was refused unseen");
+        }
+        else if (request.Payload is { } payload)
         {
             text.Append("\nPayload: ").Append(PayloadSourceName(payload.Source)).Append(", ")
                 .Append(payload.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters (not recorded)");
