@@ -22,12 +22,23 @@ How to decide who handles what.
 | Change | Reviewer(s) |
 |--------|-------------|
 | Any code or test change | Kane (correctness/tests), plus Ripley for cross-component or architectural changes |
-| Engine or UI code touching tool-call approval, process spawning, credentials, environment or CI secrets | Bishop (blocking) |
+| Engine or UI code touching tool-call approval, process spawning, file access (reading repository-controlled paths), credentials, environment or CI secrets | Bishop (blocking) |
 | CI workflows, packaging, dependency changes | Bishop (supply chain) and Ripley |
 | Tests written by Kane | Ripley (a reviewer is never the author) |
 | User-facing UI and text | Rai (background RAI check) |
 | Milestone exit | Kane (evidence) → Bishop (security) → Ripley (technical) → **Chris Woodruff sign-off** |
 | Publish / tag / release | **Chris Woodruff sign-off required before any step** |
+
+### Security-path self-check (reviewer protocol)
+
+A security path is any change labelled `area:security`, and any change, whatever its labels, that touches tool-call approvals, process spawning, file access, credentials, environment variables or CI secrets. The scope follows what the change touches, not its labels or which review-gate row above matched: a pull request labelled `area:core` and `area:squad` that adds file access (as #51 does) is a security path.
+
+Every reviewer of a pull request that touches a security path applies [docs/security/fail-closed-self-check.md](../docs/security/fail-closed-self-check.md) before approving:
+
+1. **Fail-closed branches are tested.** Every new `catch`, timeout, cancellation, `else`/`default` or early-return branch on a security path has a row in the pull request's self-check table naming a test that drives that branch and asserts the fail-closed outcome. A branch with no row, or a test that does not reach its branch, is a REJECT.
+2. **Guards fail first.** Every new guard has a fail-first record: with the guard removed, its test fails with an assertion rather than hanging. The reviewer repeats the removal for at least one guard and records the result. A test that hangs or passes with the guard removed is a REJECT.
+
+An `N/A` in the self-check that does not hold up is also a REJECT. The REJECT then follows the reviewer protocol's lockout rules as usual.
 
 ## Issue Routing
 

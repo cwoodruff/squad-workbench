@@ -14,6 +14,21 @@ public sealed record StartSessionRequest
 
     /// <summary>The agent to ask the runtime for, or null for the runtime's default.</summary>
     public string? Agent { get; init; }
+
+    /// <summary>
+    /// The model to ask the runtime for, or null for the runtime's default (#163). Set it only
+    /// when the runtime's <see cref="RuntimeCapabilities.ModelSelection"/> is true: otherwise
+    /// <see cref="ISessionManager.StartAsync"/> refuses the request before anything is started.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// Set to a name that fails the SEC-11 pattern (<see cref="RuntimeNames"/>). Such a name can
+    /// never reach a runtime.
+    /// </exception>
+    public string? Model
+    {
+        get;
+        init => field = RuntimeNames.EnsureValidOrNull(value, nameof(Model));
+    }
 }
 
 /// <summary>A read-only view of a session at one moment.</summary>
@@ -90,6 +105,10 @@ public interface ISessionManager : IAsyncDisposable
     /// can reach it.
     /// </summary>
     /// <exception cref="SessionLimitExceededException">The limit is reached. Nothing was started.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <see cref="StartSessionRequest.Model"/> is set and the runtime cannot select a model. Nothing
+    /// was started or listed.
+    /// </exception>
     /// <exception cref="RuntimeStartException">The runtime could not start the session. The session is listed as Failed.</exception>
     /// <exception cref="OperationCanceledException">The start was cancelled or the session was stopped while Starting.</exception>
     public Task<SessionInfo> StartAsync(StartSessionRequest request, CancellationToken ct);

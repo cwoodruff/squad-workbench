@@ -5,6 +5,7 @@ using Workbench.Core.Diagnostics;
 using Workbench.Core.Journal;
 using Workbench.Core.Processes;
 using Workbench.Core.Settings;
+using Workbench.Core.SquadContext;
 
 namespace Workbench.Core;
 
@@ -18,6 +19,13 @@ public static class WorkbenchCoreServiceCollectionExtensions
     /// internal types. The session manager is not part of it: it needs the runtime, which the host
     /// chooses.
     /// </summary>
+    /// <remarks>
+    /// The App consumes these Core services through their public interfaces only; the
+    /// implementations stay internal (#163): <see cref="IProjectDetector"/> (WB-023's detector,
+    /// stopping at the current user's home directory), <see cref="IUserDirectories"/> for the
+    /// current user, and <see cref="ISettingsStore"/> with
+    /// <c>IOptionsMonitor&lt;WorkbenchSettings&gt;</c>.
+    /// </remarks>
     public static IServiceCollection AddWorkbenchCore(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -28,6 +36,7 @@ public static class WorkbenchCoreServiceCollectionExtensions
             Directory = provider.GetRequiredService<IUserDirectories>().Logs,
         });
         services.AddWorkbenchJournal();
+        services.TryAddSingleton<IProjectDetector>(_ => new ProjectDetector());
 
         // The Squad CLI (WB-049): internal; WB-050 and the doctor consume ISquadCliRunner only.
         services.TryAddSingleton<ISquadCliLocator>(_ => new SquadCliLocator());
