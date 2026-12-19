@@ -413,6 +413,38 @@ public sealed class GitContextReaderTests : IDisposable
     }
 
     /// <summary>
+    /// Allow-list rule, first half: no second '[' after the first. This row has a single ']', so
+    /// only the second-'[' check hides it; without that check the address is shown whole, with the
+    /// text after the later '['.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[::1]:a@[git:SECRET", "(hidden)")]
+    public void ABracketedRemoteWithASecondOpeningBracketIsHidden(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Allow-list rule, second half: no second ']' after the first. These rows have a single '[',
+    /// so only the second-']' check hides them; without that check they are shown as written.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[::1]:o/x]", "(hidden)")]
+    [InlineData("https://[::1]/x]", "https://(hidden)")]
+    public void ABracketedRemoteWithASecondClosingBracketIsHidden(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Allow-list rule: the text between the brackets, before any '%', parses with
     /// <see cref="System.Net.IPAddress.TryParse(string, out System.Net.IPAddress?)"/> as an IPv6
     /// address. An IPv4 address, a name or user information is hidden.
