@@ -141,17 +141,24 @@ static async Task<int> ScenarioAsync(string[] args)
         : Usage();
 }
 
-// Two calls can run at once (the product runs --version and health together), so retry a busy file.
+// Two calls can run at once (the product runs --version and health together), so each append holds
+// the log exclusively. File.AppendAllTextAsync is not enough: on macOS and Linux .NET opens it with
+// a shared lock and no O_APPEND, so two writers can both seek to the same end and one line is lost
+// or overwritten. FileShare.None is flock(LOCK_EX | LOCK_NB) there and a sharing violation on
+// Windows, so the second writer gets an IOException on every OS and retries until the first is done.
+// The end of the file is found only after the lock is held (FileMode.Append seeks once it is open).
 static async Task AppendCallAsync(string path, string commandLine)
 {
+    var line = Encoding.UTF8.GetBytes(commandLine + "\n");
     for (var attempt = 1; ; attempt++)
     {
         try
         {
-            await File.AppendAllTextAsync(path, commandLine + "\n");
+            await using var log = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.None);
+            await log.WriteAsync(line);
             return;
         }
-        catch (IOException) when (attempt < 100)
+        catch (IOException) when (attempt < 500)
         {
             await Task.Delay(10);
         }
