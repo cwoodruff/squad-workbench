@@ -337,6 +337,63 @@ public sealed class SquadRosterReaderTests : IDisposable
         Assert.Equal(SquadRosterReader.MaxHintsPerMember, members[0].RoutingHints.Count);
     }
 
+    /// <summary>
+    /// Kane's advisory: one row over each cap is enough to refuse it, so a cap loosened by one is
+    /// caught. The over-cap tests above use inputs far over the cap and would miss that.
+    /// </summary>
+    [Theory]
+    [InlineData("specialists")]
+    [InlineData("hints")]
+    [InlineData("hints per member")]
+    [Trait("Security", "SEC-09")]
+    public async Task ABlockOneOverACapFallsBackToTeamMd(string cap)
+    {
+        var over = cap switch
+        {
+            "specialists" => Block(Specialists(SquadRosterReader.MaxMembers + 1), SquadRosterReader.MaxMembers + 1, string.Empty, 0),
+            "hints" => Block(Specialists(8), 8, HintRows(SquadRosterReader.MaxHints + 1, i => $"s{(i % 8) + 1}"), SquadRosterReader.MaxHints + 1),
+            "hints per member" => Block(Specialists(1), 1, HintRows(SquadRosterReader.MaxHintsPerMember + 1, _ => "s1"), SquadRosterReader.MaxHintsPerMember + 1),
+            _ => throw new ArgumentOutOfRangeException(nameof(cap), cap, "Unknown cap."),
+        };
+
+        await AssertBlockFallsBackWithinTimeBound(over);
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-09")]
+    public async Task ATeamMdOneOverTheMemberCapIsNoRoster()
+    {
+        _tree.WriteSquadFile("team.md", "# Squad Team\n\n## Members\n\n" + RosterTable(SquadRosterReader.MaxMembers + 1));
+
+        var roster = await ReadWithinTimeBound();
+
+        Assert.Equal(RosterSource.None, roster.Source);
+        Assert.Empty(roster.Members);
+        Assert.Equal(SquadWarningKind.Unreadable, Assert.Single(roster.Warnings).Kind);
+    }
+
+    /// <summary>
+    /// A block with no rows and no valid <c>specialists=</c> count is malformed. Only the count
+    /// check can catch it: with no rows, the row-count check would see 0 = 0. Were it read as
+    /// complete, it would be an empty roster, which does not fall back, so <c>team.md</c> would be
+    /// hidden with no warning.
+    /// </summary>
+    [Theory]
+    [InlineData("<!-- squad:capabilities schema=1 taskTypes=0 hints=0 -->")]
+    [InlineData("<!-- squad:capabilities schema=1 specialists=zero taskTypes=0 hints=0 -->")]
+    public async Task AnEmptyBlockWithoutANumericSpecialistCountFallsBackToTeamMd(string header) =>
+        await AssertBlockFallsBackWithinTimeBound(EmptyBlock(header));
+
+    /// <summary>
+    /// A block with no rows and no valid <c>hints=</c> count is malformed, for the same reason as
+    /// <see cref="AnEmptyBlockWithoutANumericSpecialistCountFallsBackToTeamMd"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("<!-- squad:capabilities schema=1 specialists=0 taskTypes=0 -->")]
+    [InlineData("<!-- squad:capabilities schema=1 specialists=0 taskTypes=0 hints=none -->")]
+    public async Task AnEmptyBlockWithoutANumericHintCountFallsBackToTeamMd(string header) =>
+        await AssertBlockFallsBackWithinTimeBound(EmptyBlock(header));
+
     /// <summary>A file with no block at all (a hand-written agent file) falls back without a warning.</summary>
     [Fact]
     public async Task AnAgentFileWithNoBlockFallsBackWithoutAWarning()
@@ -867,6 +924,19 @@ public sealed class SquadRosterReaderTests : IDisposable
     /// <summary>Specialist rows named <c>s1</c>, <c>s2</c>, and so on.</summary>
     private static string Specialists(int count) =>
         string.Concat(Enumerable.Range(1, count).Select(i => $"| s{i} | Role | edit | Focus |\n"));
+
+    /// <summary>Routing-hint rows with domains <c>d1</c>, <c>d2</c>, and so on, each routed to <paramref name="target"/>.</summary>
+    private static string HintRows(int count, Func<int, string> target) =>
+        string.Concat(Enumerable.Range(1, count).Select(i => $"| d{i} | {target(i)} |\n"));
+
+    /// <summary>The linked project's block, which has no rows (<c>specialists=0 taskTypes=0 hints=0</c>), with its capabilities comment replaced.</summary>
+    private static string EmptyBlock(string header)
+    {
+        const string Original = "<!-- squad:capabilities schema=1 specialists=0 taskTypes=0 hints=0 -->";
+        var text = Fixture("linked", "project", ".github", "agents", "squad.agent.md");
+        Assert.Contains(Original, text, StringComparison.Ordinal);
+        return text.Replace(Original, header, StringComparison.Ordinal);
+    }
 
     /// <summary>The complete fixture with its specialist and routing-hint rows and counts replaced.</summary>
     private static string Block(string specialistRows, int specialistCount, string hintRows, int hintCount)
