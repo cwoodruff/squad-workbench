@@ -301,8 +301,11 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
             {
                 state = FolderState.NotFullPath;
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception)
             {
+                // IO and permission errors, and anything unexpected (including a cancellation that is
+                // not this check's own), fail closed: the folder could not be read and Start stays
+                // disabled. An exception must never leave the screen stuck on "Checking the folder…".
                 state = FolderState.Unreadable;
             }
 
@@ -319,9 +322,22 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
         }
         finally
         {
+            // Never leave _detection pointing at a disposed source: the next folder change cancels it.
+            if (ReferenceEquals(_detection, check))
+            {
+                _detection = null;
+            }
+
             check.Dispose();
+            FinishedChecks++;
         }
     }
+
+    /// <summary>
+    /// How many folder checks have ended, by any path (a result shown, a stale result dropped, a
+    /// cancellation or a failure). Read on the UI thread; tests wait on it instead of sleeping.
+    /// </summary>
+    internal int FinishedChecks { get; private set; }
 
     private void SetState(FolderState state)
     {

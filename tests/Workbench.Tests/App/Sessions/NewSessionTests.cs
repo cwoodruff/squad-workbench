@@ -364,27 +364,86 @@ public sealed class NewSessionTests(HeadlessSetup headless) : IDisposable
         WaitForCheck(vm);
         Assert.Contains("Plain folder", vm.ProjectText, StringComparison.Ordinal);
 
-        // A late result for the older folder never replaces the newer one.
+        // A late result for the older folder never replaces the newer one. Wait until the older
+        // check has ended (not a fixed sleep), so the assertion always runs after the late result.
+        Assert.Equal(1, vm.FinishedChecks);
         older.Complete(ControlledProjectDetector.Squad(first));
-        Dispatcher.UIThread.RunJobs();
-        Thread.Sleep(20);
-        Dispatcher.UIThread.RunJobs();
+        PumpUntil(() => vm.FinishedChecks == 2);
         Assert.Contains("Plain folder", vm.ProjectText, StringComparison.Ordinal);
         Assert.Contains("automatic", vm.AgentText, StringComparison.Ordinal);
     });
 
     [Fact]
-    public Task ClosingTheScreenCancelsTheCheck() => headless.RunAsync(() =>
+    public Task ClosingTheScreenCancelsTheCheckAndALateResultLeavesItAlone() => headless.RunAsync(() =>
     {
         var detector = new ControlledProjectDetector();
         using var app = WithDetector(detector);
         var vm = Create(app);
-        vm.Folder = MakeFolder("closing");
+        vm.Prompt = "go";
+        vm.Folder = MakeFolder("closing", squad: true);
         PumpUntil(() => detector.Calls.Count == 1);
 
         vm.Dispose();
         Assert.True(detector.Calls.Single().Token.IsCancellationRequested);
-        Dispatcher.UIThread.RunJobs();
+
+        // The result arrives after the screen closed: the closed screen is not updated.
+        detector.Calls.Single().Complete(ControlledProjectDetector.Squad(vm.Folder));
+        PumpUntil(() => vm.FinishedChecks == 1);
+        Assert.Equal("Checking the folder…", vm.ProjectText);
+        Assert.True(vm.IsChecking);
+        Assert.False(vm.StartCommand.CanExecute(null));
+    });
+
+    public static TheoryData<string> UnexpectedDetectorErrors => ["invalid-operation", "foreign-cancellation"];
+
+    private static Exception UnexpectedDetectorError(string kind) => kind switch
+    {
+        "invalid-operation" => new InvalidOperationException("detector bug"),
+
+        // A cancellation that is not this check's own: its token was never cancelled.
+        "foreign-cancellation" => new OperationCanceledException(new CancellationToken(canceled: true)),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    [Theory]
+    [MemberData(nameof(UnexpectedDetectorErrors))]
+    public Task AnUnexpectedDetectorErrorEndsTheCheckAsUnreadableAndStartStaysDisabled(string kind) => headless.RunAsync(() =>
+    {
+        var detector = new ControlledProjectDetector();
+        using var app = WithDetector(detector);
+        using var vm = Create(app);
+        vm.Prompt = "go";
+        vm.Folder = MakeFolder("broken", squad: true);
+        PumpUntil(() => detector.Calls.Count == 1);
+
+        detector.Calls.Single().Fail(UnexpectedDetectorError(kind));
+        PumpUntil(() => vm.FinishedChecks == 1);
+        Assert.False(vm.IsChecking);
+        Assert.Equal("That folder could not be read.", vm.ProjectText);
+        Assert.False(vm.StartCommand.CanExecute(null));
+    });
+
+    [Theory]
+    [MemberData(nameof(UnexpectedDetectorErrors))]
+    public Task AFolderChangeAfterAnUnexpectedDetectorErrorStillWorks(string kind) => headless.RunAsync(() =>
+    {
+        var detector = new ControlledProjectDetector();
+        using var app = WithDetector(detector);
+        using var vm = Create(app);
+        vm.Prompt = "go";
+        vm.Folder = MakeFolder("broken", squad: true);
+        PumpUntil(() => detector.Calls.Count == 1);
+        detector.Calls.Single().Fail(UnexpectedDetectorError(kind));
+        PumpUntil(() => vm.FinishedChecks == 1);
+
+        var next = MakeFolder("next");
+        vm.Folder = next;
+        PumpUntil(() => detector.Calls.Count == 2);
+        Assert.True(vm.IsChecking);
+        detector.Calls[1].Complete(ControlledProjectDetector.Plain(next));
+        WaitForCheck(vm);
+        Assert.Contains("Plain folder", vm.ProjectText, StringComparison.Ordinal);
+        Assert.True(vm.StartCommand.CanExecute(null));
     });
 
     [Fact]
@@ -529,6 +588,55 @@ public sealed class NewSessionTests(HeadlessSetup headless) : IDisposable
 
         File.WriteAllText(store.FilePath, "[\"" + new string('a', RecentFoldersStore.MaxFileBytes) + "\"]");
         Assert.Empty(store.Load());
+    }
+
+    [Fact]
+    public void ARecentFoldersFileThatCannotBeReadIsAnEmptyList()
+    {
+        using var root = new SettingsTestRoot();
+        var store = new RecentFoldersStore(root.Directories);
+        store.Add("/work/a");
+        Assert.Equal(["/work/a"], store.Load());
+
+        // Held open with no sharing: the read fails with an IOException on every OS.
+        using (new FileStream(store.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Empty(store.Load());
+        }
+
+        Assert.Equal(["/work/a"], store.Load());
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // No permissions: the read fails with an UnauthorizedAccessException. A superuser can read
+        // the file anyway, so this half runs only where the denial actually happens.
+        File.SetUnixFileMode(store.FilePath, UnixFileMode.None);
+        try
+        {
+            if (ReadIsDenied(store.FilePath))
+            {
+                Assert.Empty(store.Load());
+            }
+        }
+        finally
+        {
+            File.SetUnixFileMode(store.FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    private static bool ReadIsDenied(string path)
+    {
+        try
+        {
+            File.ReadAllBytes(path);
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 }
 
