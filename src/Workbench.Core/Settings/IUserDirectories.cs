@@ -5,7 +5,7 @@ namespace Workbench.Core.Settings;
 /// derived from the user's profile only: no member takes or depends on a project path or the
 /// current directory (SEC-08, SEC-14). The directories may not exist yet.
 /// </summary>
-internal interface IUserDirectories
+public interface IUserDirectories
 {
     /// <summary>Holds <c>settings.json</c>.</summary>
     public string Settings { get; }

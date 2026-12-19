@@ -1,41 +1,71 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Workbench.App.Services;
+using Workbench.App.Threading;
 using Workbench.Core.Runtime;
 using Workbench.Core.Sessions;
+using Workbench.Core.SquadContext;
 
 namespace Workbench.App.ViewModels;
 
 /// <summary>
 /// The New session screen (spec 2.11, FR-01, FR-02, WB-032): choose a folder, write a prompt and
-/// start. The detected project kind and the agent that will be requested are shown before starting.
+/// start. The detected project kind and the agent and model that will be requested are shown before
+/// starting. The folder is checked by Core's <see cref="IProjectDetector"/> off the UI thread
+/// (#163); a newer folder cancels the check of an older one, and only the newest result is shown.
 /// </summary>
 internal sealed partial class NewSessionViewModel : ObservableObject, IDisposable
 {
     public const string AutomaticModelText = "Automatic (the runtime's default model)";
 
+    /// <summary>Shown next to the Model field when the runtime cannot choose a model.</summary>
+    public const string ModelNotSupportedText =
+        "This runtime cannot choose a model, so the session uses the runtime's default model.";
+
     private readonly ISessionManager _manager;
     private readonly INavigator _navigator;
     private readonly IFolderPicker _picker;
-    private readonly IProjectInspector _inspector;
+    private readonly IProjectDetector _detector;
     private readonly IRecentFolders _recent;
+    private readonly IUiDispatcher _ui;
     private readonly CancellationTokenSource _cancellation = new();
-    private ProjectSummary? _project;
+
+    /// <summary>The check in progress, or null. Owned by the check: it disposes it when done.</summary>
+    private CancellationTokenSource? _detection;
+
+    private FolderState _state = FolderState.None;
+    private ProjectDetection? _detected;
 
     public NewSessionViewModel(
         ISessionManager manager,
         INavigator navigator,
         IFolderPicker picker,
-        IProjectInspector inspector,
-        IRecentFolders recent)
+        IProjectDetector detector,
+        IRecentFolders recent,
+        IUiDispatcher ui,
+        RuntimeCapabilities capabilities)
     {
+        ArgumentNullException.ThrowIfNull(capabilities);
         _manager = manager;
         _navigator = navigator;
         _picker = picker;
-        _inspector = inspector;
+        _detector = detector;
         _recent = recent;
+        _ui = ui;
+        UiThread.Assert(_ui);
+        CanChooseModel = capabilities.ModelSelection;
         RecentFolders = _recent.Load();
         Describe();
+    }
+
+    private enum FolderState
+    {
+        None,
+        Checking,
+        Found,
+        Missing,
+        NotFullPath,
+        Unreadable,
     }
 
     public string Title { get; } = "New session";
@@ -59,6 +89,22 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     public partial string Agent { get; set; } = "";
 
+    /// <summary>
+    /// The model to ask for. Empty means automatic. Used only when <see cref="CanChooseModel"/> is
+    /// true: the session manager refuses a model the runtime cannot choose.
+    /// </summary>
+    [ObservableProperty]
+    public partial string Model { get; set; } = "";
+
+    /// <summary>
+    /// Whether the runtime can choose a model (<see cref="RuntimeCapabilities.ModelSelection"/>).
+    /// When false the Model field is read-only and <see cref="ModelText"/> says why.
+    /// </summary>
+    public bool CanChooseModel { get; }
+
+    /// <summary>The Model field is read-only when the runtime cannot choose a model.</summary>
+    public bool IsModelReadOnly => !CanChooseModel;
+
     /// <summary>A recent folder picked from the list; choosing one fills <see cref="Folder"/>.</summary>
     [ObservableProperty]
     public partial string? SelectedRecentFolder { get; set; }
@@ -71,8 +117,18 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     public partial string AgentText { get; private set; } = "";
 
-    /// <summary>The model. Selecting a model is not supported yet, so this only says what happens.</summary>
-    public string ModelText { get; } = AutomaticModelText;
+    /// <summary>Which model the session will request, or why none can be chosen.</summary>
+    [ObservableProperty]
+    public partial string ModelText { get; private set; } = "";
+
+    /// <summary>What the project check ignored (for example a damaged project file), or null.</summary>
+    [ObservableProperty]
+    public partial string? WarningText { get; private set; }
+
+    /// <summary>True while the folder is being checked. Start waits for the check.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand))]
+    public partial bool IsChecking { get; private set; }
 
     /// <summary>Why the last start failed, or null.</summary>
     [ObservableProperty]
@@ -84,13 +140,17 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
 
     public void Dispose()
     {
+        // Cancels the check in progress too: its token is linked to this one.
+        _detection = null;
         _cancellation.Cancel();
         _cancellation.Dispose();
     }
 
     partial void OnFolderChanged(string value) => Describe();
 
-    partial void OnAgentChanged(string value) => Describe();
+    partial void OnAgentChanged(string value) => Render();
+
+    partial void OnModelChanged(string value) => Render();
 
     partial void OnSelectedRecentFolderChanged(string? value)
     {
@@ -114,20 +174,30 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
     private void Cancel() => _navigator.Show(AppPage.Sessions);
 
     private bool CanStart() =>
-        !IsStarting && _project is { Exists: true } && !string.IsNullOrWhiteSpace(Prompt);
+        !IsStarting && !IsChecking && _state == FolderState.Found && !string.IsNullOrWhiteSpace(Prompt);
 
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task StartAsync()
     {
         var folder = Folder.Trim();
-        var request = new StartSessionRequest
-        {
-            WorkingDirectory = folder,
-            Prompt = Prompt,
-            Agent = RequestedAgent(),
-        };
-
         ErrorText = null;
+        StartSessionRequest request;
+        try
+        {
+            request = new StartSessionRequest
+            {
+                WorkingDirectory = folder,
+                Prompt = Prompt,
+                Agent = RequestedAgent(),
+                Model = RequestedModel(),
+            };
+        }
+        catch (ArgumentException)
+        {
+            ErrorText = "That agent or model name cannot be used. Use letters, digits, dots, dashes and underscores only.";
+            return;
+        }
+
         IsStarting = true;
         try
         {
@@ -140,6 +210,10 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
             ErrorText = exception.Message;
         }
         catch (RuntimeStartException exception)
+        {
+            ErrorText = exception.Message;
+        }
+        catch (NotSupportedException exception)
         {
             ErrorText = exception.Message;
         }
@@ -159,31 +233,175 @@ internal sealed partial class NewSessionViewModel : ObservableObject, IDisposabl
     private string? RequestedAgent()
     {
         var explicitAgent = Agent.Trim();
-        return explicitAgent.Length > 0 ? explicitAgent : _project?.RequestedAgent;
+        return explicitAgent.Length > 0 ? explicitAgent : _detected?.Selection.Agent;
     }
 
+    /// <summary>The model to request: never one the runtime cannot choose.</summary>
+    private string? RequestedModel()
+    {
+        if (!CanChooseModel)
+        {
+            return null;
+        }
+
+        var explicitModel = Model.Trim();
+        return explicitModel.Length > 0 ? explicitModel : _detected?.Selection.Model;
+    }
+
+    /// <summary>Starts checking the current folder, cancelling any older check.</summary>
     private void Describe()
     {
-        var folder = Folder.Trim();
-        _project = folder.Length == 0 ? null : _inspector.Inspect(folder);
+        UiThread.Assert(_ui);
+        _detection?.Cancel();
+        _detection = null;
+        _detected = null;
 
-        ProjectText = _project switch
+        var folder = Folder.Trim();
+        if (folder.Length == 0)
         {
-            null => "Choose a folder to see what kind of project it is.",
-            { Exists: false } => "That folder does not exist.",
-            { IsSquadProject: true } => "Squad project: this folder has a Squad team.",
-            { IsGitRepository: true } => "Plain git project: no Squad team found.",
+            SetState(FolderState.None);
+            return;
+        }
+
+        if (!Path.IsPathFullyQualified(folder))
+        {
+            // The detector refuses a relative folder: it would resolve against the current directory (SEC-14).
+            SetState(FolderState.NotFullPath);
+            return;
+        }
+
+        var check = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
+        _detection = check;
+        SetState(FolderState.Checking);
+        _ = DetectAsync(folder, check);
+    }
+
+    private async Task DetectAsync(string folder, CancellationTokenSource check)
+    {
+        try
+        {
+            var token = check.Token;
+            ProjectDetection? detection = null;
+            var state = FolderState.Found;
+            try
+            {
+                // The detector walks the file system; keep that off the UI thread.
+                detection = await Task.Run(() => _detector.DetectAsync(new ProjectDetectionRequest(folder), token), token)
+                    .ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                state = FolderState.Missing;
+            }
+            catch (ArgumentException)
+            {
+                state = FolderState.NotFullPath;
+            }
+            catch (Exception)
+            {
+                // IO and permission errors, and anything unexpected (including a cancellation that is
+                // not this check's own), fail closed: the folder could not be read and Start stays
+                // disabled. An exception must never leave the screen stuck on "Checking the folder…".
+                state = FolderState.Unreadable;
+            }
+
+            // Back on the UI thread. A newer folder (or closing the screen) replaced this check.
+            UiThread.Assert(_ui);
+            if (!ReferenceEquals(_detection, check))
+            {
+                return;
+            }
+
+            _detection = null;
+            _detected = detection;
+            SetState(state);
+        }
+        finally
+        {
+            // Never leave _detection pointing at a disposed source: the next folder change cancels it.
+            if (ReferenceEquals(_detection, check))
+            {
+                _detection = null;
+            }
+
+            check.Dispose();
+            FinishedChecks++;
+        }
+    }
+
+    /// <summary>
+    /// How many folder checks have ended, by any path (a result shown, a stale result dropped, a
+    /// cancellation or a failure). Read on the UI thread; tests wait on it instead of sleeping.
+    /// </summary>
+    internal int FinishedChecks { get; private set; }
+
+    private void SetState(FolderState state)
+    {
+        _state = state;
+        IsChecking = state == FolderState.Checking;
+        Render();
+    }
+
+    private void Render()
+    {
+        var project = _detected?.Project;
+        ProjectText = _state switch
+        {
+            FolderState.None => "Choose a folder to see what kind of project it is.",
+            FolderState.Checking => "Checking the folder…",
+            FolderState.Missing => "That folder does not exist.",
+            FolderState.NotFullPath => "Enter the folder's full path.",
+            FolderState.Unreadable => "That folder could not be read.",
+            _ when project is { Kind: ProjectKind.Squad } => "Squad project: this folder has a Squad team.",
+            _ when project is { RepositoryRoot: not null } => "Plain git project: no Squad team found.",
             _ => "Plain folder: no Squad team found.",
         };
 
-        var requested = RequestedAgent();
-        AgentText = requested is null
+        var selection = _detected?.Selection;
+        WarningText = selection is { Warnings.Count: > 0 }
+            ? string.Join(Environment.NewLine, selection.Warnings.Select(warning => warning.Message))
+            : null;
+
+        var explicitAgent = Agent.Trim().Length > 0;
+        var agent = RequestedAgent();
+        AgentText = agent is null
             ? "Agent: automatic (the runtime's default agent)."
-            : _project is { IsSquadProject: true } && Agent.Trim().Length == 0
-                ? $"Agent: the session will request the '{requested}' agent."
-                : $"Agent: the session will request '{requested}'.";
+            : explicitAgent
+                ? $"Agent: the session will request '{agent}'."
+                : selection?.AgentSource switch
+                {
+                    SelectionSource.SquadDetected => $"Agent: the session will request the '{agent}' agent.",
+                    SelectionSource.ProjectFile => $"Agent: the session will request '{agent}', set by the project's .squad-workbench.json.",
+                    _ => $"Agent: the session will request '{agent}'.",
+                };
+
+        ModelText = DescribeModel(selection);
 
         StartCommand.NotifyCanExecuteChanged();
+    }
+
+    private string DescribeModel(AgentSelection? selection)
+    {
+        if (!CanChooseModel)
+        {
+            return selection is { ModelSource: SelectionSource.ProjectFile }
+                ? ModelNotSupportedText + " The model set by the project's .squad-workbench.json is not used."
+                : ModelNotSupportedText;
+        }
+
+        var model = RequestedModel();
+        if (model is null)
+        {
+            return "Model: " + AutomaticModelText.ToLowerInvariant() + ".";
+        }
+
+        return Model.Trim().Length == 0 && selection is { ModelSource: SelectionSource.ProjectFile }
+            ? $"Model: the session will request '{model}', set by the project's .squad-workbench.json."
+            : $"Model: the session will request '{model}'.";
     }
 }
 
@@ -192,8 +410,10 @@ internal sealed class NewSessionViewModelFactory(
     ISessionManager manager,
     INavigator navigator,
     IFolderPicker picker,
-    IProjectInspector inspector,
-    IRecentFolders recent)
+    IProjectDetector detector,
+    IRecentFolders recent,
+    IUiDispatcher ui,
+    RuntimeCapabilities capabilities)
 {
-    public NewSessionViewModel Create() => new(manager, navigator, picker, inspector, recent);
+    public NewSessionViewModel Create() => new(manager, navigator, picker, detector, recent, ui, capabilities);
 }

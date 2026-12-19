@@ -11,7 +11,7 @@ namespace Workbench.Core.Settings;
 /// Instances are immutable. A new value is made with a <c>with</c> expression and saved through
 /// <see cref="ISettingsStore.SaveAsync"/>. A property missing from the file keeps its default.
 /// </remarks>
-internal sealed record WorkbenchSettings
+public sealed record WorkbenchSettings
 {
     /// <summary>The schema version this build reads and writes.</summary>
     public const int CurrentSchemaVersion = 1;

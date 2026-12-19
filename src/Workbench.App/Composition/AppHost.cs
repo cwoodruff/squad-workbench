@@ -10,6 +10,7 @@ using Workbench.App.ViewModels;
 using Workbench.Core;
 using Workbench.Core.Approvals;
 using Workbench.Core.Notifications;
+using Workbench.Core.Runtime;
 using Workbench.Core.Runtime.Copilot;
 using Workbench.Core.Sessions;
 
@@ -85,8 +86,13 @@ internal static class AppHost
         // Settings screen does not carry the setting yet, so approvals wait until answered.
         services.AddSingleton<IUiDispatcher, AvaloniaUiDispatcher>();
         services.AddSingleton<IApprovalBroker>(provider => new ApprovalBroker(provider.GetRequiredService<TimeProvider>(), static () => null));
+        // One runtime: the manager starts sessions on it, and screens read what it can do (#163:
+        // the New session Model field is editable only when it can choose a model).
+        services.AddSingleton<ISessionRuntime>(provider =>
+            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(provider => provider.GetRequiredService<ISessionRuntime>().Capabilities);
         services.AddSingleton<ISessionManager>(provider => SessionManagerFactory.Create(
-            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>()),
+            provider.GetRequiredService<ISessionRuntime>(),
             new SessionManagerSettings { ApprovalBroker = provider.GetRequiredService<IApprovalBroker>() }));
         services.AddSingleton(provider => new NeedsYouList(provider.GetRequiredService<ISessionManager>(), provider.GetRequiredService<IApprovalBroker>()));
         services.AddSingleton<NeedsYouFeed>();
@@ -114,8 +120,9 @@ internal static class AppHost
         services.AddSingleton<SessionDetailViewModelFactory>();
         services.AddSingleton<NewSessionViewModelFactory>();
         services.AddSingleton<IFolderPicker, AvaloniaFolderPicker>();
-        services.AddSingleton<IProjectInspector, FolderProjectInspector>();
-        services.AddSingleton<IRecentFolders>(_ => new JsonRecentFolders(JsonRecentFolders.DefaultPath()));
+        // The project detector comes from AddWorkbenchCore (#163); recent folders live under Core's
+        // per-user data directory.
+        services.AddSingleton<IRecentFolders, RecentFoldersStore>();
 
         // Screens: one line each.
         services.AddSingleton<MainWindowViewModel>();
