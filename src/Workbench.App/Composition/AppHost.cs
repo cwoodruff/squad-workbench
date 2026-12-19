@@ -10,6 +10,7 @@ using Workbench.App.ViewModels;
 using Workbench.Core;
 using Workbench.Core.Approvals;
 using Workbench.Core.Notifications;
+using Workbench.Core.Runtime;
 using Workbench.Core.Runtime.Copilot;
 using Workbench.Core.Sessions;
 
@@ -29,6 +30,9 @@ internal static class AppHost
 {
     /// <summary>The application name the host reports.</summary>
     internal const string ApplicationName = "Squad Workbench";
+
+    /// <summary>The display name of the runtime every session runs on (WB-059).</summary>
+    internal const string CopilotRuntimeName = "GitHub Copilot SDK";
 
     /// <summary>
     /// Builds the host. The builder starts empty: no configuration sources (no environment
@@ -85,9 +89,15 @@ internal static class AppHost
         // Settings screen does not carry the setting yet, so approvals wait until answered.
         services.AddSingleton<IUiDispatcher, AvaloniaUiDispatcher>();
         services.AddSingleton<IApprovalBroker>(provider => new ApprovalBroker(provider.GetRequiredService<TimeProvider>(), static () => null));
+        services.AddSingleton<ISessionRuntime>(provider =>
+            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ISessionManager>(provider => SessionManagerFactory.Create(
-            new CopilotSessionRuntime(provider.GetRequiredService<ILoggerFactory>(), provider.GetRequiredService<TimeProvider>()),
+            provider.GetRequiredService<ISessionRuntime>(),
             new SessionManagerSettings { ApprovalBroker = provider.GetRequiredService<IApprovalBroker>() }));
+
+        // WB-059: the Info tab names the runtime the manager runs on and shows its capabilities.
+        services.AddSingleton(provider =>
+            new SessionRuntimeDescription(CopilotRuntimeName, provider.GetRequiredService<ISessionRuntime>().Capabilities));
         services.AddSingleton(provider => new NeedsYouList(provider.GetRequiredService<ISessionManager>(), provider.GetRequiredService<IApprovalBroker>()));
         services.AddSingleton<NeedsYouFeed>();
         services.AddSingleton(static p => new NeedsYouNotifier(

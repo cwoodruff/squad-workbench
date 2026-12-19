@@ -130,7 +130,7 @@
         <TextBlock Text="{Binding SquadTabText}" TextWrapping="Wrap" />
       </TabItem>
       <TabItem Header="Info" x:Name="InfoTab">
-        <TextBlock Text="{Binding InfoTabText}" TextWrapping="Wrap" />
+        <views:InfoTabView x:Name="InfoTabContent" DataContext="{Binding Info}" />
       </TabItem>
     </TabControl>
   </Grid>

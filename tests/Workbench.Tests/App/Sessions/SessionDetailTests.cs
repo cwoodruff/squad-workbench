@@ -32,7 +32,7 @@ public sealed class SessionDetailTests(HeadlessSetup headless)
             Broker = new Workbench.Core.Approvals.ApprovalBroker();
             NeedsYouList = new NeedsYouList(Manager, Broker);
             NeedsYou = new Workbench.App.Approvals.NeedsYouFeed(NeedsYouList, Broker, Manager, Navigator, Ui);
-            View = new SessionDetailViewModel(id, Feed, Manager, Navigator, Ui, NeedsYou);
+            View = new SessionDetailViewModel(id, Feed, Manager, Navigator, Ui, NeedsYou, InfoTabs.For(Ui));
         }
 
         public SessionId Id { get; }
