@@ -154,11 +154,10 @@ internal sealed class GitContextReader : IGitContextReader
     /// Fails closed: a URL that cannot be read with confidence is shown as <see cref="HiddenUrl"/>
     /// (after its scheme or transport, when those parse), never as it was written. That covers a
     /// control character anywhere, an authority that is not a host and optional port once the user
-    /// information is gone (a bracketed host must be an IPv6 address, and a port must follow a ':'),
-    /// an scp-like host that is empty or not a host name (a bracketed host, found where git finds
-    /// it, at the start or after the first "@[", is checked wherever its ':' is and must hold an
-    /// IPv6 address), and a remote-helper address
-    /// that contains white space (for example <c>ext::</c>, whose address is a command line).
+    /// information is gone (a port must be digits after a ':'), an scp-like host that is empty or
+    /// not a host name, a remote-helper address that contains white space (for example
+    /// <c>ext::</c>, whose address is a command line), and any address that contains a '[' and is
+    /// not one of the two bracketed IPv6 shapes <see cref="SanitizeBracketedAddress"/> allows.
     /// </remarks>
     internal static string SanitizeRemoteUrl(string url)
     {
@@ -183,11 +182,11 @@ internal sealed class GitContextReader : IGitContextReader
         var address = value[helpers..];
         var result = helpers > 0 && address.Any(char.IsWhiteSpace)
             ? HiddenUrl
-            : SanitizeAddress(address);
+            : address.Contains('[') ? SanitizeBracketedAddress(address) : SanitizeAddress(address);
         return Cut(string.Concat(value.AsSpan(0, helpers), result), MaxUrlLength);
     }
 
-    /// <summary>Sanitizes a URL, scp-like address or local path that has no remote-helper prefix.</summary>
+    /// <summary>Sanitizes a URL, scp-like address or local path that has no remote-helper prefix and no '['.</summary>
     private static string SanitizeAddress(string value)
     {
         var scheme = value.IndexOf("://", StringComparison.Ordinal);
@@ -219,29 +218,10 @@ internal sealed class GitContextReader : IGitContextReader
             return string.Concat(value.AsSpan(0, scheme + 3), authority, path);
         }
 
-        // Git reads an address as scp-like once a ':' comes before the first '/', and a ':' or '@'
-        // inside brackets counts: [git:SECRET]/x:r and [a@git:SECRET]/x:r both go over SSH to
-        // host "git:SECRET". Git finds a bracketed host the way connect.c's host_end does: at the
-        // start of the address, or else after the first "@[" anywhere in it. So the bracket is
-        // located that way, before any user information is removed, and checked wherever its
-        // ':' is: the brackets must hold an IPv6 address, and only a ':' (or the end) may follow
-        // them. Otherwise the brackets may hold user information, and the address is hidden
-        // rather than shown as a local path.
-        var bracket = BracketedHostStart(value);
-        if (bracket >= 0 && value.Contains(':'))
-        {
-            var close = value.IndexOf(']', bracket);
-            if (close < 0 || !IsHost(value.AsSpan(bracket, close + 1 - bracket)) || (close + 1 < value.Length && value[close + 1] != ':'))
-            {
-                return HiddenUrl;
-            }
-        }
-
         // scp-like "user@host:path", or a local path. User information can only come before
-        // the first '/' (or before a bracketed host), so a local path such as /srv/a@b/repo is
-        // left alone.
+        // the first '/', so a local path such as /srv/a@b/repo is left alone.
         var slash = value.IndexOfAny(['/', '\\']);
-        var head = bracket >= 0 ? value[..bracket] : slash < 0 ? value : value[..slash];
+        var head = slash < 0 ? value : value[..slash];
         var userEnd = head.LastIndexOf('@');
         var remainder = userEnd >= 0 ? value[(userEnd + 1)..] : value;
 
@@ -256,6 +236,118 @@ internal sealed class GitContextReader : IGitContextReader
     }
 
     /// <summary>
+    /// Sanitizes an address (no remote-helper prefix) that contains a '[', by allow-list rather
+    /// than by parsing: it is shown only when the whole address is one of these two shapes, and
+    /// hidden otherwise (after its scheme, for a URL).
+    /// <list type="bullet">
+    /// <item><description>URL: <c>scheme://[user@][IPv6(%zone)][:port]/path</c>, shown without
+    /// the user, query and fragment.</description></item>
+    /// <item><description>scp-like: <c>[user@][IPv6(%zone)]:path</c>, shown without the user.</description></item>
+    /// </list>
+    /// In both, the address holds exactly one '[' and one ']', the brackets hold an IPv6 address
+    /// with an optional zone of unreserved characters (<see cref="IsIpv6Literal"/>), the user part
+    /// is empty or ends in its only '@' and has no ':', '[', ']', '/', '\', '?', '#' or white
+    /// space, a port is one or more digits, and nothing else may come between the ']' and the path.
+    /// A local path that contains a '[' (<c>[draft]/r.git</c>) is shown as written only when it
+    /// has no ':' and no '@'.
+    /// </summary>
+    /// <remarks>
+    /// Git finds a bracketed host in more places than this (after the first <c>@[</c>, else at the
+    /// start; an '@' or ':' inside the brackets is part of the host), and five revisions of a parser
+    /// that tried to match it each let user information through somewhere. An allow-list fails
+    /// closed instead: an odd but harmless remote may be hidden, but no shape that was not listed
+    /// is ever shown.
+    /// </remarks>
+    private static string SanitizeBracketedAddress(string value)
+    {
+        var scheme = value.IndexOf("://", StringComparison.Ordinal);
+        var isUrl = scheme > 0 && IsScheme(value.AsSpan(0, scheme));
+        var start = isUrl ? scheme + 3 : 0;
+        var open = value.IndexOf('[');
+        var close = value.IndexOf(']');
+        var allowed = open >= start
+            && close > open
+            && value.IndexOf('[', open + 1) < 0
+            && value.IndexOf(']', close + 1) < 0
+            && IsUserPart(value.AsSpan(start, open - start))
+            && IsIpv6Literal(value.AsSpan(open + 1, close - open - 1));
+
+        if (isUrl)
+        {
+            var port = allowed ? PortLength(value.AsSpan(close + 1)) : -1;
+            var pathStart = close + 1 + port;
+            if (port < 0 || pathStart >= value.Length || value[pathStart] != '/')
+            {
+                return string.Concat(value.AsSpan(0, start), HiddenUrl);
+            }
+
+            // The host and port as written, then the path without its query and fragment.
+            var path = value.AsSpan(pathStart);
+            var cut = path.IndexOfAny('?', '#');
+            return string.Concat(value.AsSpan(0, start), value.AsSpan(open, pathStart - open), cut < 0 ? path : path[..cut]);
+        }
+
+        if (allowed && close + 1 < value.Length && value[close + 1] == ':')
+        {
+            return value[open..];
+        }
+
+        // Not an allowed shape. Without a ':' or an '@' it can hold neither a host nor user
+        // information, so it is a local path; anything else is hidden.
+        return value.Contains(':') || value.Contains('@') ? HiddenUrl : value;
+    }
+
+    /// <summary>
+    /// True when <paramref name="text"/>, everything between the scheme (or the start) and the '[',
+    /// is empty or a user name followed by its only '@', with none of the characters that could
+    /// hide a password, a second host or a path in it.
+    /// </summary>
+    private static bool IsUserPart(ReadOnlySpan<char> text)
+    {
+        if (text.Length == 0)
+        {
+            return true;
+        }
+
+        if (text[^1] != '@')
+        {
+            return false;
+        }
+
+        var user = text[..^1];
+        if (user.Contains('@'))
+        {
+            return false;
+        }
+
+        foreach (var c in user)
+        {
+            if (char.IsWhiteSpace(c) || c is ':' or '/' or '\\' or '?' or '#')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The length of the <c>:port</c> after a URL's bracketed host (0 when there is none), or -1
+    /// when what follows the ']' starts with a ':' that is not followed by one or more digits.
+    /// </summary>
+    private static int PortLength(ReadOnlySpan<char> afterHost)
+    {
+        if (afterHost.Length == 0 || afterHost[0] != ':')
+        {
+            return 0;
+        }
+
+        var digits = afterHost[1..].IndexOfAnyExceptInRange('0', '9');
+        var length = digits < 0 ? afterHost.Length - 1 : digits;
+        return length > 0 ? length + 1 : -1;
+    }
+
+    /// <summary>
     /// The length of a <c>&lt;transport&gt;</c> before <c>::</c> at the start of
     /// <paramref name="value"/>, using git's rule (a letter, then letters, digits, '+', '-' or
     /// '.'); 0 when there is none.
@@ -267,37 +359,14 @@ internal sealed class GitContextReader : IGitContextReader
     }
 
     /// <summary>
-    /// Where git's <c>host_end</c> (connect.c) finds a bracketed host in an address with no
-    /// scheme: index 0 when the address starts with '[', otherwise the '[' of the first "@[",
-    /// or -1 when there is neither.
-    /// </summary>
-    private static int BracketedHostStart(string value)
-    {
-        if (value.StartsWith('['))
-        {
-            return 0;
-        }
-
-        var at = value.IndexOf("@[", StringComparison.Ordinal);
-        return at < 0 ? -1 : at + 1;
-    }
-
-    /// <summary>
-    /// Where the host of an scp-like address ends (the ':' after it, past a bracketed IPv6
-    /// address), or -1 when the address has no ':' before its first '/' and is a local path.
+    /// Where the host of an scp-like address ends (the ':' after it), or -1 when the address has
+    /// no ':' before its first '/' and is a local path.
     /// </summary>
     private static int ScpHostLength(string value)
     {
         var slash = value.IndexOfAny(['/', '\\']);
         var head = slash < 0 ? value.AsSpan() : value.AsSpan(0, slash);
-        var start = 0;
-        if (head.Length > 0 && head[0] == '[' && head.IndexOf(']') is var close and > 0)
-        {
-            start = close;
-        }
-
-        var colon = head[start..].IndexOf(':');
-        return colon < 0 ? -1 : start + colon;
+        return head.IndexOf(':');
     }
 
     /// <summary>
@@ -311,29 +380,19 @@ internal sealed class GitContextReader : IGitContextReader
             return true;
         }
 
-        var hostEnd = authority[0] == '[' ? authority.IndexOf(']') + 1 : authority.IndexOf(':');
-        if (hostEnd == 0)
-        {
-            // A '[' without its ']'.
-            return false;
-        }
-
+        var hostEnd = authority.IndexOf(':');
         var host = hostEnd < 0 ? authority : authority[..hostEnd];
-        var port = hostEnd < 0 ? "" : authority[hostEnd..];
-        return IsHost(host) && (port.Length == 0 || (port[0] == ':' && port.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0));
+        var port = hostEnd < 0 ? "" : authority[(hostEnd + 1)..];
+        return IsHost(host) && port.AsSpan().IndexOfAnyExceptInRange('0', '9') < 0;
     }
 
     /// <summary>
-    /// True when <paramref name="host"/> is a bracketed IPv6 literal, or a registered name made of
-    /// RFC 3986 unreserved characters, percent escapes and sub-delimiters.
+    /// True when <paramref name="host"/> is a registered name made of RFC 3986 unreserved
+    /// characters, percent escapes and sub-delimiters. A bracketed host never reaches here: an
+    /// address with a '[' goes to <see cref="SanitizeBracketedAddress"/>.
     /// </summary>
     private static bool IsHost(ReadOnlySpan<char> host)
     {
-        if (host.Length >= 2 && host[0] == '[' && host[^1] == ']')
-        {
-            return IsIpv6Literal(host[1..^1]);
-        }
-
         foreach (var c in host)
         {
             if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '.' or '_' or '~' or '%' or '!' or '$' or '&' or '\'' or '(' or ')' or '*' or '+' or ',' or ';' or '='))

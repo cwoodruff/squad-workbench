@@ -313,11 +313,10 @@ public sealed class GitContextReaderTests : IDisposable
     }
 
     /// <summary>
-    /// Git finds a bracketed host the way connect.c's <c>host_end</c> does: at the start of the
-    /// address, or after the first <c>@[</c>. An '@' inside the brackets is part of the host, so
-    /// <c>[a@git:SECRET]/x:r</c> goes over SSH as <c>a@git:SECRET</c> (git 2.56.1, checked with a
-    /// GIT_SSH_COMMAND stub). Kane's and Bishop's re-reviews of #218 at 5e1d37a found each of
-    /// these shown with the '[' and the user part cut off.
+    /// An '@' inside the brackets is part of git's host, so <c>[a@git:SECRET]/x:r</c> goes over
+    /// SSH as <c>a@git:SECRET</c> (git 2.56.1, checked with a GIT_SSH_COMMAND stub). Kane's and
+    /// Bishop's re-reviews of #218 at 5e1d37a found each of these shown with the '[' and the user
+    /// part cut off. Under the allow-list none of them is an allowed shape, so all are hidden.
     /// </summary>
     [Theory]
     [Trait("Security", "SEC-13")]
@@ -371,6 +370,186 @@ public sealed class GitContextReaderTests : IDisposable
         Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Git looks for <c>@[</c> before a leading '[', so in these the first bracket pair is user
+    /// information: git sends <c>[::1]:SECRET@::2</c> and <c>[::1]:a@git:SECRET</c> to SSH
+    /// (git 2.56.1, GIT_SSH_COMMAND stub). Bishop's review of #218 at 4207f39 found all five
+    /// shown as written. The allow-list hides them because the address has two '[' and two ']'.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[::1]:SECRET@[::2]:r", "(hidden)")]
+    [InlineData("[::1]:a@[git:SECRET]/x:r", "(hidden)")]
+    [InlineData("[::1]:a@[b:SECRET]:r", "(hidden)")]
+    [InlineData("[::1]:@[x:SECRET]:r", "(hidden)")]
+    [InlineData("x::[::1]:a@[b:SECRET]:r", "x::(hidden)")]
+    public void AnIpv6BracketBeforeALaterAtBracketIsHidden(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Allow-list rule: an address with a '[' holds exactly one '[' and one ']', the ']' after the
+    /// '['. A second pair anywhere, in the host, the user part or the path, hides it.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[::1]:SECRET@[::2]:r", "(hidden)")]
+    [InlineData("[::2]:z@[::1]:r", "(hidden)")]
+    [InlineData("[[::1]]:r", "(hidden)")]
+    [InlineData("[::1]]:SECRET@h:r", "(hidden)")]
+    [InlineData("[::1]:o/[SECRET].git", "(hidden)")]
+    [InlineData("https://[::1]/[SECRET]", "https://(hidden)")]
+    [InlineData("]SECRET@[::1:r", "(hidden)")]
+    public void ABracketedRemoteMustHoldExactlyOneBracketPair(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Allow-list rule: the text between the brackets, before any '%', parses with
+    /// <see cref="System.Net.IPAddress.TryParse(string, out System.Net.IPAddress?)"/> as an IPv6
+    /// address. An IPv4 address, a name or user information is hidden.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[git:SECRET]:r", "(hidden)")]
+    [InlineData("git@[u:SECRET]:r", "(hidden)")]
+    [InlineData("https://[user:SECRET]/r", "https://(hidden)")]
+    [InlineData("[::1/64]:SECRET", "(hidden)")]
+    [InlineData("[192.0.2.1]:SECRET", "(hidden)")]
+    [InlineData("https://[192.0.2.1]/SECRET", "https://(hidden)")]
+    public void TheBracketsMustHoldAnIpv6Address(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Allow-list rule: a zone after the '%' holds only letters, digits and <c>%-._~</c>.
+    /// <see cref="System.Net.IPAddress.TryParse(string, out System.Net.IPAddress?)"/> accepts any
+    /// text there, so the zone is checked on its own.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[fe80::1%u:SECRET]:r", "(hidden)")]
+    [InlineData("[fe80::1%en 0]:SECRET", "(hidden)")]
+    [InlineData("https://[fe80::1%u@SECRET]/r", "https://(hidden)")]
+    [InlineData("https://[fe80::1%25en0/SECRET]/r", "https://(hidden)")]
+    public void TheIpv6ZoneHoldsOnlyUnreservedCharacters(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Allow-list rule: the user part before the '[' is empty, or a user name and an '@', and the
+    /// name has no ':', '/', '\', '?', '#' or white space. A password (<c>u:pw@</c>) is no longer
+    /// stripped and shown: the whole remote is hidden.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("u:SECRET@[::1]:r", "(hidden)")]
+    [InlineData("https://u:SECRET@[::1]/r", "https://(hidden)")]
+    [InlineData("https://u:pw@[::ffff:192.0.2.1]:443/r", "https://(hidden)")]
+    [InlineData("https://u:pw@[fe80::1%25en0]/r", "https://(hidden)")]
+    [InlineData("a/SECRET@[::1]:r", "(hidden)")]
+    [InlineData("a\\SECRET@[::1]:r", "(hidden)")]
+    [InlineData("https://u?SECRET@[::1]/r", "https://(hidden)")]
+    [InlineData("https://u#SECRET@[::1]/r", "https://(hidden)")]
+    [InlineData("a SECRET@[::1]:r", "(hidden)")]
+    [InlineData("SECRET[::1]:r", "(hidden)")]
+    [InlineData("https://SECRET[::1]/r", "https://(hidden)")]
+    public void TheUserPartBeforeTheBracketHasNoDelimiters(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>Allow-list rule: the user part has a single '@', the one before the '['.</summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("a@SECRET@[::1]:r", "(hidden)")]
+    [InlineData("https://u@SECRET@[::1]/r", "https://(hidden)")]
+    [InlineData("@SECRET@[::1]:r", "(hidden)")]
+    public void TheUserPartHasASingleAtSign(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>Allow-list rule: a URL's port after the ']' is a ':' and one or more digits.</summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("https://[::1]:SECRET@h/r", "https://(hidden)")]
+    [InlineData("ssh://[::1]:22SECRET/r", "ssh://(hidden)")]
+    [InlineData("https://[::1]:/SECRET", "https://(hidden)")]
+    public void ABracketedHostsPortIsDigits(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Allow-list rule: after the ']' a URL has only an optional port and then its '/' path, and an
+    /// scp-like address has its path ':' straight away. Anything else after the ']' hides it.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("https://[::1]SECRET@h/r", "https://(hidden)")]
+    [InlineData("https://[::1]\\SECRET@h/r", "https://(hidden)")]
+    [InlineData("https://[::1]?SECRET", "https://(hidden)")]
+    [InlineData("https://[::1]:22", "https://(hidden)")]
+    [InlineData("[::1]/SECRET@h:r", "(hidden)")]
+    [InlineData("[::1]SECRET:r", "(hidden)")]
+    [InlineData("u@[::1]", "(hidden)")]
+    public void OnlyAPortAndPathOrAPathColonFollowTheBracket(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A remote with a '[' that is not an allowed shape is shown as a local path only when it has
+    /// no ':' and no '@', so it holds neither a host nor user information.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("[draft]/r.git", "[draft]/r.git")]
+    [InlineData("/srv/[x]/r.git", "/srv/[x]/r.git")]
+    [InlineData("/srv/a@[SECRET]/repo", "(hidden)")]
+    [InlineData("./a@[x]/SECRET", "(hidden)")]
+    [InlineData("[x]:SECRET", "(hidden)")]
+    [InlineData("/srv/[x]/r:SECRET", "(hidden)")]
+    public void ABracketedLocalPathIsShownOnlyWithoutAColonOrAnAtSign(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        if (expected == GitContextReader.HiddenUrl)
+        {
+            Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     [Trait("Security", "SEC-13")]
     [InlineData("user@:path", "(hidden)")]
@@ -397,8 +576,9 @@ public sealed class GitContextReaderTests : IDisposable
     [InlineData("git@[::1]:o@x/r.git", "[::1]:o@x/r.git")]
     [InlineData("ssh://[::1]:22/o/r.git", "ssh://[::1]:22/o/r.git")]
     [InlineData("[draft]/r.git", "[draft]/r.git")]
-    [InlineData("https://u:pw@[::ffff:192.0.2.1]:443/r", "https://[::ffff:192.0.2.1]:443/r")]
-    [InlineData("https://u:pw@[fe80::1%25en0]/r", "https://[fe80::1%25en0]/r")]
+    [InlineData("https://[::1]/o/r.git", "https://[::1]/o/r.git")]
+    [InlineData("https://u@[::ffff:192.0.2.1]:443/r?t=x#y", "https://[::ffff:192.0.2.1]:443/r")]
+    [InlineData("https://u@[fe80::1%25en0]/r", "https://[fe80::1%25en0]/r")]
     [InlineData("C:\\repos\\r.git", "C:\\repos\\r.git")]
     [InlineData("C:/repos/r.git", "C:/repos/r.git")]
     [InlineData("/srv/my repos/r.git", "/srv/my repos/r.git")]
