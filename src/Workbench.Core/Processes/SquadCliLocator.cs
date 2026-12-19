@@ -12,7 +12,9 @@ namespace Workbench.Core.Processes;
 /// entries are skipped, and the working directory is never searched, so a <c>squad</c> planted in a
 /// project cannot be chosen (T-P2). A candidate is resolved with <see cref="RealPath"/> and opened
 /// with <see cref="RegularFile.OpenForRead"/>, which refuses directories, FIFOs and devices; its
-/// first bytes decide its <see cref="ExecutableKind"/>.
+/// first bytes decide its <see cref="ExecutableKind"/>. <see cref="RealPath.Resolve(string)"/> refuses a
+/// path that is not fully qualified, so a relative candidate is also dropped there: two layers,
+/// either of which keeps a planted file out.
 /// </para>
 /// <para>
 /// macOS and Linux: <c>squad</c> must be executable and be a native binary or a script whose
