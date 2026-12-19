@@ -446,7 +446,9 @@ Rules: a session in `AwaitingApproval` has at least one pending approval. Stoppi
 
 ### Approval
 
-Fields: id, session id, tool call id, tool kind, title, literal command or target, paths, URLs, requested time, decision, decided time.
+Fields: id, session id, tool call id, tool kind, title, literal command or target, paths, URLs, payload, sandbox bypass request and reason, MCP server display name, requested time, decision, decided time.
+
+The payload is what a `write` or `mcp` request writes or sends (2.11, approval payload rules): its source (diff, new file contents, file edits or MCP arguments), its text, and whether the runtime sent it. The transcript and journal entry for a request records the payload's source, whether it was sent and its length, and the sandbox bypass line, but not the payload text: file contents can hold secrets and can be 256 KB.
 
 ```text
 Pending -> Allowed
@@ -503,12 +505,25 @@ Two M1 changes to these shapes are specified in their issues rather than above: 
 | Sessions | List grouped by state: needs you, running, finished. Each row: project, prompt summary, status, waiting reason, elapsed time. A "New session" button |
 | New session | Folder picker, prompt box, agent and model (automatic by default), start |
 | Session detail | Tabs: Transcript, Squad, Info. Pending approvals appear inline above the transcript. Input box enabled when the session awaits a reply. Stop button |
-| Needs you | Every pending approval and awaiting session. Each approval card: tool kind, title, literal command in monospace, paths, URLs, session and project, "Allow once", "Deny" |
+| Needs you | Every pending approval and awaiting session. Each approval card: tool kind, title (labelled as agent text), literal command in monospace, paths, URLs, payload with its source (`write` and `mcp`), sandbox bypass warning and reason (`write`), server display name (`mcp`), session and project, "Allow once", "Deny" |
 | Settings | The items in FR-27 |
 | Doctor | One row per check with ok, warning or failure and the specific reason |
 | Tray | Icon state, pending count where the system allows it, menu: Open, Needs you, Quit |
 
 UX rules: an approval card always shows the full literal command, wrapped, never truncated. "Deny" and "Allow once" are never the default button. Destructive or irreversible actions ask once.
+
+The card title is text from the model or the MCP server. It is labelled "Agent says:" and shown below the literal command, never above it as the headline.
+
+Approval payload rules. "Allow once" is enabled only when the whole action is on the card, so these extend the rule that the command is never truncated:
+
+- The payload of a `write` request is the runtime's diff when sent, otherwise the new file contents, otherwise the file edits (for each edit, its path and the content to be written; a deletion says so). The payload of an `mcp` request is its arguments, serialized as JSON text. The card shows one source and names it. The payload is shown in monospace, wrapped, and escaped under SEC-10.
+- A payload of at most 2,000 characters is shown whole. A longer payload shows its first 2,000 characters, a cut marker that says how many characters are not shown, and a "Show all" control. "Allow once" stays disabled until "Show all" has put the whole payload on the card, and its accessible name says why. "Deny" is always enabled.
+- A payload longer than 262,144 characters (the SEC-09 figure) is refused unseen and denied, as a command longer than 2,000 characters is. The card says why and gives the length.
+- When the runtime sends no payload (no diff, contents or edits for `write`, no arguments for `mcp`), the card says that the runtime did not send it and offers only "Deny". A payload that was sent and is empty is shown as empty and can be allowed.
+- When a `write` request asks to bypass the sandbox, the card shows the app's warning line "Asks to write outside the sandbox" above the payload, and the runtime's reason below it as agent text. The app never applies the sandbox path grant that the runtime offers.
+- For `mcp`, the server name is the identity, shown in the literal target. A server display name, when sent, is shown next to it with a label, never in its place. The runtime's read-only flag and permission recommendation are never shown and never used to decide.
+
+Shortening untrusted text for display, on the card, in the transcript or in a notification, cuts the raw text on a code-point boundary before SEC-10 escaping, never after, so that no escape is split. The cut marker is app text outside the escaped text, styled differently from it, and says how many characters were cut.
 
 ## 2.12 Platform matrix
 
@@ -3871,6 +3886,20 @@ The route D4 chose. Captured in Spike A (WB-007) and Spike B (WB-008) with `GitH
 | `toolCallId` | Ties the request to `tool.execution_start` and `tool.execution_complete`, and through them to the team member (`agentId`) |
 | `commands[].readOnly` | Not a safety signal: it was `true` for `echo … >> file`. Never used to decide or shown to reassure |
 | `canOfferSessionApproval` | Ignored. Only allow once and deny are returned (SEC-01) |
+
+The `write` and `mcp` fields below are read from the SDK 1.0.29 XML documentation, not captured: neither kind has a live capture yet (WB-036). [Read, not run.] Tests use constructed SDK types sent through `SessionEvent.FromJson`. The payload is the runtime's own preview of the action, the best description available, not a guarantee of what the tool does.
+
+| Field | Meaning |
+|---|---|
+| `fileName` | `write`: the file being written. The literal target |
+| `diff`, `newFileContents`, `fileEdits` | `write`: a unified diff, the contents of a new file, and complete before and after text per edit. Shown as the payload in that order of preference (2.11) |
+| `requestSandboxBypass`, `requestSandboxBypassReason` | `write`: the write would run outside the sandbox if allowed. Shown as a warning line, with the reason as agent text |
+| `sandboxPathGrant` | `write`: a sandbox policy edit offered with a bypass request. Never applied |
+| `serverName`, `toolName` | `mcp`: the identity of the tool. The literal target |
+| `serverDisplayName` | `mcp`: a label from the runtime's connector catalog. Shown next to `serverName`, never in its place |
+| `toolTitle` | `mcp`: the tool's title, from the server. Shown as the card title, labelled as agent text |
+| `args` | `mcp`: the tool arguments. Shown as the payload, as JSON text |
+| `readOnly`, `permissionRecommendation` | `mcp`: not a safety signal, like `commands[].readOnly`. Never used to decide or shown to reassure |
 
 A `curl` command raised a `url` request and then a `shell` request with the same `toolCallId`. Each request is decided on its own, and an approval never carries across requests. `PermissionInvocation.SessionId` is the root session for every team member, so the adapter keys each approval by an `ApprovalId` it mints per handler invocation and uses `toolCallId` only to correlate with events and attribute the request to a member.
 
