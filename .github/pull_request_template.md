@@ -17,7 +17,7 @@ Closes #
 From [specification section 2.19](https://github.com/cwoodruff/squad-workbench/blob/main/docs/spec/squad-workbench-spec.md#219-definition-of-done). Mark an item N/A with a reason when it does not apply.
 
 - [ ] Every acceptance criterion is met and checked off in this pull request
-- [ ] New behavior has tests at the right layer from section 2.15, and CI is green on all three systems
+- [ ] New behavior has tests at the right layer from section 2.15, and CI is green on all three systems. The tests follow the two [test discipline rules](https://github.com/cwoodruff/squad-workbench/blob/main/CONTRIBUTING.md#test-discipline): wait on the state you assert, not on a proxy; no static mutable state shared across parallel test classes
 - [ ] Security requirements touched by the change have a named test
 - [ ] No new warnings, no skipped tests without a linked issue
 - [ ] User-visible behavior is reflected in the user guide once it exists
