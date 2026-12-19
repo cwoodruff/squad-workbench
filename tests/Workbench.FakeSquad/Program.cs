@@ -14,6 +14,16 @@ using System.Text.Json;
 //                                     line to pid-file, if given), then waits. The child prints
 //                                     "squad <its pid>". Proves that a tree kill ends both and that a
 //                                     child holding the pipe open cannot block the reader.
+//   hang-with-escaped-grandchild [seconds] [pid-file]
+//                                     starts this same executable as "detach", waits for it to exit,
+//                                     prints "squad <pid>", then waits. "detach" starts "hang" with
+//                                     standard output inherited, prints "squad <its pid> <hang pid>"
+//                                     (and writes it to pid-file, if given), and exits at once. The
+//                                     "hang" process is then no descendant of this one (a double
+//                                     start: on macOS and Linux it is re-parented, on Windows its
+//                                     parent is gone), so a tree kill misses it while it holds the
+//                                     pipe open. Proves that reading stops after a bounded grace.
+//   detach <seconds> [pid-file]       the middle step of hang-with-escaped-grandchild.
 //   flood [stdout|stderr|both]        writes up to 64 MiB, then exits 0. Proves the output cap.
 //   crash                             ends itself abnormally (Process.Kill on itself: SIGKILL on
 //                                     macOS and Linux, TerminateProcess with exit code -1 on Windows).
@@ -43,6 +53,12 @@ switch (args[0])
 
     case "hang-with-grandchild":
         return await HangAsync(args, withGrandchild: true);
+
+    case "hang-with-escaped-grandchild":
+        return await HangWithEscapedGrandchildAsync(args);
+
+    case "detach" when args.Length is 2 or 3 && ParseInt(args[1]) is > 0 and <= 3600:
+        return Detach(args);
 
     case "flood":
         return Flood(args.Length > 1 ? args[1] : "stdout");
@@ -135,6 +151,61 @@ static async Task<int> HangAsync(string[] args, bool withGrandchild)
     return 0;
 }
 
+static async Task<int> HangWithEscapedGrandchildAsync(string[] args)
+{
+    var seconds = args.Length > 1 ? ParseInt(args[1]) : DefaultLifetimeSeconds;
+    if (seconds is null or < 1 or > 3600 || OwnPath() is not { } self)
+    {
+        return Usage();
+    }
+
+    var start = new ProcessStartInfo(self) { UseShellExecute = false };
+    start.ArgumentList.Add("detach");
+    start.ArgumentList.Add(seconds.Value.ToString(CultureInfo.InvariantCulture));
+    if (args.Length > 2)
+    {
+        start.ArgumentList.Add(args[2]);
+    }
+
+    using (var middle = Process.Start(start) ?? throw new InvalidOperationException("The middle process did not start."))
+    {
+        await middle.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    WriteOut(string.Create(CultureInfo.InvariantCulture, $"squad {Environment.ProcessId}"));
+    await Task.Delay(TimeSpan.FromSeconds(seconds.Value));
+    return 0;
+}
+
+static int Detach(string[] args)
+{
+    if (OwnPath() is not { } self)
+    {
+        return Usage();
+    }
+
+    var start = new ProcessStartInfo(self) { UseShellExecute = false };
+    start.ArgumentList.Add("hang");
+    start.ArgumentList.Add(args[1]);
+    using var holder = Process.Start(start) ?? throw new InvalidOperationException("The holder did not start.");
+    var line = string.Create(CultureInfo.InvariantCulture, $"squad {Environment.ProcessId} {holder.Id}");
+    if (args.Length > 2)
+    {
+        File.WriteAllText(args[2], line + "\n");
+    }
+
+    WriteOut(line);
+    return 0;
+}
+
+// The absolute path of this executable when it runs through its own apphost, so that children are
+// this executable and not a host; otherwise null.
+static string? OwnPath()
+{
+    var self = Environment.ProcessPath;
+    return self is not null && Path.IsPathFullyQualified(self) && Path.GetFileName(self) is "squad" or "squad.exe" ? self : null;
+}
+
 static int Flood(string target)
 {
     Stream[]? streams = target switch
@@ -187,6 +258,6 @@ static int? ParseInt(string value) =>
 static int Usage()
 {
     Console.Error.WriteLine(
-        "usage: squad hang [s] | hang-with-grandchild [s] [pid-file] | flood [stdout|stderr|both] | crash | print-args ... | print-env | emit-file <path> [code] | exit <code>");
+        "usage: squad hang [s] | hang-with-grandchild [s] [pid-file] | hang-with-escaped-grandchild [s] [pid-file] | flood [stdout|stderr|both] | crash | print-args ... | print-env | emit-file <path> [code] | exit <code>");
     return UsageError;
 }

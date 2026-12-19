@@ -130,10 +130,7 @@ public sealed class SquadCliLocatorTests : IDisposable
     [Fact]
     public void OnMacOSAndLinuxALinkIsResolvedAndAShebangScriptIsFound()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "macOS and Linux rules (execute bits, #! scripts, links, FIFOs); the Windows rules have their own tests.");
 
         var lib = _tree.Dir("lib", "node_modules", "squad", "bin");
         var bin = _tree.Dir("bin");
@@ -148,10 +145,7 @@ public sealed class SquadCliLocatorTests : IDisposable
     [Fact]
     public void OnMacOSAndLinuxAFileThatIsNotExecutableIsSkipped()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "macOS and Linux rules (execute bits, #! scripts, links, FIFOs); the Windows rules have their own tests.");
 
         var bin = _tree.Dir("bin");
         ProcessTestTree.WriteFile(bin, "squad", "#!/bin/sh\n", executable: false);
@@ -163,10 +157,7 @@ public sealed class SquadCliLocatorTests : IDisposable
     [Trait("Security", "SEC-04")]
     public void OnMacOSAndLinuxARelativeShebangInterpreterIsUnavailableAndTheSearchGoesOn()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "macOS and Linux rules (execute bits, #! scripts, links, FIFOs); the Windows rules have their own tests.");
 
         // The kernel resolves "#!node" against the working directory, which is the project.
         var first = _tree.Dir("first");
@@ -185,10 +176,7 @@ public sealed class SquadCliLocatorTests : IDisposable
     [Fact]
     public void OnMacOSAndLinuxAFileThatIsNeitherBinaryNorScriptIsUnavailable()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "macOS and Linux rules (execute bits, #! scripts, links, FIFOs); the Windows rules have their own tests.");
 
         var bin = _tree.Dir("bin");
         ProcessTestTree.WriteFile(bin, "squad", "echo hi\n");
@@ -200,12 +188,10 @@ public sealed class SquadCliLocatorTests : IDisposable
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task OnMacOSAndLinuxAFifoOrDirectoryNamedSquadIsSkippedWithoutBlocking()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "macOS and Linux rules (execute bits, #! scripts, links, FIFOs); the Windows rules have their own tests.");
 
         var fifoDir = _tree.Dir("fifo");
         var dirDir = _tree.Dir("dir");

@@ -67,9 +67,7 @@ internal sealed class BoundedProcessRunner : IBoundedProcessRunner
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.MaxOutputBytes, nameof(request));
         cancellationToken.ThrowIfCancellationRequested();
 
-        var extension = Path.GetExtension(request.ExecutablePath);
-        if (RefusedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase)
-            || (OperatingSystem.IsWindows() && !string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase)))
+        if (IsRefusedExecutable(request.ExecutablePath, OperatingSystem.IsWindows()))
         {
             return ProcessRunResult.NotStarted(
                 ProcessOutcome.Unavailable,
@@ -108,15 +106,32 @@ internal sealed class BoundedProcessRunner : IBoundedProcessRunner
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
         {
+            // Not ex.Message: .NET puts the absolute path and working directory in it, and a reason
+            // names a file name at most, like the locator's.
+            var detail = ex is Win32Exception win32
+                ? string.Create(CultureInfo.InvariantCulture, $"system error {win32.NativeErrorCode}")
+                : ex.GetType().Name;
             return ProcessRunResult.NotStarted(
                 ProcessOutcome.StartFailed,
-                $"{Path.GetFileName(request.ExecutablePath)} could not be started: {ex.Message}");
+                $"{Path.GetFileName(request.ExecutablePath)} could not be started ({detail}).");
         }
 
         using (process)
         {
             return await SuperviseAsync(process, request, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// True for a path the runner refuses to start (SEC-05): a <c>.cmd</c> or <c>.bat</c> on every
+    /// system, and on Windows anything that is not an <c>.exe</c> (CreateProcess runs a PE whatever its
+    /// extension, and hands <c>.cmd</c> and <c>.bat</c> to <c>cmd.exe</c>).
+    /// </summary>
+    internal static bool IsRefusedExecutable(string path, bool windows)
+    {
+        var extension = Path.GetExtension(path);
+        return RefusedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase)
+            || (windows && !string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<ProcessRunResult> SuperviseAsync(Process process, ProcessRunRequest request, CancellationToken cancellationToken)

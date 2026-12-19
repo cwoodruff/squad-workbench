@@ -121,7 +121,7 @@ internal sealed class ProcessTestTree : IDisposable
         }
     }
 
-    private static bool IsRunningFakeSquad(int pid)
+    public static bool IsRunningFakeSquad(int pid)
     {
         try
         {

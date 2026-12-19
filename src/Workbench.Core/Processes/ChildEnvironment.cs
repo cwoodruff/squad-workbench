@@ -71,7 +71,7 @@ internal static class ChildEnvironment
             var value = entry.Value as string ?? string.Empty;
             if (names.Equals(name, "PATH"))
             {
-                var path = AbsoluteEntries(value, separator);
+                var path = AbsoluteEntries(value, separator, windows);
                 if (path.Length == 0)
                 {
                     if (windows)
@@ -112,14 +112,42 @@ internal static class ChildEnvironment
         || LoaderPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The fully qualified entries of a <c>PATH</c> value, in order, joined again.</summary>
-    internal static string AbsoluteEntries(string path, char separator) =>
-        string.Join(separator, path.Split(separator).Where(IsAbsoluteEntry));
+    internal static string AbsoluteEntries(string path, char separator, bool windows) =>
+        string.Join(separator, path.Split(separator).Where(entry => IsAbsoluteEntry(entry, windows)));
 
     /// <summary>
     /// True for a <c>PATH</c> entry that names a directory without reference to the working
-    /// directory. Empty, <c>.</c>, relative, drive-relative (<c>C:bin</c>) and rooted-but-not-qualified
-    /// (<c>\bin</c> on Windows) entries are all false.
+    /// directory, by this operating system's rules.
     /// </summary>
-    internal static bool IsAbsoluteEntry(string entry) =>
-        entry.Length > 0 && entry.Trim() == entry && Path.IsPathFullyQualified(entry);
+    internal static bool IsAbsoluteEntry(string entry) => IsAbsoluteEntry(entry, OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// True for a <c>PATH</c> entry that names a directory without reference to the working
+    /// directory, by Windows rules or by macOS and Linux rules whatever system runs the code, so the
+    /// <c>windows</c> flag of <see cref="Reduce(IDictionary, bool)"/> decides the whole reduction.
+    /// Empty, <c>.</c>, relative, padded, drive-relative (<c>C:bin</c>) and rooted-but-not-qualified
+    /// (<c>\bin</c> on Windows) entries are all false. On each system the rule is the one
+    /// <see cref="Path.IsPathFullyQualified(string)"/> applies there.
+    /// </summary>
+    internal static bool IsAbsoluteEntry(string entry, bool windows) =>
+        entry.Length > 0 && entry.Trim() == entry && (windows ? IsFullyQualifiedOnWindows(entry) : entry[0] == '/');
+
+    // Mirrors .NET's Windows PathInternal.IsPartiallyQualified, negated: a UNC or device path
+    // (two separators, or a separator and '?'), or a drive letter, a colon and a separator.
+    private static bool IsFullyQualifiedOnWindows(string path)
+    {
+        static bool IsSeparator(char c) => c is '\\' or '/';
+
+        if (path.Length < 2)
+        {
+            return false;
+        }
+
+        if (IsSeparator(path[0]))
+        {
+            return path[1] == '?' || IsSeparator(path[1]);
+        }
+
+        return path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && IsSeparator(path[2]);
+    }
 }

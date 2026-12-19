@@ -101,11 +101,10 @@ public sealed class ChildEnvironmentTests
     [Fact]
     public void OnWindowsPathMatchesWhateverItsCase()
     {
-        var reduced = ChildEnvironment.Reduce(new Hashtable { ["Path"] = $".;{Abs1};bin" }, windows: true);
+        var reduced = ChildEnvironment.Reduce(new Hashtable { ["Path"] = @".;C:\tools\bin;bin" }, windows: true);
 
-        // Abs1 is fully qualified on the system running the test, which is what IsPathFullyQualified checks.
-        Assert.Equal(Abs1, reduced["PATH"]);
-        Assert.Equal(Abs1, reduced["Path"]);
+        Assert.Equal(@"C:\tools\bin", reduced["PATH"]);
+        Assert.Equal(@"C:\tools\bin", reduced["Path"]);
         Assert.Single(reduced);
     }
 
@@ -125,6 +124,39 @@ public sealed class ChildEnvironmentTests
 
         Assert.False(reduced.ContainsKey("PATH"));
         Assert.Equal(@"C:\Windows", reduced["SystemRoot"]);
+    }
+
+    public static TheoryData<string, bool, bool> QualificationRules => new()
+    {
+        { @"C:\tools\bin", true, true }, { "C:/tools/bin", true, true }, { @"\\server\share\bin", true, true }, { @"\\?\C:\bin", true, true },
+        { @"C:bin", true, false }, { @"\bin", true, false }, { "/usr/bin", true, false }, { "bin", true, false }, { "1:\\bin", true, false },
+        { "/usr/bin", false, true }, { "/", false, true }, { @"C:\tools\bin", false, false }, { @"\\server\share", false, false }, { "./bin", false, false },
+    };
+
+    /// <summary>
+    /// Kane 1 and Bishop R2 on #223: the <c>windows</c> flag picks the qualification rule as well as
+    /// the separator and name comparison, whatever system runs the test, so <c>Reduce(env, windows: false)</c>
+    /// is the macOS and Linux reduction on a Windows host too.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(QualificationRules))]
+    [Trait("Security", "SEC-04")]
+    public void TheWindowsFlagPicksThePathQualificationRule(string entry, bool windows, bool expected)
+    {
+        Assert.Equal(expected, ChildEnvironment.IsAbsoluteEntry(entry, windows));
+    }
+
+    public static TheoryData<string> HostSamples =>
+    [
+        "/usr/bin", "/", "C:\\tools", "C:/tools", "C:tools", "\\tools", "\\\\server\\share", "\\\\?\\C:\\x", "\\??\\C:\\x", "//server/share", "bin", ".", "./bin", "~/bin",
+    ];
+
+    /// <summary>On the system running the test, the rule is the one <see cref="Path.IsPathFullyQualified(string)"/> applies there.</summary>
+    [Theory]
+    [MemberData(nameof(HostSamples))]
+    public void OnThisSystemTheRuleMatchesIsPathFullyQualified(string entry)
+    {
+        Assert.Equal(Path.IsPathFullyQualified(entry), ChildEnvironment.IsAbsoluteEntry(entry));
     }
 
     [Fact]

@@ -32,7 +32,8 @@ public sealed class BoundedProcessRunnerTests : IDisposable
     public async Task Sec04HangingChildEndedAtTimeoutNoProcessLeft()
     {
         var clock = Stopwatch.StartNew();
-        var result = await new BoundedProcessRunner().RunAsync(Request(["hang-with-grandchild", "300"], TimeSpan.FromSeconds(3)), Ct);
+        var result = await new BoundedProcessRunner().RunAsync(Request(["hang-with-grandchild", "300"], TimeSpan.FromSeconds(3)), Ct)
+            .WaitAsync(ProcessTestTree.Bound, Ct);
         clock.Stop();
 
         var pids = ProcessTestTree.ParsePids(result.StdOut);
@@ -64,14 +65,7 @@ public sealed class BoundedProcessRunnerTests : IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var run = new BoundedProcessRunner().RunAsync(Request(["hang-with-grandchild", "300", pidFile], Generous), cts.Token);
 
-        var deadline = DateTime.UtcNow + ProcessTestTree.Bound;
-        while (!File.Exists(pidFile) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(50, Ct);
-        }
-
-        await Task.Delay(200, Ct);
-        var pids = ProcessTestTree.ParsePids(Encoding.UTF8.GetBytes(await File.ReadAllTextAsync(pidFile, Ct)));
+        var pids = await ReadPidsAsync(pidFile, 2);
         try
         {
             await cts.CancelAsync();
@@ -87,6 +81,47 @@ public sealed class BoundedProcessRunnerTests : IDisposable
             foreach (var pid in pids)
             {
                 ProcessTestTree.KillIfFakeSquad(pid);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Design review risk 3: a process that escaped the tree (re-parented before the kill) and holds
+    /// standard output open must not keep <c>RunAsync</c> from returning. The tree kill cannot reach
+    /// it, so only the bounded grace on the readers ends the call. Bounded with <c>WaitAsync</c>, so
+    /// with the grace removed this fails at the bound instead of hanging for the holder's lifetime.
+    /// Checklist name <c>Sec04_EscapedGrandchildHoldingPipe_RunAsyncReturnsWithinGrace</c> (CA1707 bars the underscores).
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-04")]
+    public async Task Sec04EscapedGrandchildHoldingPipeRunAsyncReturnsWithinGrace()
+    {
+        var pidFile = Path.Combine(_tree.Root, "escaped.txt");
+        var timeout = TimeSpan.FromSeconds(2);
+        var clock = Stopwatch.StartNew();
+        var run = new BoundedProcessRunner().RunAsync(Request(["hang-with-escaped-grandchild", "120", pidFile], timeout), Ct);
+        var holder = -1;
+        try
+        {
+            var result = await run.WaitAsync(ProcessTestTree.Bound, Ct);
+            clock.Stop();
+            holder = (await ReadPidsAsync(pidFile, 2))[1];
+
+            // Control: the holder outlived the tree kill, so the escape really happened and only the grace ended the call.
+            Assert.True(ProcessTestTree.IsRunningFakeSquad(holder), "The holder did not escape the tree kill, so the test proves nothing.");
+            Assert.Equal(ProcessOutcome.TimedOut, result.Outcome);
+            Assert.True(clock.Elapsed < timeout + BoundedProcessRunner.KillGrace + BoundedProcessRunner.KillGrace + TimeSpan.FromSeconds(10), $"RunAsync took {clock.Elapsed}.");
+        }
+        finally
+        {
+            if (holder < 0 && File.Exists(pidFile))
+            {
+                holder = ProcessTestTree.ParsePids(await File.ReadAllBytesAsync(pidFile, Ct)).LastOrDefault(-1);
+            }
+
+            if (holder > 0)
+            {
+                ProcessTestTree.KillIfFakeSquad(holder);
             }
         }
     }
@@ -247,10 +282,7 @@ public sealed class BoundedProcessRunnerTests : IDisposable
     [Trait("Security", "SEC-04")]
     public async Task APlantedNodeInTheWorkingDirectoryIsNotRunByEnvNode(string entry)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no #! scripts and no env; the runner starts only an .exe there.");
 
         var project = _tree.Dir("project");
         var marker = Path.Combine(_tree.Root, "planted-node-ran");
@@ -412,6 +444,104 @@ public sealed class BoundedProcessRunnerTests : IDisposable
             .Where(ChildEnvironment.IsAbsoluteEntry)
             .Select(directory => Path.Combine(directory, name))
             .FirstOrDefault(File.Exists);
+    }
+
+    public static TheoryData<string, bool, bool> RefusedExecutables => new()
+    {
+        { "squad.exe", true, false }, { "SQUAD.EXE", true, false }, { "squad.com", true, true }, { "squad.ps1", true, true },
+        { "squad", true, true }, { "squad.cmd", true, true }, { "squad.bat", true, true },
+        { "squad", false, false }, { "squad.exe", false, false }, { "squad.cmd", false, true }, { "SQUAD.BAT", false, true },
+    };
+
+    /// <summary>
+    /// Kane 3 on #223: SEC-05 in the runner itself. On Windows anything but an <c>.exe</c> is refused,
+    /// not only the <c>.cmd</c> and <c>.bat</c> that the first clause catches on every system.
+    /// Checklist name <c>Sec05_RunnerOnWindows_RefusesAnythingButExe</c> (CA1707 bars the underscores).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RefusedExecutables))]
+    [Trait("Security", "SEC-05")]
+    public void Sec05RunnerOnWindowsRefusesAnythingButExe(string name, bool windows, bool refused)
+    {
+        Assert.Equal(refused, BoundedProcessRunner.IsRefusedExecutable(Path.Combine(_tree.Root, name), windows));
+    }
+
+    /// <summary>
+    /// The same refusal end to end on Windows: a copy of the fake named <c>squad.com</c> is a PE that
+    /// CreateProcess would run, so only the "anything but .exe" clause keeps it from starting.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-05")]
+    public async Task OnWindowsAPeNamedOtherThanExeIsUnavailableAndNeverRuns()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows starts a PE whatever its extension; elsewhere the clause does not apply.");
+
+        var bin = _tree.Dir("bin");
+        var source = Path.GetDirectoryName(ProcessTestTree.FakeSquadPath)!;
+        foreach (var file in new[] { "squad.dll", "squad.runtimeconfig.json", "squad.deps.json" })
+        {
+            File.Copy(Path.Combine(source, file), Path.Combine(bin, file));
+        }
+
+        var com = Path.Combine(bin, "squad.com");
+        File.Copy(ProcessTestTree.FakeSquadPath, com);
+        var marker = Path.Combine(_tree.Root, "com-ran");
+        var fixture = ProcessTestTree.WriteFile(_tree.Root, "marker.txt", "ran\n", executable: false);
+
+        var result = await new BoundedProcessRunner().RunAsync(new ProcessRunRequest(com, ["emit-file", fixture], _tree.Root, Generous, 1024), Ct);
+
+        Assert.Equal(ProcessOutcome.Unavailable, result.Outcome);
+        Assert.Contains("SEC-05", result.Reason, StringComparison.Ordinal);
+        Assert.Empty(result.StdOut);
+        Assert.False(File.Exists(marker));
+    }
+
+    /// <summary>
+    /// A file that cannot be started is <c>StartFailed</c>, and the reason names the file name only,
+    /// never the folder (.NET's exception message carries the absolute path).
+    /// </summary>
+    [Fact]
+    public async Task AFileThatCannotStartIsStartFailedAndTheReasonNamesNoFolder()
+    {
+        var name = OperatingSystem.IsWindows() ? "squad.exe" : "squad";
+        var path = ProcessTestTree.WriteFile(_tree.Dir("bin"), name, "not a program\n", executable: false);
+
+        var result = await new BoundedProcessRunner().RunAsync(new ProcessRunRequest(path, [], _tree.Root, Generous, 1024), Ct);
+
+        Assert.Equal(ProcessOutcome.StartFailed, result.Outcome);
+        Assert.StartsWith(name + " could not be started", result.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(_tree.Root, result.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Waits, bounded, until the pid file holds <paramref name="count"/> ids.</summary>
+    private static async Task<IReadOnlyList<int>> ReadPidsAsync(string pidFile, int count)
+    {
+        var deadline = DateTime.UtcNow + ProcessTestTree.Bound;
+        while (true)
+        {
+            if (File.Exists(pidFile))
+            {
+                try
+                {
+                    var pids = ProcessTestTree.ParsePids(await File.ReadAllBytesAsync(pidFile, Ct));
+                    if (pids.Count >= count)
+                    {
+                        return pids;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or FormatException)
+                {
+                    // Still being written.
+                }
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new TimeoutException($"The pid file did not hold {count} ids within {ProcessTestTree.Bound}.");
+            }
+
+            await Task.Delay(50, Ct);
+        }
     }
 
     private ProcessRunRequest Request(IReadOnlyList<string> arguments, TimeSpan timeout, int cap = 1024 * 1024) =>
