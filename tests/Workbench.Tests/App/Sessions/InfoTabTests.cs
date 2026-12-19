@@ -152,6 +152,34 @@ public sealed class InfoTabTests(HeadlessSetup headless)
         Assert.Equal("None", vm.Remote);
     }
 
+    /// <summary>
+    /// A git read that throws ends the read: the tab stops saying it is reading, shows no
+    /// repository rows, and reports a fixed problem that does not carry the exception's text.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(ArgumentException))]
+    public void AGitReadThatThrowsIsReportedAndEndsTheRead(Type exceptionType)
+    {
+        const string Detail = "/secret/detail <b>x</b>";
+        var rig = new Rig();
+        rig.Git.Throws = (Exception)Activator.CreateInstance(exceptionType, Detail)!;
+        var vm = rig.Create();
+
+        vm.Update(Info("/repo"));
+        rig.Settle(vm);
+
+        Assert.True(vm.GitLoad.IsCompletedSuccessfully, "the git read faulted instead of reporting the problem");
+        Assert.False(vm.IsReadingGit);
+        Assert.NotEqual(InfoTabViewModel.ReadingGitText, vm.GitStatusText);
+        Assert.False(vm.IsRepository);
+        Assert.Null(vm.Repository);
+        Assert.Null(vm.Branch);
+        Assert.Equal("The git context could not be read.", vm.GitProblem);
+        Assert.DoesNotContain("secret", vm.GitProblem, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ADetachedHeadSaysSo()
     {

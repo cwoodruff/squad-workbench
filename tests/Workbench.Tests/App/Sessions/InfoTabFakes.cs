@@ -15,6 +15,9 @@ internal sealed class FakeGitContextReader : IGitContextReader
 
     public GitContext? Result { get; set; }
 
+    /// <summary>When set, <see cref="Read"/> throws this instead of answering.</summary>
+    public Exception? Throws { get; set; }
+
     public IReadOnlyList<string> Asked
     {
         get
@@ -31,6 +34,11 @@ internal sealed class FakeGitContextReader : IGitContextReader
         lock (_gate)
         {
             _asked.Add(workingDirectory);
+        }
+
+        if (Throws is { } exception)
+        {
+            throw exception;
         }
 
         return Result;

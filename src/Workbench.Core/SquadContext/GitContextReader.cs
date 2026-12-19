@@ -63,7 +63,8 @@ public interface IGitContextReader
 /// only a branch name and a remote URL ever leave this class.</description></item>
 /// <item><description>The remote URL loses its user information (<c>https://user:token@host</c> is
 /// shown as <c>https://host</c>, <c>git@host:path</c> as <c>host:path</c>), its query and its
-/// fragment before it is returned.</description></item>
+/// fragment before it is returned, after any remote-helper prefix (<c>gcrypt::https://...</c>). A
+/// URL that cannot be read with confidence is shown hidden, never as written.</description></item>
 /// </list>
 /// </remarks>
 internal sealed class GitContextReader : IGitContextReader
@@ -76,6 +77,9 @@ internal sealed class GitContextReader : IGitContextReader
 
     /// <summary>The longest remote URL returned; a longer one is cut with an ellipsis.</summary>
     internal const int MaxUrlLength = 2048;
+
+    /// <summary>Shown in place of a remote URL, or the part of one, that cannot be read with confidence.</summary>
+    internal const string HiddenUrl = "(hidden)";
 
     private const string GitMarker = ".git";
     private const string HeadRefPrefix = "ref:";
@@ -144,13 +148,44 @@ internal sealed class GitContextReader : IGitContextReader
     /// The URL with the user information, query and fragment removed, and cut to
     /// <see cref="MaxUrlLength"/>. A local path is returned as it is.
     /// </summary>
+    /// <remarks>
+    /// Fails closed: a URL that cannot be read with confidence is shown as <see cref="HiddenUrl"/>
+    /// (after its scheme or transport, when those parse), never as it was written. That covers a
+    /// control character anywhere, an authority that is not a host and optional port once the user
+    /// information is gone, an scp-like host that is not a host name, and a remote-helper address
+    /// that contains white space (for example <c>ext::</c>, whose address is a command line).
+    /// </remarks>
     internal static string SanitizeRemoteUrl(string url)
     {
         ArgumentNullException.ThrowIfNull(url);
         var value = url.Trim();
+        if (value.Any(char.IsControl))
+        {
+            return HiddenUrl;
+        }
 
+        // Git's remote-helper form, "<transport>::<address>" (git-remote-gcrypt,
+        // persistent-https::, codecommit::, hg:: ...). Git checks for it before "://", and the
+        // address may itself be in that form, so every prefix is kept and the address that
+        // remains is sanitized like any other URL. A loop, not recursion: the config can hold
+        // thousands of prefixes.
+        var helpers = 0;
+        while (HelperPrefixLength(value.AsSpan(helpers)) is var length and > 0)
+        {
+            helpers += length + 2;
+        }
+
+        var address = value[helpers..];
+        var result = helpers > 0 && address.Any(char.IsWhiteSpace)
+            ? HiddenUrl
+            : SanitizeAddress(address);
+        return Cut(string.Concat(value.AsSpan(0, helpers), result), MaxUrlLength);
+    }
+
+    /// <summary>Sanitizes a URL, scp-like address or local path that has no remote-helper prefix.</summary>
+    private static string SanitizeAddress(string value)
+    {
         var scheme = value.IndexOf("://", StringComparison.Ordinal);
-        string result;
         if (scheme > 0 && IsScheme(value.AsSpan(0, scheme)))
         {
             var rest = value[(scheme + 3)..];
@@ -163,25 +198,119 @@ internal sealed class GitContextReader : IGitContextReader
                 authority = authority[(at + 1)..];
             }
 
+            if (!IsHostAndPort(authority))
+            {
+                // What is left is not a host, so part of the user information may still be in it
+                // (https://user:pa/SECRET@host, https://user:SECRET@host\path).
+                return string.Concat(value.AsSpan(0, scheme + 3), HiddenUrl);
+            }
+
             var cut = path.IndexOfAny(['?', '#']);
             if (cut >= 0)
             {
                 path = path[..cut];
             }
 
-            result = string.Concat(value.AsSpan(0, scheme + 3), authority, path);
-        }
-        else
-        {
-            // scp-like "user@host:path", or a local path. User information can only come before
-            // the first '/', so a local path such as /srv/a@b/repo is left alone.
-            var slash = value.IndexOfAny(['/', '\\']);
-            var head = slash < 0 ? value : value[..slash];
-            var at = head.LastIndexOf('@');
-            result = at >= 0 ? value[(at + 1)..] : value;
+            return string.Concat(value.AsSpan(0, scheme + 3), authority, path);
         }
 
-        return Cut(result, MaxUrlLength);
+        // scp-like "user@host:path", or a local path. User information can only come before
+        // the first '/', so a local path such as /srv/a@b/repo is left alone.
+        var slash = value.IndexOfAny(['/', '\\']);
+        var head = slash < 0 ? value : value[..slash];
+        var userEnd = head.LastIndexOf('@');
+        var remainder = userEnd >= 0 ? value[(userEnd + 1)..] : value;
+
+        var hostEnd = ScpHostLength(remainder);
+        if (hostEnd < 0 || (userEnd < 0 && hostEnd == 1 && char.IsAsciiLetter(remainder[0])))
+        {
+            // No host part: a local path (a drive letter such as C:\repo included).
+            return remainder;
+        }
+
+        return IsHost(remainder.AsSpan(0, hostEnd)) ? remainder : HiddenUrl;
+    }
+
+    /// <summary>
+    /// The length of a <c>&lt;transport&gt;</c> before <c>::</c> at the start of
+    /// <paramref name="value"/>, using git's rule (a letter, then letters, digits, '+', '-' or
+    /// '.'); 0 when there is none.
+    /// </summary>
+    private static int HelperPrefixLength(ReadOnlySpan<char> value)
+    {
+        var separator = value.IndexOf("::", StringComparison.Ordinal);
+        return separator > 0 && IsScheme(value[..separator]) ? separator : 0;
+    }
+
+    /// <summary>
+    /// Where the host of an scp-like address ends (the ':' after it, past a bracketed IPv6
+    /// address), or -1 when the address has no ':' before its first '/' and is a local path.
+    /// </summary>
+    private static int ScpHostLength(string value)
+    {
+        var slash = value.IndexOfAny(['/', '\\']);
+        var head = slash < 0 ? value.AsSpan() : value.AsSpan(0, slash);
+        var start = 0;
+        if (head.Length > 0 && head[0] == '[' && head.IndexOf(']') is var close and > 0)
+        {
+            start = close;
+        }
+
+        var colon = head[start..].IndexOf(':');
+        return colon < 0 ? -1 : start + colon;
+    }
+
+    /// <summary>
+    /// True when <paramref name="authority"/> is empty (<c>file:///</c>) or a host with an
+    /// optional numeric port.
+    /// </summary>
+    private static bool IsHostAndPort(string authority)
+    {
+        if (authority.Length == 0)
+        {
+            return true;
+        }
+
+        var hostEnd = authority[0] == '[' ? authority.IndexOf(']') + 1 : authority.IndexOf(':');
+        if (hostEnd == 0)
+        {
+            // A '[' without its ']'.
+            return false;
+        }
+
+        var host = hostEnd < 0 ? authority : authority[..hostEnd];
+        var port = hostEnd < 0 ? "" : authority[hostEnd..];
+        return IsHost(host) && (port.Length == 0 || (port[0] == ':' && port.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0));
+    }
+
+    /// <summary>
+    /// True when <paramref name="host"/> is a bracketed IP literal, or a registered name made of
+    /// RFC 3986 unreserved characters, percent escapes and sub-delimiters.
+    /// </summary>
+    private static bool IsHost(ReadOnlySpan<char> host)
+    {
+        if (host.Length >= 2 && host[0] == '[' && host[^1] == ']')
+        {
+            foreach (var c in host[1..^1])
+            {
+                if (!char.IsAsciiLetterOrDigit(c) && c is not (':' or '.' or '%' or '-' or '_' or '~'))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        foreach (var c in host)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '.' or '_' or '~' or '%' or '!' or '$' or '&' or '\'' or '(' or ')' or '*' or '+' or ',' or ';' or '='))
+            {
+                return false;
+            }
+        }
+
+        return host.Length > 0;
     }
 
     /// <summary>Parses HEAD's content: the branch, or the detached commit. False when it is neither.</summary>

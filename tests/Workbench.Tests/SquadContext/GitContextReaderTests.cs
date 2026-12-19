@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Sockets;
+using Workbench.Core.IO;
 using Workbench.Core.SquadContext;
 
 namespace Workbench.Tests.SquadContext;
@@ -188,19 +190,92 @@ public sealed class GitContextReaderTests : IDisposable
         Assert.Null(none.RemoteUrl);
     }
 
-    [Fact]
-    public void TheRemoteUrlNeverCarriesTheUserOrToken()
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("https://x-access-token:{0}@github.com/example/project.git?token={0}#{0}", "https://github.com/example/project.git")]
+    [InlineData("gcrypt::https://x-access-token:{0}@github.com/example/project.git", "gcrypt::https://github.com/example/project.git")]
+    [InlineData("persistent-https::https://{0}@github.com/example/project", "persistent-https::https://github.com/example/project")]
+    public void TheRemoteUrlNeverCarriesTheUserOrToken(string written, string shown)
     {
-        Clone("repo", config: $"[remote \"origin\"]\n\turl = https://x-access-token:{Token}@github.com/example/project.git?token={Token}#{Token}\n");
+        var url = string.Format(CultureInfo.InvariantCulture, written, Token);
+        Clone("repo", config: $"[remote \"origin\"]\n\turl = {url}\n");
 
         var context = Reader().Read(_tree.Dir("repo"))!;
 
-        Assert.Equal("https://github.com/example/project.git", context.RemoteUrl);
+        Assert.Equal(shown, context.RemoteUrl);
         Assert.DoesNotContain(Token, context.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("x-access-token", context.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Git's remote-helper form, <c>&lt;transport&gt;::&lt;address&gt;</c>: the transport is kept
+    /// and the address loses its user information like any other URL, however many prefixes there
+    /// are. Bishop's review of #218 (R1) found the first two shown with the token.
+    /// </summary>
     [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("gcrypt::https://user:SECRET@host.example/r.git", "gcrypt::https://host.example/r.git")]
+    [InlineData("persistent-https::https://SECRET@host.example/r", "persistent-https::https://host.example/r")]
+    [InlineData("hg::https://u:SECRET@host.example/r?t=SECRET#SECRET", "hg::https://host.example/r")]
+    [InlineData("codecommit::us-east-1://SECRET@repo", "codecommit::us-east-1://repo")]
+    [InlineData("gcrypt::user:SECRET@host.example:r.git", "gcrypt::host.example:r.git")]
+    [InlineData("a::b+c::https://SECRET@host.example/r", "a::b+c::https://host.example/r")]
+    [InlineData("ext::sshpass -p SECRET ssh host.example %S r", "ext::(hidden)")]
+    [InlineData("gcrypt::/srv/repos/r.git", "gcrypt::/srv/repos/r.git")]
+    public void RemoteHelperUrlsKeepTheTransportAndLoseTheCredentials(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-13")]
+    public void ThousandsOfRemoteHelperPrefixesStillLoseTheCredentials()
+    {
+        var prefixes = string.Concat(Enumerable.Repeat("x::", 20_000));
+
+        var sanitized = GitContextReader.SanitizeRemoteUrl(prefixes + "https://SECRET@host.example/r");
+
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+        Assert.True(sanitized.Length <= GitContextReader.MaxUrlLength);
+    }
+
+    /// <summary>
+    /// Fails closed: when what is left after the user information is not a host (and optional
+    /// port), or the URL holds a control character, the URL is hidden rather than shown as written.
+    /// </summary>
+    [Theory]
+    [Trait("Security", "SEC-13")]
+    [InlineData("https://user:SECRET@host.example\\o\\r.git", "https://(hidden)")]
+    [InlineData("https://user:pa/SECRET@host.example/r", "https://(hidden)")]
+    [InlineData("https://u:SECRET@host example/r", "https://(hidden)")]
+    [InlineData("https://u:SECRET@[::1/r", "https://(hidden)")]
+    [InlineData("a b://u:SECRET@host.example/r", "(hidden)")]
+    [InlineData("https://host.example/r\nhttps://u:SECRET@host.example/r", "(hidden)")]
+    public void AUrlThatCannotBeReadWithConfidenceIsHidden(string url, string expected)
+    {
+        var sanitized = GitContextReader.SanitizeRemoteUrl(url);
+
+        Assert.Equal(expected, sanitized);
+        Assert.DoesNotContain("SECRET", sanitized, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ssh://git@[::1]:22/o/r.git", "ssh://[::1]:22/o/r.git")]
+    [InlineData("git@[fe80::1]:o/r.git", "[fe80::1]:o/r.git")]
+    [InlineData("[::1]:o/r.git", "[::1]:o/r.git")]
+    [InlineData("C:\\repos\\r.git", "C:\\repos\\r.git")]
+    [InlineData("C:/repos/r.git", "C:/repos/r.git")]
+    [InlineData("/srv/my repos/r.git", "/srv/my repos/r.git")]
+    public void IpLiteralsDrivePathsAndLocalPathsAreShownAsWritten(string url, string expected)
+    {
+        Assert.Equal(expected, GitContextReader.SanitizeRemoteUrl(url));
+    }
+
+    [Theory]
+    [Trait("Security", "SEC-13")]
     [InlineData("https://user:token@github.com/o/r.git", "https://github.com/o/r.git")]
     [InlineData("https://token@github.com/o/r.git", "https://github.com/o/r.git")]
     [InlineData("https://us@er:p@ss@host.example/p", "https://host.example/p")]
@@ -322,6 +397,171 @@ public sealed class GitContextReaderTests : IDisposable
         var finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
         Assert.True(ReferenceEquals(finished, read), "reading a FIFO HEAD blocked");
         Assert.Null(await read);
+    }
+
+    /// <summary>
+    /// A <c>gitdir:</c> pointer with a control character in it is reported, not followed, even
+    /// when a folder of that exact name exists and holds a valid HEAD. Unix only: Windows does not
+    /// allow control characters in file names.
+    /// </summary>
+    [Fact]
+    public void AGitdirPointerWithAControlCharacterIsReportedNotFollowed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows does not allow control characters in file names.");
+        var real = Clone("real\u0007git");
+        var repo = _tree.Dir("repo");
+        File.WriteAllText(Path.Combine(repo, ".git"), $"gitdir: {Path.Combine(real, ".git")}\n");
+
+        var context = Reader().Read(repo);
+
+        Assert.NotNull(context);
+        Assert.Null(context.Branch);
+        Assert.Null(context.RemoteUrl);
+        Assert.NotNull(context.Problem);
+    }
+
+    /// <summary>
+    /// A <c>commondir</c> with a control character in it is not followed: the worktree's own git
+    /// folder stays the common one, so the config in the named folder is never read. Unix only.
+    /// </summary>
+    [Fact]
+    public void ACommondirWithAControlCharacterIsNotFollowed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows does not allow control characters in file names.");
+        var common = Clone("common\u0007repo");
+        var admin = _tree.Dir("admin");
+        Write(Path.Combine(admin, "HEAD"), "ref: refs/heads/feature\n");
+        Write(Path.Combine(admin, "commondir"), Path.Combine(common, ".git") + "\n");
+        var root = _tree.Dir("wt");
+        File.WriteAllText(Path.Combine(root, ".git"), $"gitdir: {admin}\n");
+
+        var context = Reader().Read(root)!;
+
+        Assert.Equal("feature", context.Branch);
+        Assert.False(context.IsLinkedWorktree);
+        Assert.Equal(root, context.RepositoryRoot);
+        Assert.Null(context.RemoteUrl);
+    }
+
+    [Fact]
+    public async Task AGitFileThatIsASpecialFileIsReportedWithoutBlocking()
+    {
+        var repo = _tree.Dir("repo");
+        using var keep = CreateSpecialFile(Path.Combine(repo, ".git"));
+
+        var read = Task.Run(() => Reader().Read(repo), TestContext.Current.CancellationToken);
+        var finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        Assert.True(ReferenceEquals(finished, read), "reading a FIFO .git blocked");
+        var context = await read;
+        Assert.NotNull(context);
+        Assert.Equal("The .git file could not be read.", context.Problem);
+        Assert.Null(context.Branch);
+    }
+
+    /// <summary>
+    /// A <c>.git</c> file larger than the cap, or a link to a <c>.git</c> file, is reported as
+    /// unreadable and never followed, even when it would name a real git folder.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AGitFileThatIsTooLargeOrALinkIsReportedNotFollowed(bool link)
+    {
+        var real = Clone("real");
+        var repo = _tree.Dir("repo");
+        var pointer = $"gitdir: {Path.Combine(real, ".git")}\n";
+        if (link)
+        {
+            var target = Path.Combine(_tree.Dir("elsewhere"), "dotgit");
+            File.WriteAllText(target, pointer);
+            File.CreateSymbolicLink(Path.Combine(repo, ".git"), target);
+        }
+        else
+        {
+            File.WriteAllText(Path.Combine(repo, ".git"), pointer + new string('#', GitContextReader.MaxFileBytes));
+        }
+
+        var context = Reader().Read(repo);
+
+        Assert.NotNull(context);
+        Assert.Null(context.Branch);
+        Assert.Equal("The .git file could not be read.", context.Problem);
+    }
+
+    /// <summary>
+    /// Repository-controlled display text is capped: a branch or remote name at
+    /// <see cref="GitContextReader.MaxNameLength"/> characters, a remote URL at
+    /// <see cref="GitContextReader.MaxUrlLength"/>, each ending in an ellipsis when cut.
+    /// </summary>
+    [Fact]
+    public void LongBranchRemoteNamesAndUrlsAreCutWithAnEllipsis()
+    {
+        var branch = new string('b', GitContextReader.MaxNameLength + 50);
+        var remote = new string('r', GitContextReader.MaxNameLength + 50);
+        var url = "https://host.example/" + new string('p', GitContextReader.MaxUrlLength + 50);
+        Clone("repo", head: $"ref: refs/heads/{branch}\n", config: $"[remote \"{remote}\"]\n\turl = {url}\n");
+
+        var context = Reader().Read(_tree.Dir("repo"))!;
+
+        Assert.Equal(GitContextReader.MaxNameLength, context.Branch!.Length);
+        Assert.EndsWith("…", context.Branch, StringComparison.Ordinal);
+        Assert.Equal(GitContextReader.MaxNameLength, context.RemoteName!.Length);
+        Assert.EndsWith("…", context.RemoteName, StringComparison.Ordinal);
+        Assert.Equal(GitContextReader.MaxUrlLength, context.RemoteUrl!.Length);
+        Assert.EndsWith("…", context.RemoteUrl, StringComparison.Ordinal);
+        Assert.StartsWith("https://host.example/ppp", context.RemoteUrl, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Git accepts only the exact, lower-case <c>gitdir:</c> prefix. Any other spelling, and an
+    /// empty pointer, is reported and never followed, even when the rest of the line names a real
+    /// git folder.
+    /// </summary>
+    [Theory]
+    [InlineData("GITDIR: {0}")]
+    [InlineData("Gitdir: {0}")]
+    [InlineData("gitdir:   ")]
+    public void AGitFileThatIsNotAnExactGitdirPointerIsReportedNotFollowed(string line)
+    {
+        var real = Clone("real");
+        var repo = _tree.Dir("repo");
+        File.WriteAllText(Path.Combine(repo, ".git"), string.Format(CultureInfo.InvariantCulture, line, Path.Combine(real, ".git")) + "\n");
+
+        var context = Reader().Read(repo);
+
+        Assert.NotNull(context);
+        Assert.Null(context.Branch);
+        Assert.Equal("The .git file does not name a git folder.", context.Problem);
+    }
+
+    /// <summary>
+    /// <see cref="IGitContextReader.Read"/> never throws for what it finds in the git folder: an
+    /// unexpected error while reading is reported as an unreadable git folder. The fault is put in
+    /// with the <see cref="RegularFile"/> test seam, which Windows never reaches.
+    /// </summary>
+    [Fact]
+    public void AnErrorWhileReadingTheGitFolderIsReportedAsUnreadable()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows opens the file without the native calls the seam replaces.");
+        var repo = Clone("repo");
+
+        GitContext? context;
+        using (RegularFile.UseCalls(new ThrowingCalls()))
+        {
+            context = Reader().Read(repo);
+        }
+
+        Assert.NotNull(context);
+        Assert.Null(context.Branch);
+        Assert.Null(context.RemoteUrl);
+        Assert.Equal("The repository's git folder could not be read.", context.Problem);
+    }
+
+    private sealed class ThrowingCalls : RegularFile.IUnixCalls
+    {
+        public int Open(byte[] path, int flags) => throw new ArgumentException("A path the platform refused.");
+
+        public int FStat(int fd, byte[] buffer, bool isMacOS) => throw new ArgumentException("Not reached.");
     }
 
     [Fact]
