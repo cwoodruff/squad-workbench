@@ -160,7 +160,7 @@ internal sealed partial class ApprovalCardViewModel : NeedsYouEntryViewModel
     private static string MemberName(ApprovalMember? member) => member switch
     {
         { Kind: ApprovalMemberKind.Coordinator } => "Coordinator (the session's own agent)",
-        { IsKnown: true } => "Reported by the agent, not verified: " + ApprovalText.MakeVisible(member.Name!),
+        { IsKnown: true } => ApprovalText.ReportedName(member.Name!),
         _ => "Unknown member",
     };
 }
