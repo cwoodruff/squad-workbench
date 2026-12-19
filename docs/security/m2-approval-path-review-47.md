@@ -1,5 +1,17 @@
 ## Bishop: M2 security review of the approval path (main @ 031122a)
 
+> **Status at M2 exit (2026-12-18).** The review below is a snapshot at `031122a` and is kept as written. Since then:
+>
+> - [#47](https://github.com/cwoodruff/squad-workbench/issues/47) was closed by the Product Owner on 2026-12-18 ([closing comment](https://github.com/cwoodruff/squad-workbench/issues/47#issuecomment-7842927991)).
+> - [#179](https://github.com/cwoodruff/squad-workbench/issues/179) is fixed by [#174](https://github.com/cwoodruff/squad-workbench/pull/174). The remainder (space-like characters and homoglyphs, and the SEC-10 test gaps) is tracked in [#195](https://github.com/cwoodruff/squad-workbench/issues/195) and [#197](https://github.com/cwoodruff/squad-workbench/issues/197) (M3).
+> - [#180](https://github.com/cwoodruff/squad-workbench/issues/180) is fixed by [#194](https://github.com/cwoodruff/squad-workbench/pull/194).
+> - [#182](https://github.com/cwoodruff/squad-workbench/issues/182) is fixed.
+> - [#181](https://github.com/cwoodruff/squad-workbench/issues/181) (the Write and MCP cards do not show the payload) is an accepted follow-up.
+> - In the closing comment on #47, the Product Owner accepted three residual risks that have no issue:
+>   1. Nothing limits how many paths and URLs one request can carry, and the set of used approval ids grows for as long as the broker runs.
+>   2. Secrets in commands are redacted only by pattern matching.
+>   3. The CLI uses the deny-all broker.
+
 **Verdict: code review PASSES, no bypass found. #47 stays OPEN: its acceptance criteria are not yet met (evidence gaps below).**
 
 ### Reviewed and sound
