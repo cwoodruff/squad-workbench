@@ -1254,14 +1254,18 @@ public sealed class FirstTurnClaimTests
             onDispose: () =>
             {
                 // Nothing here ends the process: it is gone only if the session ended it before the dispose.
-                goneAtDispose = real.WaitGone(TimeSpan.FromSeconds(5));
+                goneAtDispose = real.WaitGone(TimeSpan.FromSeconds(10));
                 return Task.CompletedTask;
             },
             table: new SystemProcessTable(),
-            snapshot: real.Snapshot);
+
+            // The claim sees the runtime only once it has reported its child, so the stop has a tree to end,
+            // not just a root (Kane R1 on #246): a root-only kill would leave the child for the SDK to stop.
+            snapshot: real.SnapshotOnceTheChildIsReported);
 
         var session = await rig.StartAsync(Ct);
         Assert.True(real.IsRunning);
+        Assert.True(real.IsChildRunning, "The runtime's child was not running before the stop.");
         await session.StopAsync(Ct);
 
         Assert.True(goneAtDispose, "The runtime or its child was still running when the SDK client was disposed.");
@@ -1286,11 +1290,17 @@ public sealed class FirstTurnClaimTests
             start.ArgumentList.Add("120");
             _agent = Process.Start(start) ?? throw new InvalidOperationException("The fake agent did not start.");
             var line = await _agent.StandardOutput.ReadLineAsync(ct) ?? throw new InvalidOperationException("The fake agent reported nothing.");
-            _child = int.Parse(line.Split(' ')[2], CultureInfo.InvariantCulture);
+            Volatile.Write(ref _child, int.Parse(line.Split(' ')[2], CultureInfo.InvariantCulture));
         }
+
+        public bool IsChildRunning => ChildRunning();
 
         public IReadOnlyList<RuntimeProcess> Snapshot() =>
             _agent is { } agent && !agent.HasExited ? [new RuntimeProcess(agent.Id, Own)] : [];
+
+        // Empty until the agent has reported a running child.
+        public IReadOnlyList<RuntimeProcess> SnapshotOnceTheChildIsReported() =>
+            ChildRunning() ? Snapshot() : [];
 
         public bool WaitGone(TimeSpan timeout)
         {
@@ -1333,7 +1343,7 @@ public sealed class FirstTurnClaimTests
             if (ChildRunning())
             {
                 using var child = Process.GetProcessById(_child);
-                child.Kill();
+                ProcessTree.Kill(child);
             }
 
             return ValueTask.CompletedTask;
@@ -1341,14 +1351,15 @@ public sealed class FirstTurnClaimTests
 
         private bool ChildRunning()
         {
-            if (_child == 0)
+            var pid = Volatile.Read(ref _child);
+            if (pid == 0)
             {
                 return false;
             }
 
             try
             {
-                using var child = Process.GetProcessById(_child);
+                using var child = Process.GetProcessById(pid);
                 return !child.HasExited;
             }
             catch (ArgumentException)
