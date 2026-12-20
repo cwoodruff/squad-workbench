@@ -10,8 +10,8 @@ namespace Workbench.Tests.Architecture;
 /// document read or a root resolution can start a <c>squad health</c> run. This class proves, on the
 /// compiled Core, App and Cli, where the readers that can do that can be reached from. The readers are
 /// <see cref="ISquadDocumentProvider"/>, <see cref="ISquadRosterReader"/>,
-/// <see cref="ISquadConfigReader"/>, <see cref="ISquadHealthRunner"/> and, once #55 adds it,
-/// <c>ISquadRootResolver</c>.
+/// <see cref="ISquadConfigReader"/>, <see cref="ISquadHealthRunner"/> and <see cref="ISquadRootResolver"/>
+/// (added by #245; the seeds look it up by name).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -24,8 +24,8 @@ namespace Workbench.Tests.Architecture;
 /// <c>ProjectDetector</c>, which runs on the session-start path, cannot read a document (Kane #247
 /// V3).</description></item>
 /// <item><description>The composition root registers readers but calls none of them, in its own code
-/// or in a lambda it registers. The one pinned exception is the factory that builds the health
-/// runner's state-backend source. So it cannot hand out a delegate that reads, whatever type carries
+/// or in a lambda it registers. The two pinned exceptions are the factories that build the health
+/// runner's state-backend source and team-root source. So it cannot hand out a delegate that reads, whatever type carries
 /// that delegate (Kane #247 V4).</description></item>
 /// <item><description>The Squad tab's factory, which <c>SessionDetailViewModelFactory.Create</c> calls
 /// on every detail-screen build, is analyzed as a root too. It may name readers and construct the
@@ -90,13 +90,18 @@ public sealed class SquadReadIsolationTests
         Health + "ISquadHealthRunner",
         Health + "SquadHealthRunner",
         Context + "BackendAwareDocumentProvider",
+        Context + "ILinkedRootResolver",
         Context + "ISquadConfigReader",
         Context + "ISquadDocumentProvider",
         Context + "ISquadDocumentRequestCheck",
+        Context + "ISquadRootResolver",
         Context + "ISquadRosterReader",
         Context + "ISquadStateBackendSource",
+        Context + "ISquadTeamRootSource",
+        Context + "LinkedTeamDocumentProvider",
         Context + "SquadConfigReader",
         Context + "SquadDocumentProvider",
+        Context + "SquadRootResolver",
         Context + "SquadRosterReader",
     ];
 
@@ -114,23 +119,30 @@ public sealed class SquadReadIsolationTests
         Root + " -> " + Health + "ISquadHealthRunner",
         Root + " -> " + Health + "SquadHealthRunner",
         Root + " -> " + Context + "BackendAwareDocumentProvider",
+        Root + " -> " + Context + "ILinkedRootResolver",
         Root + " -> " + Context + "ISquadConfigReader",
         Root + " -> " + Context + "ISquadDocumentProvider",
         Root + " -> " + Context + "ISquadDocumentRequestCheck",
+        Root + " -> " + Context + "ISquadRootResolver",
         Root + " -> " + Context + "ISquadRosterReader",
         Root + " -> " + Context + "ISquadStateBackendSource",
+        Root + " -> " + Context + "ISquadTeamRootSource",
+        Root + " -> " + Context + "LinkedTeamDocumentProvider",
         Root + " -> " + Context + "SquadConfigReader",
         Root + " -> " + Context + "SquadDocumentProvider",
+        Root + " -> " + Context + "SquadRootResolver",
         Root + " -> " + Context + "SquadRosterReader",
     ];
 
     /// <summary>
-    /// The composition root's one call on a reader: the static factory that wraps the health runner
-    /// as the document provider's state-backend source (#244). It builds an object and reads nothing.
+    /// The composition root's two calls on a reader: the static factories that wrap the health runner
+    /// as the document provider's state-backend source (#244) and as the root resolver's team-root
+    /// source (#245). Each builds an object and reads nothing.
     /// </summary>
     private static readonly string[] PinnedRootCalls =
     [
         Root + " -> " + Health + "SquadHealthRunner.StateBackendSourceFor",
+        Root + " -> " + Health + "SquadHealthRunner.TeamRootSourceFor",
     ];
 
     /// <summary>Delegates the tab hands to other Workbench code: results posted to the UI thread, which runs them once.</summary>
@@ -224,16 +236,15 @@ public sealed class SquadReadIsolationTests
     private static HashSet<Type> Roots() =>
         [typeof(WorkbenchCoreServiceCollectionExtensions), Gated().Single(type => type.FullName == TabFactory)];
 
-    /// <summary>The guarded contracts. The resolver is looked up by name, so it is covered as soon as #55 adds it.</summary>
+    /// <summary>
+    /// The guarded contracts. The resolver is still looked up by name, as it was before #245 added it,
+    /// and now a missing one fails the scan instead of being skipped.
+    /// </summary>
     private static HashSet<Type> Seeds()
     {
-        var seeds = new HashSet<Type> { typeof(ISquadDocumentProvider), typeof(ISquadRosterReader), typeof(ISquadConfigReader), typeof(ISquadHealthRunner) };
-        if (typeof(ISquadDocumentProvider).Assembly.GetType(Context + "ISquadRootResolver") is { } resolver)
-        {
-            seeds.Add(resolver);
-        }
-
-        return seeds;
+        var resolver = typeof(ISquadDocumentProvider).Assembly.GetType(Context + "ISquadRootResolver")
+            ?? throw new InvalidOperationException($"{Context}ISquadRootResolver was not found; update the risk 13 seeds.");
+        return [typeof(ISquadDocumentProvider), typeof(ISquadRosterReader), typeof(ISquadConfigReader), typeof(ISquadHealthRunner), resolver];
     }
 
     /// <summary>The Squad tab: the tab and its factory, and the two view models the tab hands its reads to.</summary>

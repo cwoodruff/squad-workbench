@@ -715,13 +715,20 @@ public sealed class SquadTabTests(HeadlessSetup headless)
 
         Assert.NotNull(host.Get<SquadTabViewModelFactory>().Create());
 
-        // Since #244 the registered provider is the state-backend-aware one, wrapping the local provider (WB-054).
+        // Since #245 the registered provider is the linked-team one (WB-055), wrapping the
+        // state-backend-aware one (#244, WB-054), which wraps the local provider.
         var documents = host.Get<ISquadDocumentProvider>();
-        Assert.Equal("BackendAwareDocumentProvider", documents.GetType().Name);
-        var local = documents.GetType().GetField("_local", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(documents);
+        Assert.Equal("LinkedTeamDocumentProvider", documents.GetType().Name);
+        var backendAware = Field(documents, "_inner");
+        Assert.Equal("BackendAwareDocumentProvider", backendAware?.GetType().Name);
+        var local = Field(backendAware, "_local");
         Assert.Equal("SquadDocumentProvider", local?.GetType().Name);
+        Assert.Equal("SquadRootResolver", Field(documents, "_resolver")?.GetType().Name);
         Assert.Equal("SquadHealthRunner", host.Get<ISquadHealthRunner>().GetType().Name);
         Assert.NotNull(host.Host.Services.GetRequiredService<SessionDetailViewModelFactory>());
+
+        static object? Field(object? owner, string name) =>
+            owner?.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(owner);
     }
 
     /// <summary>
