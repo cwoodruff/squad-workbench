@@ -58,29 +58,48 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
 
     private static NewSessionViewModel Create(TestAppHost app) => app.Get<NewSessionViewModelFactory>().Create();
 
-    /// <summary>Runs UI jobs until <paramref name="done"/> holds; reads finish on other threads.</summary>
-    private static void PumpUntil(Func<bool> done)
+    /// <summary>
+    /// Runs <paramref name="test"/> on the headless UI thread with <see cref="HeadlessUiTurns"/> installed,
+    /// so every wait wakes on the event itself: work the screen posts back to the UI thread, or a fake
+    /// recording a call (Kane R2 on #266). The hang guard fails the test; it is never a pass condition.
+    /// </summary>
+    private Task Run(Action<HeadlessUiTurns> test) => headless.RunAsync(() =>
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        Dispatcher.UIThread.RunJobs();
-        while (!done())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting on the UI thread.");
-            Thread.Sleep(5);
-            Dispatcher.UIThread.RunJobs();
-        }
+        using var ui = HeadlessUiTurns.Install();
+        test(ui);
+    });
+
+    /// <summary>
+    /// After the screen was closed with <paramref name="tracker"/> open: runs what the close posted to
+    /// either UI queue while the close's marker still applies, then lets every task and async operation
+    /// the close started end (on the task events, not a timer), then runs the UI queues once more. Checks
+    /// that the tracker saw <paramref name="probe"/>, the test's own <c>Task.Run</c>, so a tracker that
+    /// sees nothing fails the test instead of passing it.
+    /// </summary>
+    private static void Settle(HeadlessUiTurns ui, TestAppHost app, ScheduledTaskTracker tracker, Task probe)
+    {
+        var manual = (ManualUiDispatcher)app.Get<Workbench.App.Threading.IUiDispatcher>();
+        ui.Drain();
+        manual.Drain();
+        tracker.Close();
+        tracker.WaitForAll(ui);
+        ui.Drain();
+        manual.Drain();
+
+        Assert.True(probe.IsCompleted);
+        Assert.True(tracker.Scheduled >= 1, "The task tracker did not see the probe's Task.Run.");
     }
 
     // ---- AC 1 and AC 2, through the real detector and the real hosts reader ----
 
     /// <summary>AC 1: a fixture project configured only for another host shows the warning and the command.</summary>
     [Fact]
-    public Task AFixtureProjectConfiguredOnlyForAnotherHostShowsTheWarning() => headless.RunAsync(() =>
+    public Task AFixtureProjectConfiguredOnlyForAnotherHostShowsTheWarning() => Run(ui =>
     {
         using var app = With();
         using var vm = Create(app);
         vm.Folder = SquadFolder("claude-only", """{ "version": 1, "clients": ["claude"] }""");
-        PumpUntil(() => vm.FinishedHostReads == 1);
+        ui.RunUntil(() => vm.FinishedHostReads == 1);
 
         Assert.Equal(SquadHosts.WarningText, vm.HostsWarning);
         Assert.Equal("squad client add copilot", vm.AddCopilotCommand);
@@ -91,24 +110,24 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
     [Theory]
     [InlineData("""{ "version": 1, "defaultModel": "claude-sonnet-4.5" }""")]
     [InlineData("""{ "version": 1, "clients": ["copilot", "claude"] }""")]
-    public Task AProjectWithNoClientsKeyOrWithCopilotShowsNoWarning(string config) => headless.RunAsync(() =>
+    public Task AProjectWithNoClientsKeyOrWithCopilotShowsNoWarning(string config) => Run(ui =>
     {
         using var app = With();
         using var vm = Create(app);
         vm.Folder = SquadFolder("no-warning", config);
-        PumpUntil(() => vm.FinishedHostReads == 1);
+        ui.RunUntil(() => vm.FinishedHostReads == 1);
 
         Assert.Null(vm.HostsWarning);
         Assert.Null(vm.AddCopilotCommand);
     });
 
     [Fact]
-    public Task ASquadProjectWithNoConfigShowsNoWarning() => headless.RunAsync(() =>
+    public Task ASquadProjectWithNoConfigShowsNoWarning() => Run(ui =>
     {
         using var app = With();
         using var vm = Create(app);
         vm.Folder = SquadFolder("no-config", config: null);
-        PumpUntil(() => vm.FinishedHostReads == 1);
+        ui.RunUntil(() => vm.FinishedHostReads == 1);
 
         Assert.Null(vm.HostsWarning);
     });
@@ -120,24 +139,24 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
     /// and starting completes and opens the session. The read is still pending afterwards.
     /// </summary>
     [Fact]
-    public Task TheSessionStartsWhileTheHostsReadNeverCompletes() => headless.RunAsync(() =>
+    public Task TheSessionStartsWhileTheHostsReadNeverCompletes() => Run(ui =>
     {
         var detector = new ControlledProjectDetector();
-        var clients = new ControlledClientsReader();
-        using var app = With(detector, clients);
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
         using var vm = Create(app);
         var folder = Folder("hanging");
         vm.Folder = folder;
-        PumpUntil(() => detector.Calls.Count == 1);
+        ui.RunUntil(() => detector.Calls.Count == 1);
         detector.Calls[0].Complete(ControlledProjectDetector.Squad(folder));
-        PumpUntil(() => !vm.IsChecking && clients.Calls.Count == 1);
+        ui.RunUntil(() => !vm.IsChecking && clients.Calls.Count == 1);
         vm.Prompt = "go";
 
         Assert.False(clients.Calls[0].Result.IsCompleted);
         Assert.True(vm.StartCommand.CanExecute(null));
 
         vm.StartCommand.Execute(null);
-        PumpUntil(() => app.Sessions.Started.Count == 1 && !vm.IsStarting);
+        ui.RunUntil(() => app.Sessions.Started.Count == 1 && !vm.IsStarting);
 
         Assert.Equal(folder, app.Sessions.Started.Single().WorkingDirectory);
         Assert.NotNull(app.Get<INavigator>().CurrentSession);
@@ -148,30 +167,30 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
 
     /// <summary>Risk 13: the hosts are read only after detection reports Squad, off the UI thread, for that project.</summary>
     [Fact]
-    public Task TheHostsAreReadOnlyAfterDetectionReportsSquadAndOffTheUiThread() => headless.RunAsync(() =>
+    public Task TheHostsAreReadOnlyAfterDetectionReportsSquadAndOffTheUiThread() => Run(ui =>
     {
         var detector = new ControlledProjectDetector();
-        var clients = new ControlledClientsReader();
-        using var app = With(detector, clients);
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
         using var vm = Create(app);
 
         var plain = Folder("plain");
         vm.Folder = plain;
-        PumpUntil(() => detector.Calls.Count == 1);
-        Dispatcher.UIThread.RunJobs();
+        ui.RunUntil(() => detector.Calls.Count == 1);
+        ui.Drain();
         Assert.Empty(clients.Calls);
         detector.Calls[0].Complete(ControlledProjectDetector.Plain(plain));
-        PumpUntil(() => !vm.IsChecking);
+        ui.RunUntil(() => !vm.IsChecking);
         Assert.Empty(clients.Calls);
         Assert.False(vm.HostsReadStarted);
 
         var squad = Folder("squad");
         vm.Folder = squad;
-        PumpUntil(() => detector.Calls.Count == 2);
-        Dispatcher.UIThread.RunJobs();
+        ui.RunUntil(() => detector.Calls.Count == 2);
+        ui.Drain();
         Assert.Empty(clients.Calls);
         detector.Calls[1].Complete(ControlledProjectDetector.Squad(squad));
-        PumpUntil(() => clients.Calls.Count == 1);
+        ui.RunUntil(() => clients.Calls.Count == 1);
 
         var call = clients.Calls[0];
         Assert.Equal(squad, call.Project.WorkingDirectory);
@@ -179,34 +198,34 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
         Assert.False(call.OnUiThread);
 
         call.Complete(new SquadClients(ConfigStatus.Read, ["claude"]));
-        PumpUntil(() => vm.FinishedHostReads == 1);
+        ui.RunUntil(() => vm.FinishedHostReads == 1);
         Assert.Equal(SquadHosts.WarningText, vm.HostsWarning);
     });
 
     /// <summary>A newer folder cancels the read and drops its late result; the warning goes with the old folder.</summary>
     [Fact]
-    public Task ANewFolderCancelsTheReadAndDropsItsLateResult() => headless.RunAsync(() =>
+    public Task ANewFolderCancelsTheReadAndDropsItsLateResult() => Run(ui =>
     {
         var detector = new ControlledProjectDetector();
-        var clients = new ControlledClientsReader();
-        using var app = With(detector, clients);
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
         using var vm = Create(app);
 
         var first = Folder("first");
         vm.Folder = first;
-        PumpUntil(() => detector.Calls.Count == 1);
+        ui.RunUntil(() => detector.Calls.Count == 1);
         detector.Calls[0].Complete(ControlledProjectDetector.Squad(first));
-        PumpUntil(() => clients.Calls.Count == 1);
+        ui.RunUntil(() => clients.Calls.Count == 1);
         clients.Calls[0].Complete(new SquadClients(ConfigStatus.Read, ["claude"]));
-        PumpUntil(() => vm.FinishedHostReads == 1);
+        ui.RunUntil(() => vm.FinishedHostReads == 1);
         Assert.Equal(SquadHosts.WarningText, vm.HostsWarning);
 
         var second = Folder("second");
         vm.Folder = second;
         Assert.Null(vm.HostsWarning);
-        PumpUntil(() => detector.Calls.Count == 2);
+        ui.RunUntil(() => detector.Calls.Count == 2);
         detector.Calls[1].Complete(ControlledProjectDetector.Squad(second));
-        PumpUntil(() => clients.Calls.Count == 2);
+        ui.RunUntil(() => clients.Calls.Count == 2);
 
         var third = Folder("third");
         vm.Folder = third;
@@ -214,26 +233,120 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
 
         // The reader ignores the token, so the stale result arrives anyway and must be dropped.
         clients.Calls[1].Complete(new SquadClients(ConfigStatus.Read, ["claude"]));
-        PumpUntil(() => vm.FinishedHostReads == 2);
+        ui.RunUntil(() => vm.FinishedHostReads == 2);
         Assert.Null(vm.HostsWarning);
     });
 
     [Fact]
-    public Task ClosingTheScreenCancelsTheRead() => headless.RunAsync(() =>
+    public Task ClosingTheScreenCancelsTheRead() => Run(ui =>
     {
         var detector = new ControlledProjectDetector();
-        var clients = new ControlledClientsReader();
-        using var app = With(detector, clients);
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
         var vm = Create(app);
         var folder = Folder("closing");
         vm.Folder = folder;
-        PumpUntil(() => detector.Calls.Count == 1);
+        ui.RunUntil(() => detector.Calls.Count == 1);
         detector.Calls[0].Complete(ControlledProjectDetector.Squad(folder));
-        PumpUntil(() => clients.Calls.Count == 1);
+        ui.RunUntil(() => clients.Calls.Count == 1);
 
         vm.Dispose();
 
         Assert.True(clients.Calls[0].Token.IsCancellationRequested);
+    });
+
+    public static TheoryData<string> ClosingStates => ["checking", "reading", "read"];
+
+    /// <summary>
+    /// Kane R1 on #266: closing the screen starts no hosts read, whatever state the folder is in. The
+    /// main window disposes the screen when Start opens the session, so a read here would run on the
+    /// session-start path, after the folder's own read was cancelled. The reader fails every call made
+    /// after <see cref="ControlledClientsReader.Close"/>. Every task scheduled while the screen is
+    /// disposed is followed to completion on the runtime's task events, and the UI queues are drained,
+    /// before the assert, so a read through <c>Task.Run</c> is caught as surely as a direct one, with
+    /// no timed wait.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ClosingStates))]
+    public Task ClosingTheScreenStartsNoRead(string state) => Run(ui =>
+    {
+        var detector = new ControlledProjectDetector();
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
+        var vm = Create(app);
+        var folder = Folder("closing-" + state);
+        vm.Folder = folder;
+        ui.RunUntil(() => detector.Calls.Count == 1);
+        if (state != "checking")
+        {
+            detector.Calls[0].Complete(ControlledProjectDetector.Squad(folder));
+            ui.RunUntil(() => clients.Calls.Count == 1);
+        }
+
+        if (state == "read")
+        {
+            clients.Calls[0].Complete(new SquadClients(ConfigStatus.Read, ["claude"]));
+            ui.RunUntil(() => vm.FinishedHostReads == 1);
+            Assert.Equal(SquadHosts.WarningText, vm.HostsWarning);
+        }
+
+        var readsBefore = clients.Calls.Count;
+        using var tracker = ScheduledTaskTracker.Open();
+
+        // The instrument must see a Task.Run of the test's own, or a read through Task.Run could slip past it.
+        var probe = Task.Run(() => { }, TestContext.Current.CancellationToken);
+        clients.Close();
+        vm.Dispose();
+        Settle(ui, app, tracker, probe);
+
+        Assert.Empty(clients.CallsAfterClose);
+        Assert.Equal(readsBefore, clients.Calls.Count);
+    });
+
+    public static TheoryData<string> MainWindowCloses => ["start", "cancel"];
+
+    /// <summary>
+    /// Kane R1 on #266, on the app's own path: the main window disposes the screen when Start opens
+    /// the session, or when Cancel leaves it. Either way the folder's read is cancelled and no new read
+    /// starts. Tasks scheduled on the UI thread until the screen is gone are followed to completion,
+    /// as in <see cref="ClosingTheScreenStartsNoRead"/>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MainWindowCloses))]
+    public Task TheMainWindowClosesTheScreenWithoutARead(string close) => Run(ui =>
+    {
+        var detector = new ControlledProjectDetector();
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
+        var main = app.Get<MainWindowViewModel>();
+        app.Get<INavigator>().ShowNewSession();
+        var vm = Assert.IsType<NewSessionViewModel>(main.Content);
+        var folder = Folder("main-" + close);
+        vm.Folder = folder;
+        ui.RunUntil(() => detector.Calls.Count == 1);
+        detector.Calls[0].Complete(ControlledProjectDetector.Squad(folder));
+        ui.RunUntil(() => !vm.IsChecking && clients.Calls.Count == 1);
+        vm.Prompt = "go";
+
+        using var tracker = ScheduledTaskTracker.Open();
+        var probe = Task.Run(() => { }, TestContext.Current.CancellationToken);
+        clients.Close();
+        if (close == "start")
+        {
+            vm.StartCommand.Execute(null);
+            ui.RunUntil(() => app.Sessions.Started.Count == 1 && !vm.IsStarting && !ReferenceEquals(main.Content, vm));
+            Assert.NotNull(app.Get<INavigator>().CurrentSession);
+        }
+        else
+        {
+            vm.CancelCommand.Execute(null);
+            ui.RunUntil(() => !ReferenceEquals(main.Content, vm));
+        }
+
+        Settle(ui, app, tracker, probe);
+        Assert.True(clients.Calls[0].Token.IsCancellationRequested, "The main window did not close the screen.");
+        Assert.Empty(clients.CallsAfterClose);
+        Assert.Single(clients.Calls);
     });
 
     public static TheoryData<string> Failures => ["throws", "unreadable", "refused", "absent"];
@@ -241,17 +354,17 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
     /// <summary>Any failure shows no warning, even when the failed read would otherwise have warned.</summary>
     [Theory]
     [MemberData(nameof(Failures))]
-    public Task AnyFailureShowsNoWarning(string failure) => headless.RunAsync(() =>
+    public Task AnyFailureShowsNoWarning(string failure) => Run(ui =>
     {
         var detector = new ControlledProjectDetector();
-        var clients = new ControlledClientsReader();
-        using var app = With(detector, clients);
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
         using var vm = Create(app);
         var folder = Folder("failing-" + failure);
         vm.Folder = folder;
-        PumpUntil(() => detector.Calls.Count == 1);
+        ui.RunUntil(() => detector.Calls.Count == 1);
         detector.Calls[0].Complete(ControlledProjectDetector.Squad(folder));
-        PumpUntil(() => clients.Calls.Count == 1);
+        ui.RunUntil(() => clients.Calls.Count == 1);
 
         var call = clients.Calls[0];
         switch (failure)
@@ -270,37 +383,37 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
                 break;
         }
 
-        PumpUntil(() => vm.FinishedHostReads == 1);
+        ui.RunUntil(() => vm.FinishedHostReads == 1);
         Assert.Null(vm.HostsWarning);
     });
 
     // ---- The view (SEC-10, accessibility) ----
 
     [Fact]
-    public Task TheViewShowsTheWarningAndTheCommandAsPlainText() => headless.RunAsync(() =>
+    public Task TheViewShowsTheWarningAndTheCommandAsPlainText() => Run(ui =>
     {
         var detector = new ControlledProjectDetector();
-        var clients = new ControlledClientsReader();
-        using var app = With(detector, clients);
+        var clients = new ControlledClientsReader(ui.Wake);
+        using var app = With(new WakingDetector(detector, ui.Wake), clients);
         using var vm = Create(app);
         var view = new NewSessionView { DataContext = vm };
         var window = new Window { Width = 900, Height = 900, Content = view };
         window.Show();
         try
         {
-            Dispatcher.UIThread.RunJobs();
+            ui.Drain();
             Assert.False(Named<Border>(window, "HostsWarning").IsVisible);
 
             var folder = Folder("view");
             vm.Folder = folder;
-            PumpUntil(() => detector.Calls.Count == 1);
+            ui.RunUntil(() => detector.Calls.Count == 1);
             detector.Calls[0].Complete(ControlledProjectDetector.Squad(folder));
-            PumpUntil(() => clients.Calls.Count == 1);
+            ui.RunUntil(() => clients.Calls.Count == 1);
 
             // A host name that got past Core is never shown here: the warning is fixed app text.
             clients.Calls[0].Complete(new SquadClients(ConfigStatus.Read, ["<b>evil</b>\u202E\u001b[31m"]));
-            PumpUntil(() => vm.FinishedHostReads == 1);
-            Dispatcher.UIThread.RunJobs();
+            ui.RunUntil(() => vm.FinishedHostReads == 1);
+            ui.Drain();
 
             Assert.True(Named<Border>(window, "HostsWarning").IsEffectivelyVisible);
             var warning = Named<TextBlock>(window, "HostsWarningText");
@@ -329,17 +442,35 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
 /// <summary>
 /// A hosts reader whose results the test completes by hand. It records the project, the token and
 /// whether it was called on the UI thread, and ignores the token, so a test can deliver a stale result.
+/// Each call wakes the test's UI wait. After <see cref="Close"/>, a call is also recorded in
+/// <see cref="CallsAfterClose"/> and fails, so a test can show that closing the screen starts no read.
 /// </summary>
-internal sealed class ControlledClientsReader : ISquadClientsReader
+internal sealed class ControlledClientsReader(Action? called = null) : ISquadClientsReader
 {
     private readonly ConcurrentQueue<Call> _calls = new();
+    private readonly ConcurrentQueue<Call> _afterClose = new();
+    private volatile bool _closed;
 
     public IReadOnlyList<Call> Calls => [.. _calls];
+
+    /// <summary>Calls made after <see cref="Close"/>: a read the closed screen started.</summary>
+    public IReadOnlyList<Call> CallsAfterClose => [.. _afterClose];
+
+    /// <summary>From now on every call is a failure, recorded in <see cref="CallsAfterClose"/>.</summary>
+    public void Close() => _closed = true;
 
     public Task<SquadClients> ReadAsync(ProjectInfo project, CancellationToken ct)
     {
         var call = new Call(project, Dispatcher.UIThread.CheckAccess(), ct);
         _calls.Enqueue(call);
+        if (_closed)
+        {
+            _afterClose.Enqueue(call);
+            called?.Invoke();
+            return Task.FromException<SquadClients>(new InvalidOperationException("The screen read the hosts after it was closed."));
+        }
+
+        called?.Invoke();
         return call.Result;
     }
 
@@ -358,5 +489,19 @@ internal sealed class ControlledClientsReader : ISquadClientsReader
         public void Complete(SquadClients clients) => _result.SetResult(clients);
 
         public void Fail(Exception exception) => _result.SetException(exception);
+    }
+}
+
+/// <summary>
+/// Passes each detection to <see cref="ControlledProjectDetector"/>, then wakes the test's UI wait:
+/// the detector records its call on a pool thread, which posts nothing to the UI thread.
+/// </summary>
+internal sealed class WakingDetector(ControlledProjectDetector inner, Action called) : IProjectDetector
+{
+    public Task<ProjectDetection> DetectAsync(ProjectDetectionRequest request, CancellationToken ct)
+    {
+        var result = inner.DetectAsync(request, ct);
+        called();
+        return result;
     }
 }
