@@ -48,6 +48,7 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     internal const string ConfigFailedText = "config.json could not be read.";
     internal const string LinkedNotReadText = "Nothing is read: this project's Squad team is linked from a folder outside the project.";
     internal const string NotSet = "Not set";
+    internal const string HostsUnknownText = "Unknown (config.json was not read)";
 
     private readonly IProjectDetector _detector;
     private readonly ISquadRootResolver _resolver;
@@ -172,6 +173,25 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     /// <summary>App text about config.json: absent, unreadable, refused, and its warnings. Empty when there is nothing to say.</summary>
     [ObservableProperty]
     public partial IReadOnlyList<string> ConfigNotices { get; private set; } = [];
+
+    /// <summary>The hosts the project is set up for (WB-057, FR-18), from <c>clients</c> in config.json, each name escaped.</summary>
+    [ObservableProperty]
+    public partial string HostsText { get; private set; } = NotOpenedText;
+
+    /// <summary>
+    /// <see cref="SquadHosts.WarningText"/> when <c>clients</c> exists and leaves out Copilot, else
+    /// null. Fixed app text: it never repeats a host name.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AddCopilotCommand))]
+    [NotifyPropertyChangedFor(nameof(AddCopilotCommandName))]
+    public partial string? HostsWarning { get; private set; }
+
+    /// <summary>The Squad command that adds Copilot, shown with <see cref="HostsWarning"/>; null without it.</summary>
+    public string? AddCopilotCommand => HostsWarning is null ? null : SquadHosts.AddCopilotCommand;
+
+    /// <summary>The screen reader's name for <see cref="AddCopilotCommand"/>: what it is, then the command.</summary>
+    public string? AddCopilotCommandName => AddCopilotCommand is { } command ? "Command to add Copilot: " + command : null;
 
     /// <summary>Squad health (FR-16).</summary>
     public SquadHealthViewModel Health { get; } = new();
@@ -427,6 +447,8 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
                 ModelSummary = [];
                 ModelOverrides = [];
                 ConfigNotices = [ConfigFailedText];
+                HostsText = HostsUnknownText;
+                HostsWarning = null;
                 return;
             }
 
@@ -435,6 +457,8 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => new SquadSummaryRow(ApprovalText.MakeVisible(pair.Key), ApprovalText.MakeVisible(pair.Value)))];
             ConfigNotices = [.. ConfigStatusText(config.Status), .. config.Warnings.Select(warning => ApprovalText.MakeVisible(warning.Message))];
+            HostsText = config.Status is ConfigStatus.Read or ConfigStatus.Absent ? SquadHosts.Describe(config.Clients) : HostsUnknownText;
+            HostsWarning = SquadHosts.LacksCopilot(config.Clients) ? SquadHosts.WarningText : null;
         }).ConfigureAwait(false);
     }
 
