@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using Workbench.Core.Journal;
+using Workbench.Core.Processes;
 
 namespace Workbench.Core.Sessions;
 
@@ -47,7 +48,7 @@ internal sealed class SystemProcessTable : IProcessTable
         try
         {
             using var process = Process.GetProcessById(record.Pid);
-            process.Kill(entireProcessTree: true);
+            ProcessTree.Kill(process);
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
         {

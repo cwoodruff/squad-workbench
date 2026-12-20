@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Workbench.Core.Approvals;
+using Workbench.Core.Processes;
 using Workbench.Core.Runtime;
 using Workbench.Core.Runtime.Copilot;
 using Workbench.Core.Sessions;
@@ -313,7 +314,7 @@ public sealed class LiveSideEffectTests
                 try
                 {
                     using var process = Process.GetProcessById(pid);
-                    process.Kill(entireProcessTree: true);
+                    ProcessTree.Kill(process);
                 }
                 catch (Exception killFailure) when (killFailure is ArgumentException or InvalidOperationException)
                 {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Workbench.Core.Journal;
+using Workbench.Core.Processes;
 using Workbench.Core.Sessions;
 
 namespace Workbench.Tests.Journal;
@@ -107,7 +108,7 @@ public sealed class JournalCrashTests
                             Volatile.Write(ref lastReported, long.Parse(line, NumberStyles.None, CultureInfo.InvariantCulture));
                             if (lastReported >= entriesBeforeKill && !enoughWritten.Task.IsCompleted)
                             {
-                                writer.Kill(entireProcessTree: true);
+                                ProcessTree.Kill(writer);
                                 enoughWritten.TrySetResult();
                             }
                         }
@@ -124,7 +125,7 @@ public sealed class JournalCrashTests
             {
                 if (!writer.HasExited)
                 {
-                    writer.Kill(entireProcessTree: true);
+                    ProcessTree.Kill(writer);
                 }
             }
         }
