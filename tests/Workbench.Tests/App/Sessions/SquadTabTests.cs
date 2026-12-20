@@ -686,6 +686,9 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         var ui = new ManualUiDispatcher();
         var squad = new FakeSquad { MarkerDirectory = "relative/not/qualified" };
         using var vm = Ready(ui, squad);
+
+        // The load ends in a terminal state, so no document waits on a root that never comes.
+        Assert.True(vm.Loading.IsCompletedSuccessfully);
         vm.Team.IsSelected = true;
         SquadTabs.Settle(ui, vm.Team.Load);
 
@@ -848,10 +851,12 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         }
 
         using var vm = Ready(ui, squad);
+
+        // Checked before a document is opened: a load that faulted would leave the document waiting.
+        Assert.True(vm.Loading.IsCompletedSuccessfully);
         vm.Team.IsSelected = true;
         SquadTabs.Settle(ui, vm.Team.Load);
 
-        Assert.True(vm.Loading.IsCompletedSuccessfully);
         Assert.Equal(["detect", "resolve"], squad.Calls);
         Assert.Equal(SquadTabViewModel.RootUnreadableText, vm.StatusText);
         Assert.Equal(SquadTabViewModel.RosterFailedText, vm.RosterSource);
