@@ -265,13 +265,28 @@ cp "$RUNTIME_TARGETS" "$WORK/CopilotRuntime.targets.orig"
 PYTHON=$(command -v python3 || command -v python || true)
 DOWNLOAD_TIMEOUT=5     # seconds, set in the work copy for the stalled-download case
 STALL_SECONDS=90       # how long the stalling server holds the connection after the headers
+SERVER_START_ATTEMPTS=3    # each attempt is a new server process on a new port chosen by the OS
+SERVER_START_TIMEOUT=30    # seconds per attempt; a cold Python start on a Windows runner took over 10 s (#235)
 cat > "$WORK/serve-archive.py" <<'PY'
-# serve-archive.py <serve|stall> <file> <port-file> <stall-seconds>: answers every GET on 127.0.0.1
-# with <file>. "stall" sends the headers and the first KiB, then holds the connection open.
+# serve-archive.py <serve|stall> <file> <port-file> <stall-seconds> <ready-token>: answers every GET
+# on 127.0.0.1 with <file>. "stall" sends the headers and the first KiB, then holds the connection
+# open. GET /__ready answers <ready-token> in both modes, so the harness can tell that this server,
+# and not something else on the port, is up and serving.
 import http.server, os, socketserver, sys, time
-mode, path, port_file, stall = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+mode, path, port_file, stall, token = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+if mode not in ("serve", "stall"):
+    sys.stderr.write("serve-archive.py: unknown mode %r\n" % mode)
+    sys.exit(2)
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/__ready":
+            body = token.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         with open(path, "rb") as f:
             data = f.read()
         self.send_response(200)
@@ -297,25 +312,96 @@ server.serve_forever()
 PY
 SERVER_PID=""
 SERVER_PORT=""
-start_server() { # start_server <serve|stall> <file>: sets SERVER_PORT
-  rm -f "$WORK/server.port"
-  "$PYTHON" "$(native_path "$WORK/serve-archive.py")" "$1" "$(native_path "$2")" "$(native_path "$WORK/server.port")" "$STALL_SECONDS" &
-  SERVER_PID=$!
-  local i
-  for i in $(seq 1 100); do [ -s "$WORK/server.port" ] && break; sleep 0.1; done
-  SERVER_PORT=$(cat "$WORK/server.port" 2>/dev/null)
-  [ -n "$SERVER_PORT" ]
-}
-stop_server() {
+SERVER_ERROR=""      # why the last start_server or point_download_at failed
+SERVER_RUNS=0        # numbers the server logs: $LOGS/server-<n>.log
+stop_server() { # stops only the server this script started
   if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; fi
   SERVER_PID=""
 }
 trap stop_server EXIT
+server_log_tail() { # server_log_tail <log>: the last lines of the server's stderr, on one line
+  local text
+  text=$(tail -n 3 "$1" 2>/dev/null | tr '\r\n' '  ' | cut -c1-300)
+  printf '%s' "${text:-no output}"
+}
+probe_server() { # probe_server <port> <token>: the server on <port> answers GET /__ready with <token>
+  local url="http://127.0.0.1:$1/__ready" body
+  if command -v curl >/dev/null 2>&1; then
+    body=$(curl -s --noproxy '*' --max-time 5 "$url" 2>/dev/null)
+  else
+    body=$("$PYTHON" -c 'import sys, urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+sys.stdout.write(opener.open(sys.argv[1], timeout=5).read().decode())' "$url" 2>/dev/null)
+  fi
+  [ "$body" = "$2" ]
+}
+start_server_once() { # start_server_once <mode> <file> <log>: one server process, ready or stopped
+  local token="wb-ready-$RANDOM$RANDOM" deadline status port=""
+  rm -f "$WORK/server.port" "$WORK/server.port.tmp"
+  SERVER_PORT=""
+  "$PYTHON" "$(native_path "$WORK/serve-archive.py")" "$1" "$(native_path "$2")" "$(native_path "$WORK/server.port")" "$STALL_SECONDS" "$token" 2>"$3" &
+  SERVER_PID=$!
+  deadline=$((SECONDS + SERVER_START_TIMEOUT))
+  while :; do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      wait "$SERVER_PID" 2>/dev/null; status=$?
+      SERVER_PID=""
+      SERVER_ERROR="the server exited with status $status before it answered (stderr: $(server_log_tail "$3"))"
+      return 1
+    fi
+    if [ -z "$port" ] && [ -s "$WORK/server.port" ]; then
+      port=$(cat "$WORK/server.port" 2>/dev/null)
+      if ! [[ $port =~ ^[0-9]+$ ]]; then
+        stop_server
+        SERVER_ERROR="the server reported an unreadable port"
+        return 1
+      fi
+    fi
+    if [ -n "$port" ] && probe_server "$port" "$token"; then SERVER_PORT=$port; return 0; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      stop_server
+      if [ -z "$port" ]; then
+        SERVER_ERROR="no port reported within ${SERVER_START_TIMEOUT}s"
+      else
+        SERVER_ERROR="port $port did not answer the readiness probe within ${SERVER_START_TIMEOUT}s"
+      fi
+      SERVER_ERROR="$SERVER_ERROR (stderr: $(server_log_tail "$3"))"
+      return 1
+    fi
+    sleep 0.2
+  done
+}
+start_server() { # start_server <serve|stall> <file>: sets SERVER_PORT once the server answers, or SERVER_ERROR
+  local attempt reasons=""
+  for attempt in $(seq 1 "$SERVER_START_ATTEMPTS"); do
+    SERVER_RUNS=$((SERVER_RUNS + 1))
+    if start_server_once "$1" "$2" "$LOGS/server-$SERVER_RUNS.log"; then
+      [ "$attempt" -eq 1 ] || say "  [info] $SOURCE: local server answered on attempt $attempt after: $reasons"
+      return 0
+    fi
+    reasons="${reasons:+$reasons; }attempt $attempt: $SERVER_ERROR"
+  done
+  SERVER_ERROR="$SERVER_START_ATTEMPTS attempts failed: $reasons"
+  return 1
+}
 point_download_at() { # point_download_at <port>: the work copy downloads from the local server, with a short timeout
   cp "$WORK/CopilotRuntime.targets.orig" "$RUNTIME_TARGETS"
   perl -pi -e "s#<_WorkbenchCopilotReleaseUrl>[^<]*<#<_WorkbenchCopilotReleaseUrl>http://127.0.0.1:$1/v$VERSION<#; s#<_WorkbenchCopilotDownloadTimeoutSeconds>[^<]*<#<_WorkbenchCopilotDownloadTimeoutSeconds>$DOWNLOAD_TIMEOUT<#" "$RUNTIME_TARGETS"
   grep -q "<_WorkbenchCopilotReleaseUrl>http://127.0.0.1:$1/" "$RUNTIME_TARGETS" \
-    && grep -q "<_WorkbenchCopilotDownloadTimeoutSeconds>$DOWNLOAD_TIMEOUT<" "$RUNTIME_TARGETS"
+    && grep -q "<_WorkbenchCopilotDownloadTimeoutSeconds>$DOWNLOAD_TIMEOUT<" "$RUNTIME_TARGETS" \
+    || { SERVER_ERROR="the release URL or download timeout in the work copy's CopilotRuntime.targets was not replaced"; return 1; }
+}
+serve_download() { # serve_download <serve|stall> <file>: a ready local server and the work copy pointed at it
+  start_server "$1" "$2" && point_download_at "$SERVER_PORT"
+}
+# A server that cannot start must be reported with its reason, never taken as started (#235).
+server_failure_is_reported() {
+  local saved=$SERVER_START_ATTEMPTS ok=0
+  SERVER_START_ATTEMPTS=2
+  if start_server broken "$WORK/archive.good"; then ok=1; fi
+  SERVER_START_ATTEMPTS=$saved
+  [ "$ok" -eq 0 ] && [ -z "$SERVER_PID" ] && [ -z "$SERVER_PORT" ] \
+    && [[ $SERVER_ERROR == "2 attempts failed: attempt 1: the server exited with status 2"*"unknown mode"*"attempt 2: "* ]]
 }
 restore_targets() { cp "$WORK/CopilotRuntime.targets.orig" "$RUNTIME_TARGETS"; }
 # No partial download and no lock file left behind (the lock file is deleted when it is released).
@@ -340,10 +426,11 @@ archive_tests() {
   restore_caches
 
   if [ -z "$PYTHON" ]; then fail "$SOURCE: no python3 or python to serve a local download"; return; fi
+  check "local server that cannot start: reported with its reason, no server left (negative control)" server_failure_is_reported
 
   # A downloaded archive that does not match its committed hash.
   rm -f "$ARCHIVE"
-  if start_server serve "$WORK/archive.tampered" && point_download_at "$SERVER_PORT"; then
+  if serve_download serve "$WORK/archive.tampered"; then
     hide_caches
     expect_fail "changed archive downloaded from the release URL" 'WBRT020' 'downloaded from http://127\.0\.0\.1' 'discarded' -- build archive-download-changed --
     check "changed downloaded archive: nothing extracted into a project cache" no_new_caches
@@ -351,24 +438,24 @@ archive_tests() {
     check "changed downloaded archive: no partial download or lock file left" no_download_leftovers
     restore_caches
   else
-    fail "$SOURCE: could not start the local server or point the work copy at it"
+    fail "$SOURCE: could not start the local server or point the work copy at it: $SERVER_ERROR"
   fi
   stop_server
-  if start_server serve "$WORK/archive.good" && point_download_at "$SERVER_PORT"; then
+  if serve_download serve "$WORK/archive.good"; then
     hide_caches
     expect_pass "the matching archive from the same server (control)" build archive-download-control --
     check "matching downloaded archive: kept in .cache/copilot-runtime/" [ "$(sha "$ARCHIVE")" = "$(sha "$WORK/archive.good")" ]
     check "matching downloaded archive: Core's cache is complete" [ -f "$CORE_CACHE/.copilot-runtime-complete" ]
     restore_caches
   else
-    fail "$SOURCE: could not start the local server or point the work copy at it"
+    fail "$SOURCE: could not start the local server or point the work copy at it: $SERVER_ERROR"
   fi
   stop_server
 
   # A download that sends its headers and then stalls must time out, not hang the build while it
   # holds the archive lock.
   rm -f "$ARCHIVE"
-  if start_server stall "$WORK/archive.good" && point_download_at "$SERVER_PORT"; then
+  if serve_download stall "$WORK/archive.good"; then
     hide_caches
     local started=$SECONDS elapsed
     expect_fail "download that stalls after the headers" 'WBRT022' 'timed out' -- build archive-download-stalled --
@@ -378,7 +465,7 @@ archive_tests() {
     check "stalled download: no archive, partial download or lock file left" eval '[ ! -e "$ARCHIVE" ] && no_download_leftovers'
     restore_caches
   else
-    fail "$SOURCE: could not start the local server or point the work copy at it"
+    fail "$SOURCE: could not start the local server or point the work copy at it: $SERVER_ERROR"
   fi
   stop_server
 
