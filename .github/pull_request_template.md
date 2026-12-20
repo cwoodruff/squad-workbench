@@ -14,7 +14,7 @@ Closes #
 
 ## Security-path self-check
 
-<!-- Required when the change touches a security path. A security path is any change labelled `area:security`, and any change, whatever its labels, that touches tool-call approvals, process spawning, file access, credentials, environment variables or CI secrets. Guidance: docs/security/fail-closed-self-check.md. Otherwise write "N/A: not a security path" and say why in one sentence. -->
+<!-- Required when the change touches a security path. A security path is any change labelled `area:security`, and any change, whatever its labels, that touches tool-call approvals, process spawning, file access, credentials, environment variables or CI secrets. Guidance: docs/security/fail-closed-self-check.md. Keep this heading, both items and the table also when you write the body by hand (for example with `gh pr create --body`, which does not load this template). Otherwise write "N/A: not a security path" and say why in one sentence. -->
 
 - [ ] Every new `catch`, timeout, cancellation, `else`/`default` or early-return branch on a security path is driven by a named test that asserts the fail-closed outcome (deny, refuse, report unavailable), not only that nothing threw
 - [ ] Every new guard was shown to fail first: with the guard removed or inverted locally, its test fails with an assertion (it does not hang), and the row below says what was removed and what failed
