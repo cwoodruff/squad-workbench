@@ -577,10 +577,29 @@ internal sealed class TranscriptRecorder
             PermissionRequested requested => requested.ToolCallId,
             _ => null,
         };
-        var member = runtimeEvent is MemberDispatchStarted or MemberDispatchFinished ? null : runtimeEvent.Member?.Name;
+        var member = runtimeEvent is MemberDispatchStarted or MemberDispatchFinished ? null : MemberNameOf(runtimeEvent.Member);
+        var dispatch = runtimeEvent switch
+        {
+            MemberDispatchStarted started => new TranscriptDispatch(TranscriptDispatchPhase.Started, Bounded(started.Dispatched.Name), Bounded(started.Description)),
+            MemberDispatchFinished finished => new TranscriptDispatch(
+                finished.Outcome == MemberDispatchOutcome.Failed ? TranscriptDispatchPhase.Failed : TranscriptDispatchPhase.Finished,
+                Bounded(finished.Dispatched.Name),
+                null),
+            _ => null,
+        };
 
-        return new TranscriptEntry(_next++, runtimeEvent.Timestamp, kind, text, member, toolCallId);
+        return new TranscriptEntry(_next++, runtimeEvent.Timestamp, kind, text, member, toolCallId) { Dispatch = dispatch };
     }
+
+    /// <summary>
+    /// The name of the member whose dispatch produced an event: the name the event carries, or else the
+    /// name the dispatch's start gave its agent id (WB-058). Null for the coordinator and while the
+    /// dispatch's name is not known, so an entry is never marked with a guess.
+    /// </summary>
+    private string? MemberNameOf(RuntimeMember? member) =>
+        member is null ? null : member.Name ?? Members.NameOf(member.AgentId);
+
+    private string? Bounded(string? text) => text is null ? null : Prepare(text);
 
     private string Prepare(string text)
     {

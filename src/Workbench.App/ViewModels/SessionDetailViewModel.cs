@@ -7,6 +7,7 @@ using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
 using Workbench.App.ViewModels.Squad;
+using Workbench.Core.Runtime;
 using Workbench.Core.Sessions;
 using Workbench.Core.SquadContext;
 
@@ -14,7 +15,8 @@ namespace Workbench.App.ViewModels;
 
 /// <summary>
 /// The session detail screen (spec 2.11, FR-04, FR-05, WB-033): the header, the live transcript,
-/// the Squad tab (WB-056), the Info tab (WB-059) and Stop with confirmation.
+/// the strip of team members working now (WB-058), the Squad tab (WB-056), the Info tab (WB-059) and
+/// Stop with confirmation.
 /// </summary>
 internal sealed partial class SessionDetailViewModel : ObservableObject, IDisposable
 {
@@ -27,7 +29,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     private readonly TranscriptFeed _transcript;
     private readonly CancellationTokenSource _cancellation = new();
 
-    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou, InfoTabViewModel info, SquadTabViewModel squad)
+    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou, InfoTabViewModel info, SquadTabViewModel squad, MemberAttribution memberAttribution = MemberAttribution.None)
     {
         ArgumentNullException.ThrowIfNull(feed);
         ArgumentNullException.ThrowIfNull(manager);
@@ -49,6 +51,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         ((INotifyCollectionChanged)needsYou.Approvals).CollectionChanged += OnApprovalsChanged;
         SyncApprovals();
         _transcript = feed.OpenTranscript(id);
+        Strip = new MemberStripViewModel(_transcript.Entries, memberAttribution, ui);
         ((INotifyCollectionChanged)feed.Sessions).CollectionChanged += OnSessionsChanged;
         Refresh();
     }
@@ -63,6 +66,12 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
 
     /// <summary>True while at least one approval is pending for this session.</summary>
     public bool HasApprovals => _approvals.Count > 0;
+
+    /// <summary>
+    /// The team members the runtime reports as working, and what each was asked to do (WB-058). Built
+    /// from the transcript alone; hidden when the runtime reports no member attribution.
+    /// </summary>
+    public MemberStripViewModel Strip { get; }
 
     /// <summary>The Squad tab: the team next to the session (WB-056). Hidden unless the folder is in a Squad project.</summary>
     public SquadTabViewModel Squad { get; }
@@ -107,6 +116,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     {
         ((INotifyCollectionChanged)_feed.Sessions).CollectionChanged -= OnSessionsChanged;
         ((INotifyCollectionChanged)_needsYou.Approvals).CollectionChanged -= OnApprovalsChanged;
+        Strip.Dispose();
         _transcript.Dispose();
         Squad.Dispose();
         _cancellation.Cancel();
@@ -193,6 +203,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         var info = _feed.Sessions.FirstOrDefault(session => session.Id == Id);
         if (info is null)
         {
+            Strip.End();
             Heading = "Session not found";
             StatusText = "This session is no longer in the list.";
             CanStop = false;
@@ -202,6 +213,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
 
         Info.Update(info);
         Squad.Update(info);
+        Strip.Update(info.Status);
         Heading = SessionText.Project(info.WorkingDirectory);
         Prompt = info.Prompt;
         StatusText = SessionText.Status(info.Status);
@@ -231,5 +243,5 @@ internal sealed class SessionDetailViewModelFactory(
     SquadTabViewModelFactory squad)
 {
     public SessionDetailViewModel Create(SessionId id) =>
-        new(id, feed, manager, navigator, ui, needsYou, new InfoTabViewModel(git, runtime, launcher, errors, ui), squad.Create());
+        new(id, feed, manager, navigator, ui, needsYou, new InfoTabViewModel(git, runtime, launcher, errors, ui), squad.Create(), runtime.Capabilities.MemberAttribution);
 }

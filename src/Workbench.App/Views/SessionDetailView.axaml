@@ -8,7 +8,7 @@
              xmlns:ap="using:Workbench.App.Approvals"
              x:Class="Workbench.App.Views.SessionDetailView"
              x:DataType="vm:SessionDetailViewModel">
-  <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+  <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="8">
     <StackPanel Grid.Row="0" Spacing="6">
       <Button x:Name="Back"
               Content="Back to sessions"
@@ -92,7 +92,55 @@
       </ItemsControl>
     </ScrollViewer>
 
-    <TabControl Grid.Row="2" x:Name="Tabs">
+    <!--
+      WB-058: the team members the runtime reports as working, built from the transcript alone.
+      Hidden when the runtime reports no member attribution, when nobody is working and once the
+      session has ended. Names are model-supplied: always labelled, escaped and shortened (SEC-10).
+    -->
+    <Border x:Name="MemberStrip"
+            Grid.Row="2"
+            IsVisible="{Binding Strip.IsVisible}"
+            BorderThickness="1"
+            BorderBrush="#BF8700"
+            Padding="8"
+            AutomationProperties.Name="Team members working now">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Working now"
+                   FontWeight="SemiBold"
+                   AutomationProperties.HeadingLevel="2" />
+        <ItemsControl x:Name="MemberStripItems"
+                      ItemsSource="{Binding Strip.Members}"
+                      AutomationProperties.Name="Members working now">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:MemberStripItem">
+              <StackPanel Spacing="1" AutomationProperties.Name="{Binding AccessibleName}">
+                <WrapPanel>
+                  <TextBlock Text="{Binding NameLine}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Name.CutMarker}"
+                             IsVisible="{Binding Name.CutMarker, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                             FontStyle="Italic"
+                             Margin="4,0,0,0" />
+                </WrapPanel>
+                <WrapPanel>
+                  <TextBlock Text="Asked to: " FontStyle="Italic" />
+                  <TextBlock Text="{Binding Task.Text}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Task.CutMarker}"
+                             IsVisible="{Binding Task.CutMarker, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                             FontStyle="Italic"
+                             Margin="4,0,0,0" />
+                </WrapPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock x:Name="MemberStripMore"
+                   Text="{Binding Strip.MoreText}"
+                   IsVisible="{Binding Strip.MoreText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+
+    <TabControl Grid.Row="3" x:Name="Tabs">
       <TabItem Header="Transcript" x:Name="TranscriptTab">
         <Grid RowDefinitions="*,Auto">
           <!-- ListBox virtualizes its rows, so a very long transcript stays responsive. Text is plain: no markup is ever parsed. -->
