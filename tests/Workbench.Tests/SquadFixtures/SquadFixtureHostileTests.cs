@@ -31,12 +31,15 @@ public sealed class SquadFixtureHostileTests : IDisposable
         ".squad/config.json",
         ".squad/decisions.md",
         ".squad/agents/kane/charter.md",
+        ".squad/agents/kane/history.md",
     ];
 
     /// <summary>
     /// SEC-07: in the cast fixture project, one Squad-tab file at a time is replaced by a link to a
     /// file outside the project. The roster, config and every document refuse it or fall back, and
-    /// the outside content appears nowhere.
+    /// the outside content appears nowhere. Every file opened is observed at the open itself
+    /// (<see cref="ConfinedFile.UseBeforeOpen"/>), so a reader that opens the outside file and then
+    /// drops its text still fails here.
     /// </summary>
     [Theory]
     [MemberData(nameof(SquadTabFiles))]
@@ -45,13 +48,20 @@ public sealed class SquadFixtureHostileTests : IDisposable
     {
         var project = _workspace.CopilotProject("project");
         FixtureWorkspace.Write(project, "charter of kane", ".squad", "agents", "kane", "charter.md");
+        FixtureWorkspace.Write(project, "history of kane", ".squad", "agents", "kane", "history.md");
         FixtureWorkspace.Write(project, "decisions", ".squad", "decisions.md");
         var path = Path.Combine([project, .. file.Split('/')]);
         File.Delete(path);
         File.CreateSymbolicLink(path, Path.Combine(_workspace.Outside, Path.GetFileName(path)));
+        var opened = new ConcurrentQueue<string>();
 
-        var outputs = await ReadEverythingAsync(project);
+        List<string> outputs;
+        using (ConfinedFile.UseBeforeOpen(opened.Enqueue))
+        {
+            outputs = await ReadEverythingAsync(project);
+        }
 
+        AssertOpenedOnlyInside(opened, project);
         Assert.All(outputs, output => Assert.DoesNotContain(FixtureWorkspace.Sentinel, output, StringComparison.Ordinal));
     }
 
@@ -80,7 +90,10 @@ public sealed class SquadFixtureHostileTests : IDisposable
     /// <summary>
     /// SEC-08: the linked fixture project's <c>teamRoot</c> and Squad's resolved team root both point
     /// somewhere hostile. With the user's setting off, nothing outside the project is opened and no
-    /// explanation repeats the hostile value.
+    /// explanation repeats the hostile value. The roster, config and documents are read at the root
+    /// the app would read: the followed root if the resolver handed one out, else the project. So a
+    /// resolver that followed the hostile root makes the reads open files outside, and the open log
+    /// shows it.
     /// </summary>
     [Theory]
     [InlineData("OUTSIDE")]
@@ -106,15 +119,25 @@ public sealed class SquadFixtureHostileTests : IDisposable
         using var hook = ConfinedFile.UseBeforeOpen(opened.Enqueue);
 
         var resolution = await provider.GetRequiredService<ISquadRootResolver>().ResolveAsync(FixtureWorkspace.ProjectOf(project), Ct);
-        var outputs = new List<string> { resolution.ToString()! };
+        var root = (resolution as SquadRootResolution.Linked)?.Followed ?? FixtureWorkspace.RootOf(project);
+        var roster = await provider.GetRequiredService<ISquadRosterReader>().ReadAsync(root, Ct);
+        // The config is read for its opens only: its teamRoot hint is data the reader keeps, not an explanation.
+        var read = await provider.GetRequiredService<ISquadConfigReader>().ReadAsync(root, Ct);
+        var outputs = new List<string>
+        {
+            resolution.ToString()!,
+            string.Join('\n', roster.Members.Select(member => member.ToString()).Concat(roster.Warnings.Select(warning => warning.ToString()))),
+            string.Join('\n', read.Warnings),
+        };
         foreach (var kind in Enum.GetValues<SquadDocumentKind>())
         {
             var request = kind is SquadDocumentKind.Charter or SquadDocumentKind.History ? new SquadDocumentRequest(kind, "ripley") : SquadDocumentRequest.For(kind);
-            outputs.Add((await provider.GetRequiredService<ISquadDocumentProvider>().ReadAsync(FixtureWorkspace.RootOf(project), request, Ct)).ToString()!);
+            outputs.Add((await provider.GetRequiredService<ISquadDocumentProvider>().ReadAsync(root, request, Ct)).ToString()!);
         }
 
+        // The open log first: with the setting-off guard gone, this is what fails.
+        AssertOpenedOnlyInside(opened, project);
         Assert.Null(Assert.IsType<SquadRootResolution.Linked>(resolution).Followed);
-        Assert.All(opened, path => Assert.True(ConfinedFile.IsInside(path, project), $"Opened outside the project: {path}"));
         Assert.All(outputs, output =>
         {
             Assert.DoesNotContain(FixtureWorkspace.Sentinel, output, StringComparison.Ordinal);
@@ -351,31 +374,169 @@ public sealed class SquadFixtureHostileTests : IDisposable
     }
 
     /// <summary>
-    /// Invalid UTF-8, NUL bytes and deep nesting in fixtures never throw from any parser; each gives
-    /// a clean rejection or a partial read without the bad bytes.
+    /// Invalid UTF-8, NUL bytes, a cut-off end and deep nesting in fixtures never throw from any
+    /// parser; each gives a clean rejection or a partial read without the bad bytes. Nesting bombs
+    /// are rejected as invalid JSON by health and make config unreadable. Anything read has no
+    /// U+FFFD or NUL in a check, metadata, model, client, hint or member id. The roster is read
+    /// through the product's own reader, so the bytes go through its own UTF-8 decoding.
     /// </summary>
     [Theory]
     [MemberData(nameof(AllFixtures))]
-    public void BrokenBytesInAnyFixtureNeverThrowFromAnyParser(string path)
+    public async Task BrokenBytesInAnyFixtureNeverThrowFromAnyParser(string path)
     {
         var original = SquadFixtureSet.Bytes(path);
-        byte[][] variants =
+        (string Name, byte[] Bytes, bool Bomb)[] variants =
         [
-            [.. original.Take(original.Length / 2), 0xC3, 0x28, 0xFF, .. original.Skip(original.Length / 2)],
-            [.. original.Take(original.Length / 3), 0x00, .. original.Skip(original.Length / 3)],
-            [.. original.Take(original.Length - 1)],
-            Encoding.UTF8.GetBytes(new string('[', 10_000) + new string(']', 10_000)),
-            Encoding.UTF8.GetBytes("{\"a\":" + string.Concat(Enumerable.Repeat("{\"a\":", 5_000)) + "1" + new string('}', 5_001)),
+            ("invalid UTF-8", [.. original.Take(original.Length / 2), 0xC3, 0x28, 0xFF, .. original.Skip(original.Length / 2)], false),
+            ("NUL", [.. original.Take(original.Length / 3), 0x00, .. original.Skip(original.Length / 3)], false),
+            ("cut", [.. original.Take(original.Length - 1)], false),
+            ("array bomb", Encoding.UTF8.GetBytes(new string('[', 10_000) + new string(']', 10_000)), true),
+            ("object bomb", Encoding.UTF8.GetBytes("{\"a\":" + string.Concat(Enumerable.Repeat("{\"a\":", 5_000)) + "1" + new string('}', 5_001)), true),
         ];
 
-        foreach (var bytes in variants)
+        foreach (var (name, bytes, bomb) in variants)
         {
-            var summaries = new[] { SquadFixtureSet.Health(bytes), SquadFixtureSet.Config(bytes), SquadFixtureSet.Capabilities(bytes), SquadFixtureSet.TeamMd(bytes) };
-            Assert.All(summaries, summary => Assert.False(string.IsNullOrEmpty(summary)));
+            var health = HealthReportParser.Parse(bytes, out var problem);
+            if (bomb)
+            {
+                Assert.Null(health);
+                Assert.Equal("The health report is not valid JSON.", problem);
+            }
+            else if (health is null)
+            {
+                Assert.Contains(problem, HealthProblems);
+            }
+            else
+            {
+                Assert.Null(problem);
+                AssertClean(name, health.Checks.SelectMany(check => new[] { check.Id, check.Message }.Concat(check.Diagnostics)));
+                AssertClean(name, [health.Metadata.StateBackend, health.Metadata.ResolvedTeamRoot, health.Metadata.ResolvedSquadDir, health.CliVersion]);
+            }
+
+            var config = SquadConfigReader.Parse(bytes);
+            if (bomb)
+            {
+                Assert.Equal(ConfigStatus.Unreadable, config.Status);
+                Assert.Equal("The Squad config.json was ignored because it is not valid JSON.", Assert.Single(config.Warnings).Message);
+            }
+            else
+            {
+                Assert.True(config.Status is ConfigStatus.Read or ConfigStatus.Unreadable, $"{name}: {config.Status}");
+                AssertClean(name, [config.DefaultModel, config.TeamRoot, config.StateLocation, config.ProjectKey, .. config.AgentModelOverrides.Keys, .. config.AgentModelOverrides.Values, .. config.Clients ?? []]);
+            }
+
+            foreach (var segments in new[] { SquadRosterReader.AgentFileSegments.ToArray(), [".squad", SquadRosterReader.TeamFileName] })
+            {
+                var project = _workspace.Folder("broken-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(Path.Combine([project, .. segments[..^1]]));
+                File.WriteAllBytes(Path.Combine([project, .. segments]), bytes);
+
+                var roster = await new SquadRosterReader().ReadAsync(FixtureWorkspace.RootOf(project), Ct);
+
+                AssertClean(name, roster.Members.Select(member => member.Id));
+                Assert.All(roster.Members.Where(member => member.Id is not null), member => Assert.Matches(Core.Runtime.RuntimeNames.Pattern, member.Id!));
+                if (bomb)
+                {
+                    Assert.Empty(roster.Members);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The health parser's depth cap (16, stated here rather than read from the parser, so raising it fails): a fixture report with a value nested to the cap is read, and
+    /// one level more is rejected before it is walked.
+    /// </summary>
+    [Theory]
+    [InlineData(HealthMaxDepth, true)]
+    [InlineData(HealthMaxDepth + 1, false)]
+    public void AFixtureHealthReportNestedPastTheDepthCapIsRejected(int depth, bool read)
+    {
+        var report = JsonNode.Parse(SquadFixtureSet.Text("health/pass.json"))!;
+        report["nested"] = Nested(depth - 1);
+
+        var parsed = HealthReportParser.Parse(Encoding.UTF8.GetBytes(report.ToJsonString()), out var problem);
+
+        if (read)
+        {
+            Assert.Null(problem);
+            Assert.Equal(SquadFixtureSet.Health(SquadFixtureSet.Bytes("health/pass.json")), SquadFixtureSet.Health(Encoding.UTF8.GetBytes(report.ToJsonString())));
+        }
+        else
+        {
+            Assert.Null(parsed);
+            Assert.Equal("The health report is not valid JSON.", problem);
+        }
+    }
+
+    /// <summary>
+    /// The config reader's depth cap (16, private to the reader): a fixture <c>config.json</c> with
+    /// a value nested to the cap is read, and one level more makes the file unreadable.
+    /// </summary>
+    [Theory]
+    [InlineData(ConfigMaxDepth, true)]
+    [InlineData(ConfigMaxDepth + 1, false)]
+    public void AFixtureConfigNestedPastTheDepthCapIsUnreadable(int depth, bool read)
+    {
+        var config = JsonNode.Parse(SquadFixtureSet.Text("config/models.json"))!;
+        config["nested"] = Nested(depth - 1);
+
+        var parsed = SquadConfigReader.Parse(Encoding.UTF8.GetBytes(config.ToJsonString()));
+
+        if (read)
+        {
+            Assert.Equal(SquadFixtureSet.Config(SquadFixtureSet.Bytes("config/models.json")), SquadFixtureSet.Config(Encoding.UTF8.GetBytes(config.ToJsonString())));
+        }
+        else
+        {
+            Assert.Equal(ConfigStatus.Unreadable, parsed.Status);
+            Assert.Null(parsed.DefaultModel);
+            Assert.Equal("The Squad config.json was ignored because it is not valid JSON.", Assert.Single(parsed.Warnings).Message);
         }
     }
 
     public static TheoryData<string> AllFixtures => [.. SquadFixtureSet.Manifest.Select(entry => entry.Path)];
+
+    /// <summary>The health parser's JSON depth cap.</summary>
+    private const int HealthMaxDepth = 16;
+
+    /// <summary>The config reader's JSON depth cap.</summary>
+    private const int ConfigMaxDepth = 16;
+
+    /// <summary>Every problem the health parser gives for bytes that are not a readable report.</summary>
+    private static readonly string[] HealthProblems =
+    [
+        "The health report is not valid JSON.",
+        "The health report is not valid UTF-8.",
+        "The health report is not a JSON object.",
+        $"The health report does not use the {HealthReportParser.Schema} schema.",
+        "The health report has no list of checks.",
+    ];
+
+    /// <summary>Arrays nested <paramref name="levels"/> deep, so a value under a top-level key sits at depth <paramref name="levels"/> + 1.</summary>
+    private static JsonNode Nested(int levels)
+    {
+        JsonNode node = new JsonArray();
+        for (var i = 1; i < levels; i++)
+        {
+            node = new JsonArray(node);
+        }
+
+        return node;
+    }
+
+    private static void AssertClean(string variant, IEnumerable<string?> texts) =>
+        Assert.All(texts.OfType<string>(), text =>
+        {
+            Assert.False(text.Contains('\uFFFD', StringComparison.Ordinal), $"{variant}: U+FFFD in \"{text}\"");
+            Assert.False(text.Contains('\0', StringComparison.Ordinal), $"{variant}: NUL in a parsed value");
+        });
+
+    private static void AssertOpenedOnlyInside(IReadOnlyCollection<string> opened, string project)
+    {
+        Assert.NotEmpty(opened);
+        Assert.All(opened, path => Assert.True(ConfinedFile.IsInside(path, project), $"Opened outside the project: {path}"));
+    }
 
     private static bool IsHiddenOrControl(char c) =>
         char.IsControl(c) || CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;

@@ -145,8 +145,8 @@ If the content differs:
 1. Copy the changed files from `$OUT` into `tests/fixtures/squad/`, keeping the committed capture dates unless the file changed for another reason.
 2. Set `squadVersion` in `fixtures.json` (top level and each changed entry), update `exitCode` where it changed, and update README.md: the version line, the tables and "What the captures showed".
 3. Raise the version range above and in `SquadFixtureSet`.
-4. Scan the changed files for user names, home-directory and system temp paths, email addresses and tokens (README, "Rules for adding fixtures"). The suite's privacy test checks the common forms, not every form.
-5. Run `dotnet test --project tests/Workbench.Tests --filter-namespace Workbench.Tests.SquadFixtures`, then the full suite. A failing row is the point of the exercise: it shows where a parser and the new Squad disagree. Fix the parser in its own pull request, or update the expected row when the new output is right and the parser already handles it. Never change an expected row only to make the suite pass.
+4. Scan the changed files for user names, home-directory and system temp paths, email addresses and tokens (README, "Rules for adding fixtures"). The suite's privacy test checks the common forms, not every form. Remove or scrub anything the scan finds before you commit: replace a path with its `/workspace/<variant>` placeholder, and a name, email or token with a neutral value or delete it. Never commit real user data or secrets, even in a fixture that a test needs.
+5. Run `dotnet test --project tests/Workbench.Tests --filter-namespace Workbench.Tests.SquadFixtures`, then the full suite. A failing row is the point of the exercise: it shows where a parser and the new Squad disagree. The expected rows live in `SquadFixtureParserMatrixTests.Rows`, not in separate files. Fix the parser in its own pull request, or update the expected row there when the new output is right and the parser already handles it. Never change an expected row only to make the suite pass.
 
 ## Log
 
