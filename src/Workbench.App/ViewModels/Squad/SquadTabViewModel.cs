@@ -30,8 +30,13 @@ internal sealed record SquadSummaryRow(string Name, string Value);
 /// <item><description>A team linked from outside the project is read from the root the resolver
 /// followed. When it followed none, the tab shows the resolver's explanation and reads nothing:
 /// the project's own roster and config are not the team's (WB-055, SEC-08).</description></item>
+/// <item><description>The hosts line (WB-057, FR-18) is read through <see cref="ISquadClientsReader"/>
+/// from the project's own config, for a local and a linked team alike: <c>clients</c> belongs to the
+/// project, not the team (decisions 1b and 1g as amended for #57). It is read on the load path only,
+/// once the root has been resolved, and not when the resolver failed. Any failure shows the hosts as
+/// unknown and no warning.</description></item>
 /// <item><description>All file access is Core's (<see cref="ISquadRootResolver"/>, <see cref="ISquadRosterReader"/>,
-/// <see cref="ISquadConfigReader"/>, <see cref="ISquadDocumentProvider"/>) under its confinement
+/// <see cref="ISquadConfigReader"/>, <see cref="ISquadClientsReader"/>, <see cref="ISquadDocumentProvider"/>) under its confinement
 /// rules; health is <see cref="ISquadHealthRunner"/>. This class opens no file and starts no
 /// process.</description></item>
 /// <item><description>Every string from the repository is escaped and shown as plain text, never
@@ -53,6 +58,7 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     private readonly IProjectDetector _detector;
     private readonly ISquadRootResolver _resolver;
     private readonly ISquadConfigReader _config;
+    private readonly ISquadClientsReader _clients;
     private readonly ISquadRosterReader _roster;
     private readonly ISquadDocumentProvider _documents;
     private readonly ISquadHealthRunner _health;
@@ -68,6 +74,7 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         IProjectDetector detector,
         ISquadRootResolver resolver,
         ISquadConfigReader config,
+        ISquadClientsReader clients,
         ISquadRosterReader roster,
         ISquadDocumentProvider documents,
         ISquadHealthRunner health,
@@ -76,6 +83,7 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         ArgumentNullException.ThrowIfNull(detector);
         ArgumentNullException.ThrowIfNull(resolver);
         ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(clients);
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(documents);
         ArgumentNullException.ThrowIfNull(health);
@@ -83,6 +91,7 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         _detector = detector;
         _resolver = resolver;
         _config = config;
+        _clients = clients;
         _roster = roster;
         _documents = documents;
         _health = health;
@@ -174,7 +183,10 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial IReadOnlyList<string> ConfigNotices { get; private set; } = [];
 
-    /// <summary>The hosts the project is set up for (WB-057, FR-18), from <c>clients</c> in config.json, each name escaped.</summary>
+    /// <summary>
+    /// The hosts the project is set up for (WB-057, FR-18), from <c>clients</c> in the project's own
+    /// config.json (also for a linked team), each name escaped.
+    /// </summary>
     [ObservableProperty]
     public partial string HostsText { get; private set; } = NotOpenedText;
 
@@ -349,8 +361,10 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         {
             // WB-055, SEC-08: the team lives outside the project and may not be read. Say why, and
             // read nothing: not the roster, the config or health of the project's own files.
+            // The hosts are the project's own, not the team's, so they are still shown (#57 ruling).
             _root.TrySetResult(resolution);
             var explanation = ApprovalText.MakeVisible(linked.Explanation);
+            var hostsOfLinked = Task.Run(() => _clients.ReadAsync(project, ct), ct);
             await PostAsync(() =>
             {
                 StatusText = explanation;
@@ -358,6 +372,7 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
                 ConfigNotices = [LinkedNotReadText];
                 Health.ShowNotRun(LinkedNotReadText);
             }).ConfigureAwait(false);
+            await ShowHostsAsync(hostsOfLinked, ct).ConfigureAwait(false);
             return;
         }
 
@@ -365,16 +380,22 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         {
             // The resolver failed or gave no root it may read: fail closed.
             _root.TrySetResult(null);
+            // The hosts are not read either, so "nothing was read" holds.
             await PostAsync(() =>
             {
                 StatusText = RootUnreadableText;
                 RosterSource = RosterFailedText;
+                HostsText = HostsUnknownText;
+                HostsWarning = null;
                 Health.ShowFailed();
             }).ConfigureAwait(false);
             return;
         }
 
         _root.TrySetResult(resolution);
+
+        // The project's own hosts, for a local and a followed team alike: never the followed root's.
+        var hosts = Task.Run(() => _clients.ReadAsync(project, ct), ct);
         if (resolution is SquadRootResolution.Linked followed)
         {
             // A followed team: say that it is linked and why it is shown.
@@ -385,7 +406,41 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         await Task.WhenAll(
             LoadRosterAsync(root, ct),
             LoadConfigAsync(root, ct),
-            LoadHealthAsync(root, ct)).ConfigureAwait(false);
+            LoadHealthAsync(root, ct),
+            ShowHostsAsync(hosts, ct)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Shows the result of the hosts read that <see cref="LoadAsync"/> started. Only a Read status
+    /// shows hosts that can warn; Absent shows "Not set"; anything else, or an exception, shows the
+    /// hosts as unknown and no warning (fail closed). This method calls no reader.
+    /// </summary>
+    private async Task ShowHostsAsync(Task<SquadClients> read, CancellationToken ct)
+    {
+        SquadClients? clients;
+        try
+        {
+            clients = await read.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            clients = null;
+        }
+
+        await PostAsync(() =>
+        {
+            HostsText = clients switch
+            {
+                { Status: ConfigStatus.Read } => SquadHosts.Describe(clients.Clients),
+                { Status: ConfigStatus.Absent } => SquadHosts.Describe(null),
+                _ => HostsUnknownText,
+            };
+            HostsWarning = clients is { Status: ConfigStatus.Read } && SquadHosts.LacksCopilot(clients.Clients) ? SquadHosts.WarningText : null;
+        }).ConfigureAwait(false);
     }
 
     /// <summary>The root to read for <paramref name="resolution"/>: the local root or the followed one; null when there is none.</summary>
@@ -447,8 +502,6 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
                 ModelSummary = [];
                 ModelOverrides = [];
                 ConfigNotices = [ConfigFailedText];
-                HostsText = HostsUnknownText;
-                HostsWarning = null;
                 return;
             }
 
@@ -457,8 +510,6 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => new SquadSummaryRow(ApprovalText.MakeVisible(pair.Key), ApprovalText.MakeVisible(pair.Value)))];
             ConfigNotices = [.. ConfigStatusText(config.Status), .. config.Warnings.Select(warning => ApprovalText.MakeVisible(warning.Message))];
-            HostsText = config.Status is ConfigStatus.Read or ConfigStatus.Absent ? SquadHosts.Describe(config.Clients) : HostsUnknownText;
-            HostsWarning = SquadHosts.LacksCopilot(config.Clients) ? SquadHosts.WarningText : null;
         }).ConfigureAwait(false);
     }
 
@@ -555,10 +606,11 @@ internal sealed class SquadTabViewModelFactory(
     IProjectDetector detector,
     ISquadRootResolver resolver,
     ISquadConfigReader config,
+    ISquadClientsReader clients,
     ISquadRosterReader roster,
     ISquadDocumentProvider documents,
     ISquadHealthRunner health,
     IUiDispatcher ui)
 {
-    public SquadTabViewModel Create() => new(detector, resolver, config, roster, documents, health, ui);
+    public SquadTabViewModel Create() => new(detector, resolver, config, clients, roster, documents, health, ui);
 }

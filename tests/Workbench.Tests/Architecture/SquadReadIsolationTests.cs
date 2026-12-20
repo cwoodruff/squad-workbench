@@ -120,11 +120,13 @@ public sealed class SquadReadIsolationTests
     private static readonly string[] PinnedBoundaryNames =
     [
         Tab + "SquadTabViewModel -> " + Health + "ISquadHealthRunner",
+        Tab + "SquadTabViewModel -> " + Context + "ISquadClientsReader",
         Tab + "SquadTabViewModel -> " + Context + "ISquadConfigReader",
         Tab + "SquadTabViewModel -> " + Context + "ISquadDocumentProvider",
         Tab + "SquadTabViewModel -> " + Context + "ISquadRootResolver",
         Tab + "SquadTabViewModel -> " + Context + "ISquadRosterReader",
         Tab + "SquadTabViewModelFactory -> " + Health + "ISquadHealthRunner",
+        Tab + "SquadTabViewModelFactory -> " + Context + "ISquadClientsReader",
         Tab + "SquadTabViewModelFactory -> " + Context + "ISquadConfigReader",
         Tab + "SquadTabViewModelFactory -> " + Context + "ISquadDocumentProvider",
         Tab + "SquadTabViewModelFactory -> " + Context + "ISquadRootResolver",
@@ -239,6 +241,15 @@ public sealed class SquadReadIsolationTests
         Tab + "SquadTabViewModel.LoadRosterAsync",
     ];
 
+    /// <summary>
+    /// The Squad tab's methods that use a member of <see cref="ISquadClientsReader"/> (#57 ruling: the
+    /// tab's hosts line reads the project's own config). Only the load path, as for the resolver.
+    /// </summary>
+    private static readonly string[] PinnedHostsCallers =
+    [
+        Tab + "SquadTabViewModel.LoadAsync",
+    ];
+
     private static readonly Lazy<SquadReadReach.Result> Product = new(Analyze);
 
     [Fact]
@@ -341,6 +352,29 @@ public sealed class SquadReadIsolationTests
 
         AssertPinned(PinnedRosterRaisers, raisers, "Squad tab methods that raise RosterChanged");
     }
+
+    /// <summary>
+    /// #57, risk 13: the tab reads the project's hosts only on its load path, never in detection, the
+    /// constructor, the factory or <c>Dispose</c>. Pinned by method, as the resolver is above. The
+    /// behaviour tests <c>SquadHostsTests.NothingAboutHostsIsReadUntilTheTabIsOpened</c> and
+    /// <c>SquadHostsTests.DisposingTheTabReadsNoHosts</c> cover the same rule on the paths they drive.
+    /// </summary>
+    [Fact]
+    public void TheSquadTabReadsTheHostsOnlyOnItsLoadPath()
+    {
+        var hosts = typeof(ISquadClientsReader);
+        AssertPinned(PinnedHostsCallers, TabMethodsUsing(hosts), "Squad tab methods that use the hosts reader");
+    }
+
+    /// <summary>The Squad tab's methods (its gated types in the tab's namespace) that use a member of <paramref name="contract"/>, by the method they were written in.</summary>
+    private static List<string> TabMethodsUsing(Type contract) =>
+        SquadReadReach.TypesOf(Assembly.Load("Workbench.App"))
+            .Where(type => Gated().Contains(IlReferences.Owner(type)) && IlReferences.Owner(type).FullName!.StartsWith(Tab, StringComparison.Ordinal))
+            .SelectMany(type => IlReferences.Referenced(type)
+                .Where(reference => reference.Member is MethodBase && reference.Member.DeclaringType == contract)
+                .Select(reference => SquadReadReach.Name(IlReferences.Owner(type)) + "." + WrittenIn(type, reference.Caller)))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
     /// <summary>
     /// The method a compiled body was written in: <c>&lt;LoadAsync&gt;b__12_0</c> (a lambda) and the

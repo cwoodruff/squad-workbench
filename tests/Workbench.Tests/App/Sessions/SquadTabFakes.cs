@@ -49,6 +49,12 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRo
 
     public HealthResult Health { get; set; } = new(true, null, "2.0.0", true, [], null);
 
+    /// <summary>
+    /// The hosts reader the tab is given (#57). A separate fake, so <see cref="Calls"/> still lists only
+    /// the team reads, the resolver and health: the hosts are the project's own, read on their own path.
+    /// </summary>
+    public FakeClients Hosts { get; } = new();
+
     /// <summary>Every call, in order: "detect", "resolve", "roster", "config", "health:&lt;dir&gt;", "document:&lt;kind&gt;:&lt;member&gt;".</summary>
     public IReadOnlyList<string> Calls => [.. _calls];
 
@@ -130,6 +136,37 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRo
     }
 }
 
+/// <summary>
+/// An <see cref="ISquadClientsReader"/> for Squad tab tests: it records each project it is asked
+/// about and answers with <see cref="Answer"/>, throws <see cref="Throws"/>, or defers to
+/// <see cref="With"/>.
+/// </summary>
+internal sealed class FakeClients : ISquadClientsReader
+{
+    private readonly ConcurrentQueue<ProjectInfo> _projects = new();
+
+    public SquadClients Answer { get; set; } = new(ConfigStatus.Absent, null);
+
+    public Exception? Throws { get; set; }
+
+    /// <summary>When set, answers with this, given the token it was called with (after recording the call).</summary>
+    public Func<ProjectInfo, CancellationToken, Task<SquadClients>>? With { get; set; }
+
+    /// <summary>The projects asked about, in order.</summary>
+    public IReadOnlyList<ProjectInfo> Projects => [.. _projects];
+
+    public Task<SquadClients> ReadAsync(ProjectInfo project, CancellationToken ct)
+    {
+        _projects.Enqueue(project);
+        if (With is { } answer)
+        {
+            return answer(project, ct);
+        }
+
+        return Throws is { } exception ? Task.FromException<SquadClients>(exception) : Task.FromResult(Answer);
+    }
+}
+
 /// <summary>Config values for Squad tab tests.</summary>
 internal static class Configs
 {
@@ -143,7 +180,7 @@ internal static class SquadTabs
     public static SquadTabViewModel For(IUiDispatcher ui, FakeSquad? squad = null)
     {
         squad ??= new FakeSquad();
-        return new SquadTabViewModel(squad, squad, squad, squad, squad, squad, ui);
+        return new SquadTabViewModel(squad, squad, squad, squad.Hosts, squad, squad, squad, ui);
     }
 
     /// <summary>

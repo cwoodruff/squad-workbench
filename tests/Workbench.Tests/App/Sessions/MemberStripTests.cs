@@ -378,7 +378,7 @@ public sealed class MemberStripTests(HeadlessSetup headless)
         var squad = new FakeSquad();
         var runtime = new SessionRuntimeDescription("Test runtime", RuntimeCapabilities.None with { MemberAttribution = attribution });
         var factory = new SessionDetailViewModelFactory(
-            feed, manager, navigator, ui, needsYou, new FakeGitContextReader(), runtime, new RecordingFolderLauncher(), new ErrorSurface(), new Workbench.App.ViewModels.Squad.SquadTabViewModelFactory(squad, squad, squad, squad, squad, squad, ui));
+            feed, manager, navigator, ui, needsYou, new FakeGitContextReader(), runtime, new RecordingFolderLauncher(), new ErrorSurface(), new Workbench.App.ViewModels.Squad.SquadTabViewModelFactory(squad, squad, squad, squad.Hosts, squad, squad, squad, ui));
 
         using var detail = factory.Create(id);
 

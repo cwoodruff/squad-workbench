@@ -11,9 +11,11 @@ using Workbench.Tests.SquadContext;
 namespace Workbench.Tests.App.Sessions;
 
 /// <summary>
-/// WB-057 (FR-18): the Squad tab shows the hosts from <c>clients</c> in config.json and warns, with the
-/// Squad command that adds Copilot, when <c>clients</c> exists and leaves Copilot out. An absent
-/// <c>clients</c> key gives no warning. Host names are untrusted text (SEC-10).
+/// WB-057 (FR-18): the Squad tab shows the hosts from <c>clients</c> in the project's own config.json,
+/// read through <see cref="ISquadClientsReader"/> (#57 ruling, decisions 1b and 1g as amended), and
+/// warns, with the Squad command that adds Copilot, when <c>clients</c> exists and leaves Copilot out.
+/// An absent <c>clients</c> key gives no warning. For a linked team the hosts still come from the
+/// project, whether or not the team was followed. Host names are untrusted text (SEC-10).
 /// </summary>
 [Trait("Category", "WB-057")]
 public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
@@ -125,7 +127,8 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
     public void AConfigReadThatThrowsShowsTheHostsAsUnknownAndNoWarning()
     {
         var ui = new ManualUiDispatcher();
-        var squad = new FakeSquad { ReadThrows = new IOException("boom") };
+        var squad = new FakeSquad();
+        squad.Hosts.Throws = new IOException("boom");
         using var vm = SquadTabs.For(ui, squad);
         Open(ui, vm);
 
@@ -133,24 +136,194 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
         Assert.Null(vm.HostsWarning);
     }
 
-    /// <summary>Risk 13: the hosts are part of the config read, which waits for the tab to be opened.</summary>
+    /// <summary>Risk 13: the hosts are read on the load path, which waits for the tab to be opened.</summary>
     [Fact]
     public void NothingAboutHostsIsReadUntilTheTabIsOpened()
     {
         var ui = new ManualUiDispatcher();
-        var squad = new FakeSquad { Config = Configs.Empty(ConfigStatus.Read) with { Clients = ["claude"] } };
+        var squad = new FakeSquad();
+        squad.Hosts.Answer = new(ConfigStatus.Read, ["claude"]);
         using var vm = SquadTabs.For(ui, squad);
         vm.Update(FakeSessionManager.Info(SessionId.New(), workingDirectory: "/work/project"));
         SquadTabs.Settle(ui, vm.Detection);
 
         Assert.Equal(["detect"], squad.Calls);
+        Assert.Empty(squad.Hosts.Projects);
         Assert.Equal(SquadTabViewModel.NotOpenedText, vm.HostsText);
         Assert.Null(vm.HostsWarning);
 
         vm.IsOpen = true;
         SquadTabs.Settle(ui, vm.Loading);
-        Assert.Contains("config", squad.Calls);
+        Assert.Equal("/work/project", Assert.Single(squad.Hosts.Projects).WorkingDirectory);
         Assert.Equal(SquadHosts.WarningText, vm.HostsWarning);
+    }
+
+    // ---- #57 ruling: the hosts are the project's own, for a local and a linked team alike ----
+
+    public static TheoryData<string> TeamKinds => ["local", "linked-followed", "linked-not-followed"];
+
+    /// <summary>
+    /// The hosts line reads <c>clients</c> from the project's own config through Core's real
+    /// <see cref="ISquadClientsReader"/>, whether the team is local, linked and followed, or linked and
+    /// not followed. The team's config disagrees (it has Copilot), so a hosts read from the team would
+    /// show. The model summary still follows #250's resolution: the project's config for a local team,
+    /// the team's for a followed one, and nothing for a team that was not followed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TeamKinds))]
+    [Trait("Security", "SEC-08")]
+    public void TheHostsComeFromTheProjectsOwnConfig(string kind)
+    {
+        _tree.WriteSquadFile("config.json", """{ "version": 1, "defaultModel": "project-model", "clients": ["claude"] }""");
+        var team = Directory.CreateDirectory(Path.Combine(_tree.Outside, "team", SquadRoot.SquadDirectoryName)).Parent!.FullName;
+        File.WriteAllText(
+            Path.Combine(team, SquadRoot.SquadDirectoryName, "config.json"),
+            """{ "version": 1, "defaultModel": "team-model", "clients": ["copilot"] }""");
+        var squad = new FakeSquad { MarkerDirectory = _tree.Project };
+        squad.Resolution = kind switch
+        {
+            "local" => null,
+            "linked-followed" => _ => new SquadRootResolution.Linked(FakeSquad.FollowedRoot(team), "Followed."),
+            _ => _ => new SquadRootResolution.Linked(null, "Not followed."),
+        };
+        var ui = new ManualUiDispatcher();
+        using var vm = RealReaders(ui, squad);
+        Open(ui, vm);
+
+        Assert.Equal("claude", vm.HostsText);
+        Assert.Equal(SquadHosts.WarningText, vm.HostsWarning);
+        Assert.Equal(SquadHosts.AddCopilotCommand, vm.AddCopilotCommand);
+        var defaultModel = vm.ModelSummary.SingleOrDefault(row => row.Name == "Default model")?.Value;
+        Assert.Equal(kind switch { "local" => "project-model", "linked-followed" => "team-model", _ => null }, defaultModel);
+        if (kind == "linked-not-followed")
+        {
+            // #250's rule still holds for the team: nothing of it, and none of the project's team files, is read.
+            Assert.Equal(["detect", "resolve"], squad.Calls);
+            Assert.Equal("Not followed.", vm.StatusText);
+        }
+    }
+
+    /// <summary>The hosts reader is asked about the detected project itself, for every kind of team.</summary>
+    [Theory]
+    [MemberData(nameof(TeamKinds))]
+    public void TheHostsReaderIsAskedAboutTheDetectedProject(string kind)
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        squad.Resolution = kind switch
+        {
+            "local" => null,
+            "linked-followed" => _ => new SquadRootResolution.Linked(FakeSquad.FollowedRoot(_tree.Outside), "Followed."),
+            _ => _ => new SquadRootResolution.Linked(null, "Not followed."),
+        };
+        squad.Hosts.Answer = new(ConfigStatus.Read, ["copilot"]);
+        using var vm = SquadTabs.For(ui, squad);
+        Open(ui, vm);
+
+        var project = Assert.Single(squad.Hosts.Projects);
+        Assert.Equal("/work/project", project.WorkingDirectory);
+        Assert.Equal(ProjectKind.Squad, project.Kind);
+        Assert.Equal(squad.MarkerDirectory, project.SquadMarkerDirectory);
+        Assert.Equal("copilot", vm.HostsText);
+        Assert.Null(vm.HostsWarning);
+    }
+
+    /// <summary>
+    /// Fail closed: when the root could not be resolved, nothing is read, the hosts included, so the
+    /// tab's "nothing was read" holds. The hosts show as unknown, with no warning.
+    /// </summary>
+    [Fact]
+    public void AResolverFailureReadsNoHostsAndShowsThemAsUnknown()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { ResolveThrows = new IOException("boom") };
+        squad.Hosts.Answer = new(ConfigStatus.Read, ["claude"]);
+        using var vm = SquadTabs.For(ui, squad);
+        Open(ui, vm);
+
+        Assert.Empty(squad.Hosts.Projects);
+        Assert.Equal(SquadTabViewModel.RootUnreadableText, vm.StatusText);
+        Assert.Equal(SquadTabViewModel.HostsUnknownText, vm.HostsText);
+        Assert.Null(vm.HostsWarning);
+    }
+
+    /// <summary>
+    /// Fail closed: a hosts read that was refused or could not be parsed shows the hosts as unknown and
+    /// no warning, even if it carried a list that would have warned.
+    /// </summary>
+    [Theory]
+    [InlineData(ConfigStatus.Refused)]
+    [InlineData(ConfigStatus.Unreadable)]
+    public void ARefusedOrUnreadableHostsReadShowsUnknownAndNoWarning(ConfigStatus status)
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        squad.Hosts.Answer = new(status, ["claude"]);
+        using var vm = SquadTabs.For(ui, squad);
+        Open(ui, vm);
+
+        Assert.Equal(SquadTabViewModel.HostsUnknownText, vm.HostsText);
+        Assert.Null(vm.HostsWarning);
+    }
+
+    /// <summary>An absent config shows "Not set" and no warning: only a Read status can warn.</summary>
+    [Fact]
+    public void AnAbsentConfigShowsNotSetAndNoWarning()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        squad.Hosts.Answer = new(ConfigStatus.Absent, []);
+        using var vm = SquadTabs.For(ui, squad);
+        Open(ui, vm);
+
+        Assert.Equal(SquadHosts.NotSetText, vm.HostsText);
+        Assert.Null(vm.HostsWarning);
+    }
+
+    /// <summary>Risk 13: disposing the tab before it was opened reads no hosts, even if it is opened afterwards.</summary>
+    [Fact]
+    public void DisposingTheTabReadsNoHosts()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        var vm = SquadTabs.For(ui, squad);
+        vm.Update(FakeSessionManager.Info(SessionId.New(), workingDirectory: "/work/project"));
+        SquadTabs.Settle(ui, vm.Detection);
+        vm.Dispose();
+
+        vm.IsOpen = true;
+        SquadTabs.Settle(ui, vm.Loading);
+
+        Assert.Empty(squad.Hosts.Projects);
+        Assert.Equal(SquadTabViewModel.NotOpenedText, vm.HostsText);
+    }
+
+    /// <summary>
+    /// A hosts read cancelled by closing the tab ends quietly: the line is left as it was, not turned
+    /// into "unknown" as if the read had failed.
+    /// </summary>
+    [Fact]
+    public void AHostsReadCancelledByClosingTheTabChangesNothing()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        var called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        squad.Hosts.With = (_, ct) =>
+        {
+            called.TrySetResult();
+            return Task.Delay(Timeout.Infinite, ct).ContinueWith<SquadClients>(_ => throw new OperationCanceledException(ct), TaskScheduler.Default);
+        };
+        var vm = SquadTabs.For(ui, squad);
+        vm.Update(FakeSessionManager.Info(SessionId.New(), workingDirectory: "/work/project"));
+        SquadTabs.Settle(ui, vm.Detection);
+        vm.IsOpen = true;
+        ui.RunUntil(called.Task);
+
+        vm.Dispose();
+        SquadTabs.Settle(ui, vm.Loading);
+
+        Assert.Equal(SquadTabViewModel.NotOpenedText, vm.HostsText);
+        Assert.Null(vm.HostsWarning);
     }
 
     // ---- The view: hosts, warning and command; untrusted names shown literally (SEC-10) ----
@@ -159,7 +332,8 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
     public Task TheViewShowsTheHostsTheWarningAndTheCommand() => headless.RunAsync(() =>
     {
         var ui = new ManualUiDispatcher();
-        var squad = new FakeSquad { Config = Configs.Empty(ConfigStatus.Read) with { Clients = ["claude", "cursor"] } };
+        var squad = new FakeSquad();
+        squad.Hosts.Answer = new(ConfigStatus.Read, ["claude", "cursor"]);
         using var vm = SquadTabs.For(ui, squad);
         Open(ui, vm);
         var window = Show(vm);
@@ -184,7 +358,8 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
     public Task TheViewHidesTheWarningWhenCopilotIsConfigured() => headless.RunAsync(() =>
     {
         var ui = new ManualUiDispatcher();
-        var squad = new FakeSquad { Config = Configs.Empty(ConfigStatus.Read) with { Clients = ["copilot", "claude"] } };
+        var squad = new FakeSquad();
+        squad.Hosts.Answer = new(ConfigStatus.Read, ["copilot", "claude"]);
         using var vm = SquadTabs.For(ui, squad);
         Open(ui, vm);
         var window = Show(vm);
@@ -209,7 +384,8 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
     {
         const string Hostile = "<b>x</b>\u001b[31m\u202Eevil\nnext";
         var ui = new ManualUiDispatcher();
-        var squad = new FakeSquad { Config = Configs.Empty(ConfigStatus.Read) with { Clients = [Hostile] } };
+        var squad = new FakeSquad();
+        squad.Hosts.Answer = new(ConfigStatus.Read, [Hostile]);
         using var vm = SquadTabs.For(ui, squad);
         Open(ui, vm);
         var window = Show(vm);
@@ -235,14 +411,21 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
         }
     });
 
-    /// <summary>A tab over <see cref="_tree"/> with the real config reader, opened and loaded.</summary>
+    /// <summary>A tab over <see cref="_tree"/> with Core's real config and hosts readers, opened and loaded.</summary>
     private SquadTabViewModel Opened()
     {
         var ui = new ManualUiDispatcher();
         var squad = new FakeSquad { MarkerDirectory = _tree.Project };
-        var vm = new SquadTabViewModel(squad, new SquadConfigReader(), squad, squad, squad, ui);
+        var vm = RealReaders(ui, squad);
         Open(ui, vm);
         return vm;
+    }
+
+    /// <summary>A tab with Core's real config and hosts readers; detection, the resolver, the roster, documents and health are <paramref name="squad"/>'s.</summary>
+    private static SquadTabViewModel RealReaders(ManualUiDispatcher ui, FakeSquad squad)
+    {
+        var config = new SquadConfigReader();
+        return new SquadTabViewModel(squad, squad, config, new SquadClientsReader(config), squad, squad, squad, ui);
     }
 
     private static void Open(ManualUiDispatcher ui, SquadTabViewModel vm)
