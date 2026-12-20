@@ -195,6 +195,27 @@ internal sealed class SquadHealthRunner : ISquadHealthRunner, IDisposable
         }
     }
 
+    /// <summary>
+    /// The state backend Squad reports for a project, for the backend-aware document provider
+    /// (WB-054, spec 2.14 "Ask Squad"). Only <see cref="HealthMetadata.StateBackend"/>, a name that
+    /// passed SEC-11, leaves the health namespace; no message, check or path does (SEC-13).
+    /// </summary>
+    internal static ISquadStateBackendSource StateBackendSourceFor(ISquadHealthRunner runner)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        return new StateBackendSource(runner);
+    }
+
+    /// <summary>Squad's reported state backend, or null when health is unavailable or reports none.</summary>
+    private sealed class StateBackendSource(ISquadHealthRunner runner) : ISquadStateBackendSource
+    {
+        public async Task<string?> ReadStateBackendAsync(string projectDirectory, CancellationToken ct)
+        {
+            var result = await runner.RunAsync(projectDirectory, ct).ConfigureAwait(false);
+            return result.Metadata?.StateBackend;
+        }
+    }
+
     private sealed class Entry
     {
         public Task<HealthResult> Run { get; set; } = null!;

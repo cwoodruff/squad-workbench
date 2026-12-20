@@ -24,7 +24,7 @@ namespace Workbench.Core.SquadContext;
 /// mark is skipped and invalid UTF-8 becomes U+FFFD.</description></item>
 /// </list>
 /// </remarks>
-internal sealed class SquadDocumentProvider(ISquadRosterReader rosterReader) : ISquadDocumentProvider
+internal sealed class SquadDocumentProvider(ISquadRosterReader rosterReader) : ISquadDocumentProvider, ISquadDocumentRequestCheck
 {
     /// <summary>The members' folder in the squad directory.</summary>
     public const string AgentsFolder = "agents";
@@ -38,46 +38,10 @@ internal sealed class SquadDocumentProvider(ISquadRosterReader rosterReader) : I
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
 
-        string[] tail;
-        switch (request.Kind)
+        var (refusal, segments) = await ResolveAsync(root, request, ct).ConfigureAwait(false);
+        if (refusal is not null)
         {
-            case SquadDocumentKind.Team or SquadDocumentKind.Decisions or SquadDocumentKind.Routing or SquadDocumentKind.Config:
-                if (request.MemberId is not null)
-                {
-                    return Refuse(SquadDocumentRefusal.InvalidRequest, "A team document does not belong to a member.");
-                }
-
-                tail = [TeamFileName(request.Kind)];
-                break;
-
-            case SquadDocumentKind.Charter or SquadDocumentKind.History:
-                if (string.IsNullOrEmpty(request.MemberId))
-                {
-                    return Refuse(SquadDocumentRefusal.InvalidRequest, "A charter or history needs a member.");
-                }
-
-                var roster = await _rosterReader.ReadAsync(root, ct).ConfigureAwait(false);
-                var member = roster.Members.FirstOrDefault(m => string.Equals(m.Id, request.MemberId, StringComparison.Ordinal));
-                if (member?.Id is not { } id)
-                {
-                    return Refuse(SquadDocumentRefusal.NotOnRoster, "That member is not on the Squad roster, so its documents are not shown.");
-                }
-
-                if (!IsPlainSegment(id))
-                {
-                    return Refuse(SquadDocumentRefusal.OutsideRoot, "That member's id is not a plain folder name, so its folder could leave the Squad directory and was not read.");
-                }
-
-                tail = [AgentsFolder, id, request.Kind == SquadDocumentKind.Charter ? "charter.md" : "history.md"];
-                break;
-
-            default:
-                return Refuse(SquadDocumentRefusal.InvalidRequest, "That is not a Squad document.");
-        }
-
-        if (!SquadPaths.TryUnderSquadDirectory(root, tail, out var segments))
-        {
-            return Refuse(SquadDocumentRefusal.OutsideRoot, "The Squad directory is outside the accepted folder, so nothing was read.");
+            return refusal;
         }
 
         ConfinedRead read;
@@ -104,6 +68,67 @@ internal sealed class SquadDocumentProvider(ISquadRosterReader rosterReader) : I
                 SquadDocumentRefusal.Unverifiable, "Where the document is could not be confirmed, so it was not read."),
             _ => throw new InvalidOperationException("Unexpected read outcome."),
         };
+    }
+
+    /// <inheritdoc />
+    public async Task<SquadDocumentResult.Refused?> CheckAsync(SquadRoot root, SquadDocumentRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(request);
+        ct.ThrowIfCancellationRequested();
+
+        return (await ResolveAsync(root, request, ct).ConfigureAwait(false)).Refusal;
+    }
+
+    /// <summary>
+    /// Every check made before a file is opened (remarks 1 to 3): the kind, the member, the roster
+    /// and the plain segment. Either the refusal, or the path segments under the accepted root.
+    /// </summary>
+    private async Task<(SquadDocumentResult.Refused? Refusal, string[] Segments)> ResolveAsync(SquadRoot root, SquadDocumentRequest request, CancellationToken ct)
+    {
+        string[] tail;
+        switch (request.Kind)
+        {
+            case SquadDocumentKind.Team or SquadDocumentKind.Decisions or SquadDocumentKind.Routing or SquadDocumentKind.Config:
+                if (request.MemberId is not null)
+                {
+                    return (Refuse(SquadDocumentRefusal.InvalidRequest, "A team document does not belong to a member."), []);
+                }
+
+                tail = [TeamFileName(request.Kind)];
+                break;
+
+            case SquadDocumentKind.Charter or SquadDocumentKind.History:
+                if (string.IsNullOrEmpty(request.MemberId))
+                {
+                    return (Refuse(SquadDocumentRefusal.InvalidRequest, "A charter or history needs a member."), []);
+                }
+
+                var roster = await _rosterReader.ReadAsync(root, ct).ConfigureAwait(false);
+                var member = roster.Members.FirstOrDefault(m => string.Equals(m.Id, request.MemberId, StringComparison.Ordinal));
+                if (member?.Id is not { } id)
+                {
+                    return (Refuse(SquadDocumentRefusal.NotOnRoster, "That member is not on the Squad roster, so its documents are not shown."), []);
+                }
+
+                if (!IsPlainSegment(id))
+                {
+                    return (Refuse(SquadDocumentRefusal.OutsideRoot, "That member's id is not a plain folder name, so its folder could leave the Squad directory and was not read."), []);
+                }
+
+                tail = [AgentsFolder, id, request.Kind == SquadDocumentKind.Charter ? "charter.md" : "history.md"];
+                break;
+
+            default:
+                return (Refuse(SquadDocumentRefusal.InvalidRequest, "That is not a Squad document."), []);
+        }
+
+        if (!SquadPaths.TryUnderSquadDirectory(root, tail, out var segments))
+        {
+            return (Refuse(SquadDocumentRefusal.OutsideRoot, "The Squad directory is outside the accepted folder, so nothing was read."), []);
+        }
+
+        return (null, segments);
     }
 
     /// <summary>The file name of a team document.</summary>

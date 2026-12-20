@@ -251,14 +251,7 @@ internal sealed class SquadConfigReader : ISquadConfigReader
         element switch
         {
             null or { ValueKind: JsonValueKind.Null } => null,
-            { ValueKind: JsonValueKind.String } value => value.GetString() switch
-            {
-                "local" => StateBackendKind.Local,
-                "orphan" => StateBackendKind.Orphan,
-                "two-layer" => StateBackendKind.TwoLayer,
-                "external-stub" => StateBackendKind.ExternalStub,
-                _ => StateBackendKind.Other,
-            },
+            { ValueKind: JsonValueKind.String } value => StateBackendNames.Parse(value.GetString()),
 
             // Present but not a name Squad defines: not local, so stale files are never shown as current (FR-17).
             _ => StateBackendKind.Other,

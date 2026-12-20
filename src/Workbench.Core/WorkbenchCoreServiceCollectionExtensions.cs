@@ -19,7 +19,7 @@ public static class WorkbenchCoreServiceCollectionExtensions
     /// Registers the settings store and its options plumbing, the redacting rolling file log in the
     /// per-user logs folder, the journal, the git context reader (WB-059), the internal Squad CLI runner (WB-049), the Squad health runner (WB-050), and <see cref="IWorkbenchSettingsReader"/> and
     /// <see cref="IWorkbenchCoreStartup"/> so the host can read settings without seeing Core's
-    /// internal types, and the Squad tab readers (<see cref="ISquadConfigReader"/>, WB-051; <see cref="ISquadRosterReader"/>, WB-052; <see cref="ISquadDocumentProvider"/>, WB-053). The session manager is not part of it: it needs the runtime, which the host
+    /// internal types, and the Squad tab readers (<see cref="ISquadConfigReader"/>, WB-051; <see cref="ISquadRosterReader"/>, WB-052; <see cref="ISquadDocumentProvider"/>, WB-053, aware of the state backend per WB-054). The session manager is not part of it: it needs the runtime, which the host
     /// chooses.
     /// </summary>
     /// <remarks>
@@ -57,7 +57,18 @@ public static class WorkbenchCoreServiceCollectionExtensions
         services.TryAddSingleton<IWorkbenchCoreStartup>(provider => provider.GetRequiredService<WorkbenchCoreRuntime>());
         services.TryAddSingleton<ISquadConfigReader, SquadConfigReader>();
         services.TryAddSingleton<ISquadRosterReader, SquadRosterReader>();
-        services.TryAddSingleton<ISquadDocumentProvider, SquadDocumentProvider>();
+
+        // Documents (WB-053) behind the state-backend check (WB-054): only the backend name leaves health.
+        // The local provider's own checks run first, so #53's refusals hold whatever the backend.
+        services.TryAddSingleton<ISquadDocumentProvider>(provider =>
+        {
+            var local = new SquadDocumentProvider(provider.GetRequiredService<ISquadRosterReader>());
+            return new BackendAwareDocumentProvider(
+                local,
+                local,
+                provider.GetRequiredService<ISquadConfigReader>(),
+                SquadHealthRunner.StateBackendSourceFor(provider.GetRequiredService<ISquadHealthRunner>()));
+        });
         return services;
     }
 }
