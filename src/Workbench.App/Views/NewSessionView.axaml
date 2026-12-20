@@ -37,6 +37,21 @@
                  Text="{Binding WarningText}"
                  IsVisible="{Binding WarningText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                  TextWrapping="Wrap" />
+      <Border x:Name="HostsWarning"
+              IsVisible="{Binding HostsWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+              BorderThickness="1" BorderBrush="{DynamicResource SystemControlForegroundBaseMediumBrush}" Padding="8" CornerRadius="4">
+        <StackPanel Spacing="4">
+          <TextBlock x:Name="HostsWarningText"
+                     Text="{Binding HostsWarning}"
+                     TextWrapping="Wrap"
+                     AutomationProperties.Name="{Binding HostsWarning}"
+                     AutomationProperties.LiveSetting="Polite" />
+          <SelectableTextBlock x:Name="AddCopilotCommand"
+                               Text="{Binding AddCopilotCommand}"
+                               FontFamily="Menlo,Consolas,DejaVu Sans Mono,monospace"
+                               AutomationProperties.Name="{Binding AddCopilotCommandName}" />
+        </StackPanel>
+      </Border>
 
       <TextBlock Text="Prompt" FontWeight="SemiBold" />
       <TextBox x:Name="PromptBox"

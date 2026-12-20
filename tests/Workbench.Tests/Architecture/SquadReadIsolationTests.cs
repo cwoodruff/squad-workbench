@@ -66,7 +66,10 @@ namespace Workbench.Tests.Architecture;
 /// property setter bound from XAML does (for example <c>IsOpen</c>). The tests above cover the paths
 /// they drive: building the detail screen and passing it session updates, and opening the tab and
 /// its document tabs from the view model. Other call orders, other session sequences, and the view
-/// setting properties in ways those tests do not drive are not covered.</description></item>
+/// setting properties in ways those tests do not drive are not covered. For the New session screen
+/// (#57), setting <c>Folder</c> from XAML starts detection and, for a Squad folder, the hosts read; the
+/// <c>NewSessionHostsTests</c> behaviour tests cover that the read waits for a Squad detection, is
+/// cancelled with the folder, and never holds up Start (guard (c)).</description></item>
 /// <item><description>G5, work done by a reader's constructor. The composition root may construct
 /// readers, and the scan does not look at when the container builds them.</description></item>
 /// <item><description>G6, code outside Workbench.Core, Workbench.App and Workbench.Cli.</description></item>
@@ -80,6 +83,8 @@ public sealed class SquadReadIsolationTests
     private const string Context = "Workbench.Core.SquadContext.";
     private const string Root = "Workbench.Core.WorkbenchCoreServiceCollectionExtensions";
     private const string TabFactory = Tab + "SquadTabViewModelFactory";
+    private const string NewSession = "Workbench.App.ViewModels.NewSessionViewModel";
+    private const string NewSessionFactory = NewSession + "Factory";
 
     /// <summary>Compiled XAML: the bindings of every view. It may use only the tab's properties.</summary>
     private const string CompiledXaml = "CompiledAvaloniaXaml.XamlIlHelpers";
@@ -142,6 +147,10 @@ public sealed class SquadReadIsolationTests
         Root + " -> " + Context + "SquadDocumentProvider",
         Root + " -> " + Context + "SquadRootResolver",
         Root + " -> " + Context + "SquadRosterReader",
+
+        // #57 (decision 1b/1g as amended): the New session screen reads the hosts once a folder is detected as Squad.
+        NewSession + " -> " + Context + "ISquadClientsReader",
+        NewSessionFactory + " -> " + Context + "ISquadClientsReader",
     ];
 
     /// <summary>
@@ -180,6 +189,15 @@ public sealed class SquadReadIsolationTests
         "Workbench.App.Views.SquadTabView -> " + Tab + "SquadDocumentViewModel",
         "Workbench.App.Views.SquadTabView -> " + Tab + "SquadMemberViewModel",
         "Workbench.App.Views.SquadTabView -> " + Tab + "SquadTabViewModel",
+
+        // #57: the New session screen. The main window holds it, its factory creates it, the app host
+        // registers the factory, and the views and compiled XAML bind to it.
+        CompiledXaml + " -> " + NewSession,
+        "Workbench.App.Composition.AppHost -> " + NewSessionFactory,
+        "Workbench.App.ViewModels.MainWindowViewModel -> " + NewSession,
+        "Workbench.App.ViewModels.MainWindowViewModel -> " + NewSessionFactory,
+        "Workbench.App.Views.MainWindow -> " + NewSession,
+        "Workbench.App.Views.NewSessionView -> " + NewSession,
     ];
 
     /// <summary>
@@ -194,6 +212,10 @@ public sealed class SquadReadIsolationTests
         "Workbench.App.ViewModels.SessionDetailViewModel -> " + Tab + "SquadTabViewModel.remove_RosterChanged",
         "Workbench.App.ViewModels.SessionDetailViewModel -> " + Tab + "SquadTabViewModel.Update",
         "Workbench.App.ViewModels.SessionDetailViewModelFactory -> " + Tab + "SquadTabViewModelFactory.Create",
+
+        // #57: the main window creates the New session screen when it is shown and disposes it when it closes.
+        "Workbench.App.ViewModels.MainWindowViewModel -> " + NewSession + ".Dispose",
+        "Workbench.App.ViewModels.MainWindowViewModel -> " + NewSessionFactory + ".Create",
     ];
 
     /// <summary>
@@ -229,7 +251,7 @@ public sealed class SquadReadIsolationTests
 
     [Fact]
     public void TheCompositionRootRegistersReadersButCallsNoneOfThem() =>
-        AssertPinned(PinnedRootCalls, Product.Value.RootCalls.Where(call => call.Owner.FullName != TabFactory).Select(Edge), "reader members the composition root uses, a lambda it registers included");
+        AssertPinned(PinnedRootCalls, Product.Value.RootCalls.Where(call => call.Owner.FullName is not (TabFactory or NewSessionFactory)).Select(Edge), "reader members the composition root uses, a lambda it registers included");
 
     /// <summary>
     /// Kane #247 F1 and F2: the detail screen's factory calls <c>SquadTabViewModelFactory.Create</c> on
@@ -241,6 +263,19 @@ public sealed class SquadReadIsolationTests
     {
         Assert.Contains(Product.Value.BoundaryNames, edge => edge.Owner.FullName == TabFactory);
         AssertPinned([], Product.Value.RootCalls.Where(call => call.Owner.FullName == TabFactory).Select(Edge), "reader or tab members the Squad tab's factory uses");
+    }
+
+    /// <summary>
+    /// Guard (a), Ripley's #57 ruling: the New session screen's factory runs every time the screen
+    /// opens, before the user has chosen a folder. Analyzed as a root, it may name the hosts reader
+    /// and construct the screen, but use no member of a reader or of the screen, so nothing is read
+    /// when the screen is built.
+    /// </summary>
+    [Fact]
+    public void TheNewSessionFactoryConstructsTheScreenButCallsNoReaderOrScreenMember()
+    {
+        Assert.Contains(Product.Value.BoundaryNames, edge => edge.Owner.FullName == NewSessionFactory);
+        AssertPinned([], Product.Value.RootCalls.Where(call => call.Owner.FullName == NewSessionFactory).Select(Edge), "reader or screen members the New session factory uses");
     }
 
     [Fact]
@@ -340,9 +375,9 @@ public sealed class SquadReadIsolationTests
             Roots(),
             Gated());
 
-    /// <summary>The composition roots: Core's service registration, and the Squad tab's factory, which is also gated.</summary>
+    /// <summary>The composition roots: Core's service registration, and the Squad tab's and New session screen's factories, which are also gated.</summary>
     private static HashSet<Type> Roots() =>
-        [typeof(WorkbenchCoreServiceCollectionExtensions), Gated().Single(type => type.FullName == TabFactory)];
+        [typeof(WorkbenchCoreServiceCollectionExtensions), .. Gated().Where(type => type.FullName is TabFactory or NewSessionFactory)];
 
     /// <summary>
     /// The guarded contracts. The resolver is still looked up by name, as it was before #245 added it,
@@ -355,12 +390,15 @@ public sealed class SquadReadIsolationTests
         return [typeof(ISquadDocumentProvider), typeof(ISquadRosterReader), typeof(ISquadConfigReader), typeof(ISquadHealthRunner), resolver];
     }
 
-    /// <summary>The Squad tab: the tab and its factory, and the two view models the tab hands its reads to.</summary>
+    /// <summary>
+    /// The gated types: the Squad tab and its factory, the two view models the tab hands its reads to, and
+    /// (#57) the New session screen and its factory, which read the hosts only after a folder is detected as Squad.
+    /// </summary>
     private static HashSet<Type> Gated()
     {
         var app = Assembly.Load("Workbench.App");
-        string[] names = ["SquadTabViewModel", "SquadTabViewModelFactory", "SquadDocumentViewModel", "SquadMemberViewModel"];
-        return [.. names.Select(name => app.GetType(Tab + name) ?? throw new InvalidOperationException($"{Tab}{name} was not found; update the Squad tab boundary."))];
+        string[] names = [Tab + "SquadTabViewModel", TabFactory, Tab + "SquadDocumentViewModel", Tab + "SquadMemberViewModel", NewSession, NewSessionFactory];
+        return [.. names.Select(name => app.GetType(name) ?? throw new InvalidOperationException($"{name} was not found; update the Squad read boundary."))];
     }
 
     private static string Edge((Type Owner, Type Named) edge) => $"{SquadReadReach.Name(edge.Owner)} -> {SquadReadReach.Name(edge.Named)}";
