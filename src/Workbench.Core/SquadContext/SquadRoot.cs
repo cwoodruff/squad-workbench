@@ -27,6 +27,13 @@ public sealed record SquadRoot(string ProjectDirectory, string AcceptedRoot, str
     public const string SquadDirectoryName = ".squad";
 
     /// <summary>
+    /// For a followed root (WB-055, risk 9), the team folder's identity when it passed the
+    /// resolver's checks. Every read checks the folder against it again; a root without it is not
+    /// read as a followed root. Null for a project-local root.
+    /// </summary>
+    internal FileIdentity? FollowedIdentity { get; init; }
+
+    /// <summary>
     /// The root for a local Squad project: the folder that holds the Squad marker, as a real path,
     /// is both the project directory and the accepted root, and the squad directory is its
     /// <c>.squad/</c>. A <c>.squad</c> that is a link out of that folder is therefore refused.

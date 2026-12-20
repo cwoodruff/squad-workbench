@@ -105,6 +105,18 @@ internal sealed class SquadHealthRunner : ISquadHealthRunner, IDisposable
         _disposed.Dispose();
     }
 
+    /// <summary>
+    /// Where Squad resolved a project's team, for the root resolver (WB-055, spec 2.14 "Ask Squad").
+    /// Only <see cref="HealthMetadata.ResolvedTeamRoot"/> and <see cref="HealthMetadata.ResolvedSquadDir"/>
+    /// leave the health namespace, as untrusted hints the resolver checks (SEC-08); no message or
+    /// check does (SEC-13).
+    /// </summary>
+    internal static ISquadTeamRootSource TeamRootSourceFor(ISquadHealthRunner runner)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        return new TeamRootSource(runner);
+    }
+
     private bool IsStale(Entry entry)
     {
         if (!entry.Run.IsCompleted)
@@ -213,6 +225,16 @@ internal sealed class SquadHealthRunner : ISquadHealthRunner, IDisposable
         {
             var result = await runner.RunAsync(projectDirectory, ct).ConfigureAwait(false);
             return result.Metadata?.StateBackend;
+        }
+    }
+
+    /// <summary>Squad's resolved team root and squad directory; both null when health is unavailable.</summary>
+    private sealed class TeamRootSource(ISquadHealthRunner runner) : ISquadTeamRootSource
+    {
+        public async Task<(string? TeamRoot, string? SquadDirectory)> ReadTeamRootAsync(string projectDirectory, CancellationToken ct)
+        {
+            var metadata = (await runner.RunAsync(projectDirectory, ct).ConfigureAwait(false)).Metadata;
+            return (metadata?.ResolvedTeamRoot, metadata?.ResolvedSquadDir);
         }
     }
 

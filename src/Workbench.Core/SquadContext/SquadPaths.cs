@@ -24,9 +24,12 @@ internal static class SquadPaths
     /// <summary>
     /// The segments from <paramref name="acceptedRoot"/> to <paramref name="directory"/>, followed by
     /// <paramref name="tail"/>. False when either path is not fully qualified or the directory is
-    /// not under the accepted root at all; nothing is then read. The tail is not checked here:
-    /// <see cref="ConfinedFile"/> requires each segment to be a plain name, and a segment taken from
-    /// a repository (a member id) must already have passed SEC-11.
+    /// not under the accepted root at all, and when any segment is not a plain name
+    /// (<see cref="ConfinedFile.IsPlainSegment"/>: a drive or stream colon, a control character, and
+    /// so on); nothing is then read. A folder with such a name between a linked team's root and its
+    /// squad directory is therefore refused rather than reaching <see cref="ConfinedFile"/>, which
+    /// would throw (#234 advisory A2, WB-055). A segment taken from a repository (a member id) must
+    /// still pass SEC-11 first.
     /// </summary>
     public static bool TryUnder(string acceptedRoot, string directory, IReadOnlyList<string> tail, out string[] segments)
     {
@@ -47,12 +50,13 @@ internal static class SquadPaths
         var parts = relative == "."
             ? []
             : relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Any(part => part is "." or ".."))
+        string[] all = [.. parts, .. tail];
+        if (!all.All(ConfinedFile.IsPlainSegment))
         {
             return false;
         }
 
-        segments = [.. parts, .. tail];
+        segments = all;
         return true;
     }
 }

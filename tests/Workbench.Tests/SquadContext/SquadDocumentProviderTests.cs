@@ -519,7 +519,7 @@ public sealed class SquadDocumentProviderTests : IDisposable
         using var provider = services.BuildServiceProvider();
 
         Assert.False(typeof(BackendAwareDocumentProvider).IsPublic);
-        Assert.IsType<BackendAwareDocumentProvider>(provider.GetRequiredService<ISquadDocumentProvider>());
+        Assert.IsType<LinkedTeamDocumentProvider>(provider.GetRequiredService<ISquadDocumentProvider>());
     }
 
     /// <summary>Decision 1d: every outcome names its status, including the two reserved for #54 and #55.</summary>

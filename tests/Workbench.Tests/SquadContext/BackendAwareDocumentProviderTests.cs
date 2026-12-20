@@ -408,18 +408,29 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
         Assert.Equal(0, config.Calls);
     }
 
-    /// <summary>The product's provider is the backend-aware one, over the real health runner, and only the backend name leaves health.</summary>
+    /// <summary>
+    /// The product's provider is the backend-aware one, over the real health runner, and only the
+    /// backend name leaves health. The linked-team decorator (WB-055) wraps it.
+    /// </summary>
     [Fact]
     public async Task TheProductProviderAsksTheHealthRunnerForTheBackend()
     {
         var cli = new ScriptedCli(Exited(1, Fixture("health/state-two-layer.json")));
         using var provider = Product(cli);
 
-        Assert.IsType<BackendAwareDocumentProvider>(provider.GetRequiredService<ISquadDocumentProvider>());
+        Assert.IsType<LinkedTeamDocumentProvider>(provider.GetRequiredService<ISquadDocumentProvider>());
         AssertStoredOn("two-layer", await provider.GetRequiredService<ISquadDocumentProvider>().ReadAsync(_tree.Root, Request(SquadDocumentKind.Decisions), Ct));
     }
 
-    private static byte[] Fixture(string relative) => File.ReadAllBytes(HealthReportParserTests.FixturePath(relative));
+    /// <summary>
+    /// A health fixture as Squad would print it for this test's project: its placeholder project
+    /// folder (<c>/workspace/&lt;name&gt;/project</c>) is the tree's project, so the linked-team decorator
+    /// (WB-055) sees a local team.
+    /// </summary>
+    private byte[] Fixture(string relative) => System.Text.Encoding.UTF8.GetBytes(System.Text.RegularExpressions.Regex.Replace(
+        File.ReadAllText(HealthReportParserTests.FixturePath(relative)),
+        "/workspace/[a-z-]+/project",
+        System.Text.Json.JsonEncodedText.Encode(_tree.Project).ToString()));
 
     private static ProcessRunResult Exited(int code, byte[] stdout) => new(ProcessOutcome.Exited, code, stdout, string.Empty, null);
 

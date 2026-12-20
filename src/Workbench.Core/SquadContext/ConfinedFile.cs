@@ -12,7 +12,10 @@ internal enum ConfinementReason
     /// <summary>The file is a directory, FIFO, socket or device, or became a link before it was opened.</summary>
     NotRegularFile,
 
-    /// <summary>The opened file is not inside the accepted root: a link was swapped in after the path was checked.</summary>
+    /// <summary>
+    /// The opened file is not inside the accepted root, or the accepted root no longer resolves to
+    /// itself: a link was swapped in after the path was checked.
+    /// </summary>
     ChangedDuringOpen,
 
     /// <summary>Where the file is could not be confirmed (too many links, or the system could not say), so it was not read.</summary>
@@ -52,6 +55,8 @@ internal abstract record ConfinedRead
 /// <item><description>The path is built only from fixed segments the caller names: a segment with
 /// a separator, a drive or stream colon, a NUL, or that is <c>.</c> or <c>..</c>, is a programming
 /// error and throws.</description></item>
+/// <item><description>The accepted root must still resolve to itself: a root that is now a link,
+/// or has a link on its path, is refused at every read, not only when it was accepted.</description></item>
 /// <item><description>Every folder on the path, then the file, is resolved with
 /// <see cref="RealPath"/>; each must stay inside the accepted root. A link that stays inside is
 /// followed; one that leaves it (or dangles outside it) refuses the file.</description></item>
@@ -106,6 +111,14 @@ internal static class ConfinedFile
         try
         {
             root = RealPath.Resolve(acceptedRoot);
+            if (!RealPath.AreSame(root, acceptedRoot))
+            {
+                // The accepted root was a real path when it was accepted. A folder on it has since
+                // been swapped for a link (WB-055, risk 9: a followed team folder made a link to
+                // home), so the root no longer names the folder that was checked.
+                return new ConfinedRead.Refused(ConfinementReason.ChangedDuringOpen);
+            }
+
             var current = root;
             for (var i = 0; i < relativeSegments.Count; i++)
             {
@@ -231,13 +244,21 @@ internal static class ConfinedFile
         return (bytes[cut] & 0xC0) == 0x80 ? length : cut;
     }
 
+    /// <summary>
+    /// Whether <paramref name="segment"/> is one plain file or folder name on every system: not empty,
+    /// not <c>.</c> or <c>..</c>, at most 255 characters, with no separator, drive or stream colon,
+    /// NUL or other control character. <see cref="ReadAsync"/> throws for any other segment.
+    /// </summary>
+    internal static bool IsPlainSegment(string segment) =>
+        !string.IsNullOrEmpty(segment)
+        && segment is not ("." or "..")
+        && segment.Length <= 255
+        && segment.AsSpan().IndexOfAny(['/', '\\', ':', '\0']) < 0
+        && !segment.Any(char.IsControl);
+
     private static void EnsurePlainSegment(string segment)
     {
-        if (string.IsNullOrEmpty(segment)
-            || segment is "." or ".."
-            || segment.Length > 255
-            || segment.AsSpan().IndexOfAny(['/', '\\', ':', '\0']) >= 0
-            || segment.Any(char.IsControl))
+        if (!IsPlainSegment(segment))
         {
             throw new ArgumentException("A segment must be a plain file or folder name.", nameof(segment));
         }
