@@ -4,14 +4,16 @@ namespace Workbench.Tests.Architecture;
 /// <see cref="SquadReadReach"/> on fixtures that have the shapes of Kane's two dodges on PR #247,
 /// which passed the namespace-based scan: V3, a type in an allowed namespace on the session-start
 /// path that reads a document; and V4, a delegate over a read built in the composition root and
-/// called elsewhere. Each fixture is its own universe, so nothing else in this assembly counts.
+/// called elsewhere. Also Kane's F1 and F2 on PR #247: a read in the body of the Squad tab's factory,
+/// which is gated and also analyzed as a root. Each fixture is its own universe, so nothing else in
+/// this assembly counts.
 /// </summary>
 [Trait("Category", "WB-056")]
 public sealed class SquadReadReachTests
 {
     private static readonly HashSet<Type> Seeds = [typeof(IReadFixtureReader)];
-    private static readonly HashSet<Type> Roots = [typeof(ReadFixtureRoot)];
-    private static readonly HashSet<Type> Gated = [typeof(ReadFixtureTab)];
+    private static readonly HashSet<Type> Roots = [typeof(ReadFixtureRoot), typeof(ReadFixtureTabFactory), typeof(ReadFixtureReadingTabFactory)];
+    private static readonly HashSet<Type> Gated = [typeof(ReadFixtureTab), typeof(ReadFixtureTabFactory), typeof(ReadFixtureReadingTabFactory)];
 
     private static SquadReadReach.Result Analyze() =>
         SquadReadReach.Analyze(
@@ -22,6 +24,8 @@ public sealed class SquadReadReachTests
                 typeof(ReadFixtureRoot),
                 typeof(ReadFixtureWarmUp),
                 typeof(ReadFixtureTab),
+                typeof(ReadFixtureTabFactory),
+                typeof(ReadFixtureReadingTabFactory),
                 typeof(ReadFixtureSink),
                 typeof(IReadFixtureSource),
                 typeof(ReadFixtureScreen)),
@@ -74,6 +78,33 @@ public sealed class SquadReadReachTests
         Assert.Contains(result.BoundaryNames, edge => edge.Owner == typeof(ReadFixtureRoot) && edge.Named == typeof(ReadFixtureReader));
         Assert.DoesNotContain(result.RootCalls, call => call.Member.DeclaringType == typeof(ReadFixtureReader));
         Assert.DoesNotContain(typeof(ReadFixtureRoot), result.Readers);
+    }
+
+    /// <summary>
+    /// A gated factory that is also a root may name readers and construct the tab, as the Squad tab's
+    /// factory does on every detail-screen build, and nothing it does there is reported.
+    /// </summary>
+    [Fact]
+    public void AGatedFactoryAnalyzedAsARootMayConstructTheTab()
+    {
+        var result = Analyze();
+
+        Assert.Contains(result.BoundaryNames, edge => edge.Owner == typeof(ReadFixtureTabFactory) && edge.Named == typeof(IReadFixtureReader));
+        Assert.DoesNotContain(result.RootCalls, call => call.Owner == typeof(ReadFixtureTabFactory));
+        Assert.DoesNotContain(typeof(ReadFixtureTabFactory), result.Readers);
+    }
+
+    /// <summary>
+    /// F1 and F2's shape: a gated factory that is also a root, and that reads in its own body or
+    /// opens the tab it builds, is reported for both. As a gated type alone, neither would be.
+    /// </summary>
+    [Fact]
+    public void AGatedFactoryAnalyzedAsARootMayNotCallAReaderOrTheTab()
+    {
+        var calls = Analyze().RootCalls.Where(call => call.Owner == typeof(ReadFixtureReadingTabFactory)).Select(call => SquadReadReach.Describe(call.Member)).ToList();
+
+        Assert.Contains(SquadReadReach.Name(typeof(IReadFixtureReader)) + "." + nameof(IReadFixtureReader.ReadAsync), calls);
+        Assert.Contains(SquadReadReach.Name(typeof(ReadFixtureTab)) + "." + nameof(ReadFixtureTab.Open), calls);
     }
 
     /// <summary>A delegate the gated tab hands to other code is reported, as code that would run a read unseen.</summary>
@@ -135,6 +166,24 @@ internal sealed class ReadFixtureWarmUp(Func<Task<int>> warm)
 internal sealed class ReadFixtureTab(IReadFixtureReader reader, ReadFixtureSink sink)
 {
     public void Open() => sink.Take(() => reader.ReadAsync());
+}
+
+/// <summary>The gated tab's factory, which a screen calls on every build: it constructs the tab and nothing more.</summary>
+internal sealed class ReadFixtureTabFactory(IReadFixtureReader reader, ReadFixtureSink sink)
+{
+    public ReadFixtureTab Create() => new(reader, sink);
+}
+
+/// <summary>F1 and F2's shape: the factory reads in its own body, and opens the tab it builds.</summary>
+internal sealed class ReadFixtureReadingTabFactory(IReadFixtureReader reader, ReadFixtureSink sink)
+{
+    public ReadFixtureTab Create()
+    {
+        _ = reader.ReadAsync();
+        var tab = new ReadFixtureTab(reader, sink);
+        tab.Open();
+        return tab;
+    }
 }
 
 internal sealed class ReadFixtureSink

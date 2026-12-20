@@ -87,6 +87,8 @@ public sealed class SquadTabTests(HeadlessSetup headless)
     /// Risk 13 (decision 1f as amended for #55): a document read or a root resolution can start
     /// squad health, so neither may run on the session-start path. A session that starts, runs and
     /// ends with its detail screen open reads nothing but detection until the user opens the tab.
+    /// The screen is built through the real detail-screen and Squad tab factories (<see cref="DetailRig"/>),
+    /// so a read in either factory's body fails here too (Kane #247 F1 and F2).
     /// </summary>
     [Fact]
     public void SessionStartAndTheDetailScreenReadNothingButDetection()
@@ -722,7 +724,10 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         Assert.NotNull(host.Host.Services.GetRequiredService<SessionDetailViewModelFactory>());
     }
 
-    /// <summary>A session detail screen with a seeded session, for the tab-visibility test.</summary>
+    /// <summary>
+    /// A session detail screen with a seeded session, built through <see cref="SessionDetailViewModelFactory"/>
+    /// and <see cref="SquadTabViewModelFactory"/>, for the tab-visibility and session-start tests.
+    /// </summary>
     private sealed class DetailRig : IDisposable
     {
         private readonly SessionFeed _feed;
@@ -743,7 +748,13 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             var broker = new ApprovalBroker();
             _list = new NeedsYouList(manager, broker);
             _needsYou = new NeedsYouFeed(_list, broker, manager, navigator, ui);
-            Detail = new SessionDetailViewModel(id, _feed, manager, navigator, ui, _needsYou, InfoTabs.For(ui), SquadTabs.For(ui, squad));
+            // Built the way the app builds it: the real detail-screen factory, over the real Squad tab
+            // factory, with the recording fake behind both. So whatever either factory runs while it
+            // builds the screen is recorded, and a read there fails the "only detection" asserts.
+            var tabs = new SquadTabViewModelFactory(squad, squad, squad, squad, squad, ui);
+            var factory = new SessionDetailViewModelFactory(
+                _feed, manager, navigator, ui, _needsYou, new FakeGitContextReader(), InfoTabs.Runtime, new RecordingFolderLauncher(), new ErrorSurface(), tabs);
+            Detail = factory.Create(id);
 
             // The feed lists the seeded session at once, so building the screen starts detection.
             // Wait for that task itself, and fail here if it never started or did not succeed.

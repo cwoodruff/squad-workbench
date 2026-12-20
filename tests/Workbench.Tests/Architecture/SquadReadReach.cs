@@ -20,11 +20,13 @@ namespace Workbench.Tests.Architecture;
 /// and gated types (the Squad tab), which read only once the user opens the tab.
 /// </para>
 /// <para>
-/// <b>Root calls.</b> A composition root may name and construct readers, but any other member of a
-/// reader it uses (a method, property or field), in its own code or in a lambda it registers, is
-/// reported. A delegate built there that calls a reader would run the read wherever it is handed,
-/// whatever type carries it (<c>Func</c>, <c>Lazy&lt;T&gt;</c> or <c>object</c>), so this is the scan
-/// that stops the composition root passing reader access out.
+/// <b>Root calls.</b> A composition root may name and construct readers and gated types, but any
+/// other member of one that it uses (a method, property or field), in its own code or in a lambda it
+/// registers, is reported. A delegate built there that calls a reader would run the read wherever it
+/// is handed, whatever type carries it (<c>Func</c>, <c>Lazy&lt;T&gt;</c> or <c>object</c>), so this is
+/// the scan that stops the composition root passing reader access out. A root may also be gated: the
+/// Squad tab's factory runs on every detail-screen build, so it is analyzed as a root as well, and a
+/// read in its own body, or a gated member it uses on the tab it builds, is reported.
 /// </para>
 /// <para>
 /// <b>Delegates out.</b> A reader or gated type that hands a delegate to a product type that is
@@ -136,7 +138,11 @@ internal static class SquadReadReach
             {
                 foreach (var (_, member) in IlReferences.Referenced(type))
                 {
-                    if (member is FieldInfo or MethodInfo && member.DeclaringType is { } declaring && UnitOf(declaring) is { } target && readers.Contains(target))
+                    if (member is FieldInfo or MethodInfo
+                        && member.DeclaringType is { } declaring
+                        && UnitOf(declaring) is { } target
+                        && target != root
+                        && (readers.Contains(target) || gated.Contains(target)))
                     {
                         rootCalls.Add((root, member));
                     }

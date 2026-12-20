@@ -27,15 +27,28 @@ namespace Workbench.Tests.Architecture;
 /// or in a lambda it registers. The one pinned exception is the factory that builds the health
 /// runner's state-backend source. So it cannot hand out a delegate that reads, whatever type carries
 /// that delegate (Kane #247 V4).</description></item>
+/// <item><description>The Squad tab's factory, which <c>SessionDetailViewModelFactory.Create</c> calls
+/// on every detail-screen build, is analyzed as a root too. It may name readers and construct the
+/// tab, but it calls no reader member and no tab member (Kane #247 F1 and F2).</description></item>
 /// <item><description>Readers and the Squad tab hand delegates to other Workbench code only through
 /// the pinned edges, which are posts to the UI dispatcher.</description></item>
 /// <item><description>The Squad tab's types are used only by the pinned callers and members.
 /// Compiled XAML may use only their properties.</description></item>
 /// </list>
 /// <para>
-/// What is not proven here: <em>when</em> the Squad tab reads. That it reads only after the user
-/// opens it rests on <c>SquadTabTests.SessionStartAndTheDetailScreenReadNothingButDetection</c> and
-/// <c>SquadTabTests.NothingIsReadUntilTheTabIsOpenedAndEachDocumentWhenItsTabIsOpened</c>.
+/// What is not proven here: <em>when</em> the Squad tab reads. Two behaviour tests cover it, each for
+/// what it drives and no more:
+/// </para>
+/// <list type="bullet">
+/// <item><description><c>SquadTabTests.SessionStartAndTheDetailScreenReadNothingButDetection</c> builds
+/// the detail screen through the real <c>SessionDetailViewModelFactory</c> and
+/// <c>SquadTabViewModelFactory</c> over a recording fake, takes a session through Starting, Running and
+/// Completed, and asserts that only detection ran.</description></item>
+/// <item><description><c>SquadTabTests.NothingIsReadUntilTheTabIsOpenedAndEachDocumentWhenItsTabIsOpened</c>
+/// drives the tab view model directly, and asserts that each read waits for its own open.</description></item>
+/// </list>
+/// <para>
+/// They observe only the calls the fake records, on the paths they drive.
 /// </para>
 /// <para>
 /// Remaining gaps, by kind:
@@ -48,9 +61,12 @@ namespace Workbench.Tests.Architecture;
 /// become readers.</description></item>
 /// <item><description>G3, delegates handed to non-Workbench code (the BCL, the toolkit) by a reader or
 /// the tab, and stored there for later. Only Workbench receivers are checked.</description></item>
-/// <item><description>G4, what the pinned callers of the Squad tab do with the pinned members, and
-/// what a property setter bound from XAML does. These are behaviour, covered by the two tests named
-/// above.</description></item>
+/// <item><description>G4, behaviour the scan cannot see: what the pinned callers do with the pinned
+/// tab members (<c>Update</c>, <c>Dispose</c>), what the tab's own members do once called, and what a
+/// property setter bound from XAML does (for example <c>IsOpen</c>). The tests above cover the paths
+/// they drive: building the detail screen and passing it session updates, and opening the tab and
+/// its document tabs from the view model. Other call orders, other session sequences, and the view
+/// setting properties in ways those tests do not drive are not covered.</description></item>
 /// <item><description>G5, work done by a reader's constructor. The composition root may construct
 /// readers, and the scan does not look at when the container builds them.</description></item>
 /// <item><description>G6, code outside Workbench.Core, Workbench.App and Workbench.Cli.</description></item>
@@ -63,6 +79,7 @@ public sealed class SquadReadIsolationTests
     private const string Health = "Workbench.Core.Health.";
     private const string Context = "Workbench.Core.SquadContext.";
     private const string Root = "Workbench.Core.WorkbenchCoreServiceCollectionExtensions";
+    private const string TabFactory = Tab + "SquadTabViewModelFactory";
 
     /// <summary>Compiled XAML: the bindings of every view. It may use only the tab's properties.</summary>
     private const string CompiledXaml = "CompiledAvaloniaXaml.XamlIlHelpers";
@@ -167,7 +184,19 @@ public sealed class SquadReadIsolationTests
 
     [Fact]
     public void TheCompositionRootRegistersReadersButCallsNoneOfThem() =>
-        AssertPinned(PinnedRootCalls, Product.Value.RootCalls.Select(Edge), "reader members the composition root uses, a lambda it registers included");
+        AssertPinned(PinnedRootCalls, Product.Value.RootCalls.Where(call => call.Owner.FullName != TabFactory).Select(Edge), "reader members the composition root uses, a lambda it registers included");
+
+    /// <summary>
+    /// Kane #247 F1 and F2: the detail screen's factory calls <c>SquadTabViewModelFactory.Create</c> on
+    /// every build, so a read in its body would run on the session-start path. Analyzed as a root, it
+    /// may name readers and construct the tab, but use no other member of a reader or of the tab.
+    /// </summary>
+    [Fact]
+    public void TheSquadTabFactoryConstructsTheTabButCallsNoReaderOrTabMember()
+    {
+        Assert.Contains(Product.Value.BoundaryNames, edge => edge.Owner.FullName == TabFactory);
+        AssertPinned([], Product.Value.RootCalls.Where(call => call.Owner.FullName == TabFactory).Select(Edge), "reader or tab members the Squad tab's factory uses");
+    }
 
     [Fact]
     public void ReadersAndTheSquadTabHandDelegatesOnlyThroughPinnedEdges() =>
@@ -188,8 +217,12 @@ public sealed class SquadReadIsolationTests
         SquadReadReach.Analyze(
             SquadReadReach.TypesOf(Assembly.Load("Workbench.Core"), Assembly.Load("Workbench.App"), Assembly.Load("Workbench.Cli")),
             Seeds(),
-            new HashSet<Type> { typeof(WorkbenchCoreServiceCollectionExtensions) },
+            Roots(),
             Gated());
+
+    /// <summary>The composition roots: Core's service registration, and the Squad tab's factory, which is also gated.</summary>
+    private static HashSet<Type> Roots() =>
+        [typeof(WorkbenchCoreServiceCollectionExtensions), Gated().Single(type => type.FullName == TabFactory)];
 
     /// <summary>The guarded contracts. The resolver is looked up by name, so it is covered as soon as #55 adds it.</summary>
     private static HashSet<Type> Seeds()
