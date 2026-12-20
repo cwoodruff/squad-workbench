@@ -17,7 +17,8 @@ namespace Workbench.Tests.Architecture;
 /// and state machines are walked with the type that wrote them; a named nested type is its own unit.
 /// </para>
 /// <para>
-/// The health runner's state-backend source is walked like any other type, with one exempt edge:
+/// The health runner's state-backend source (and, since WB-055, its team-root source; see
+/// <see cref="HealthSources"/>) is walked like any other type, with one exempt edge:
 /// its call to <see cref="ISquadHealthRunner.RunAsync"/>, which runs <c>squad health --json</c> by
 /// design (SEC-13), and the runner it holds for that call. Any other member of the runner it uses
 /// is a violation, and every other reference it makes is walked and checked, so a process started
@@ -49,6 +50,18 @@ internal static class ProcessReach
         ?? throw new InvalidOperationException("SquadHealthRunner.StateBackendSource was not found; update the allowed health path.");
 
     /// <summary>
+    /// The health runner's sources that may make the exempt call: the state-backend source, and the
+    /// team-root source of the linked-team resolver (WB-055), which the document decorator reaches.
+    /// Each may use only <see cref="ISquadHealthRunner.RunAsync"/>.
+    /// </summary>
+    public static IReadOnlySet<Type> HealthSources { get; } = new HashSet<Type>
+    {
+        HealthSource,
+        typeof(SquadHealthRunner).GetNestedType("TeamRootSource", NonPublic)
+            ?? throw new InvalidOperationException("SquadHealthRunner.TeamRootSource was not found; update the allowed health path."),
+    };
+
+    /// <summary>
     /// The reached Core types, every reference from one of them to a process API or way past the
     /// walk, and the members the walk let through as the exempt health edge.
     /// </summary>
@@ -77,7 +90,7 @@ internal static class ProcessReach
         // The one exempt edge: the health source's call to ISquadHealthRunner.RunAsync. Recorded, so a test can pin it.
         bool Exempt(Type unit, MemberInfo member)
         {
-            if (unit != HealthSource || !IsHealthCall(member))
+            if (!HealthSources.Contains(unit) || !IsHealthCall(member))
             {
                 return false;
             }
@@ -103,7 +116,7 @@ internal static class ProcessReach
             foreach (var type in all.Where(type => Unit(type) == unit))
             {
                 var references = IlReferences.Referenced(type).ToList();
-                if (unit == HealthSource)
+                if (HealthSources.Contains(unit))
                 {
                     violations.AddRange(references
                         .Where(reference => reference.Member.DeclaringType == typeof(ISquadHealthRunner) && !IsHealthCall(reference.Member))
@@ -114,7 +127,7 @@ internal static class ProcessReach
                     .Where(reference => !Exempt(unit, reference.Member))
                     .SelectMany(reference => IlReferences.TypesNamedBy(reference.Member).Select(target => (reference.Caller, Target: target)))
                     .Concat(IlReferences.SignatureTypes(type).Select(target => (Caller: type.FullName ?? type.Name, Target: target)))
-                    .Where(named => !(unit == HealthSource && named.Target == typeof(ISquadHealthRunner)));
+                    .Where(named => !(HealthSources.Contains(unit) && named.Target == typeof(ISquadHealthRunner)));
                 foreach (var (caller, target) in named)
                 {
                     foreach (var part in IlReferences.Expand(target))
