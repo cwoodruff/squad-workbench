@@ -84,13 +84,18 @@ public sealed class SquadReadIsolationTests
     /// <summary>Compiled XAML: the bindings of every view. It may use only the tab's properties.</summary>
     private const string CompiledXaml = "CompiledAvaloniaXaml.XamlIlHelpers";
 
-    /// <summary>The Core types that can reach a Squad read: the contracts, their implementations and the interfaces those use.</summary>
+    /// <summary>
+    /// The Core types that can reach a Squad read: the contracts, their implementations and the interfaces those use.
+    /// <c>ISquadClientsReader</c> and <c>SquadClientsReader</c> (#57, decision 1b as amended) reach only the config
+    /// reader; <c>SquadClientsReaderTests.TheReaderReachesNoHealthResolverDocumentOrProcess</c> proves it.
+    /// </summary>
     private static readonly string[] PinnedReaders =
     [
         Health + "ISquadHealthRunner",
         Health + "SquadHealthRunner",
         Context + "BackendAwareDocumentProvider",
         Context + "ILinkedRootResolver",
+        Context + "ISquadClientsReader",
         Context + "ISquadConfigReader",
         Context + "ISquadDocumentProvider",
         Context + "ISquadDocumentRequestCheck",
@@ -99,6 +104,7 @@ public sealed class SquadReadIsolationTests
         Context + "ISquadStateBackendSource",
         Context + "ISquadTeamRootSource",
         Context + "LinkedTeamDocumentProvider",
+        Context + "SquadClientsReader",
         Context + "SquadConfigReader",
         Context + "SquadDocumentProvider",
         Context + "SquadRootResolver",
@@ -122,6 +128,7 @@ public sealed class SquadReadIsolationTests
         Root + " -> " + Health + "SquadHealthRunner",
         Root + " -> " + Context + "BackendAwareDocumentProvider",
         Root + " -> " + Context + "ILinkedRootResolver",
+        Root + " -> " + Context + "ISquadClientsReader",
         Root + " -> " + Context + "ISquadConfigReader",
         Root + " -> " + Context + "ISquadDocumentProvider",
         Root + " -> " + Context + "ISquadDocumentRequestCheck",
@@ -130,6 +137,7 @@ public sealed class SquadReadIsolationTests
         Root + " -> " + Context + "ISquadStateBackendSource",
         Root + " -> " + Context + "ISquadTeamRootSource",
         Root + " -> " + Context + "LinkedTeamDocumentProvider",
+        Root + " -> " + Context + "SquadClientsReader",
         Root + " -> " + Context + "SquadConfigReader",
         Root + " -> " + Context + "SquadDocumentProvider",
         Root + " -> " + Context + "SquadRootResolver",
