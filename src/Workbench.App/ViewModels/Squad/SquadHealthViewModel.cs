@@ -100,6 +100,13 @@ internal sealed partial class SquadHealthViewModel : ObservableObject
             check.Diagnostics))];
     }
 
+    /// <summary>Shows that health was not run on purpose, and why (app text only).</summary>
+    internal void ShowNotRun(string reason)
+    {
+        Summary = reason;
+        Checks = [];
+    }
+
     /// <summary>Shows that health could not be run at all.</summary>
     internal void ShowFailed()
     {

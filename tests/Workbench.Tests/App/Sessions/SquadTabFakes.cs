@@ -8,10 +8,10 @@ using Workbench.Core.SquadContext;
 namespace Workbench.Tests.App.Sessions;
 
 /// <summary>
-/// The detector, the three Squad readers and the health runner in one fake, recording every call in
-/// order, so a test can prove what the Squad tab read and when (WB-056).
+/// The detector, the root resolver, the three Squad readers and the health runner in one fake,
+/// recording every call in order, so a test can prove what the Squad tab read and when (WB-056, #250).
 /// </summary>
-internal sealed class FakeSquad : IProjectDetector, ISquadRosterReader, ISquadConfigReader, ISquadDocumentProvider, ISquadHealthRunner
+internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRosterReader, ISquadConfigReader, ISquadDocumentProvider, ISquadHealthRunner
 {
     private readonly ConcurrentQueue<string> _calls = new();
 
@@ -27,6 +27,16 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRosterReader, ISquadCo
     /// <summary>When set, every reader and the health runner throw this.</summary>
     public Exception? ReadThrows { get; set; }
 
+    /// <summary>
+    /// When set, the resolver's answer for the detected project. By default it answers as Core does
+    /// for a local team: <see cref="SquadRootResolution.Local"/> with the marker folder as a real path,
+    /// and an <see cref="ArgumentException"/> for a marker that is not fully qualified.
+    /// </summary>
+    public Func<ProjectInfo, SquadRootResolution?>? Resolution { get; set; }
+
+    /// <summary>When set, the resolver throws this.</summary>
+    public Exception? ResolveThrows { get; set; }
+
     public SquadRoster Roster { get; set; } = new(RosterSource.TeamMd, [], []);
 
     public SquadConfig Config { get; set; } = Configs.Empty(ConfigStatus.Absent);
@@ -36,7 +46,7 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRosterReader, ISquadCo
 
     public HealthResult Health { get; set; } = new(true, null, "2.0.0", true, [], null);
 
-    /// <summary>Every call, in order: "detect", "roster", "config", "health:&lt;dir&gt;", "document:&lt;kind&gt;:&lt;member&gt;".</summary>
+    /// <summary>Every call, in order: "detect", "resolve", "roster", "config", "health:&lt;dir&gt;", "document:&lt;kind&gt;:&lt;member&gt;".</summary>
     public IReadOnlyList<string> Calls => [.. _calls];
 
     /// <summary>The roots the readers were given.</summary>
@@ -54,6 +64,41 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRosterReader, ISquadCo
         return Task.FromResult(new ProjectDetection(
             new ProjectInfo(request.ChosenFolder, null, Kind, marker),
             new AgentSelection(null, SelectionSource.Default, null, SelectionSource.Default, [])));
+    }
+
+    public Task<SquadRootResolution> ResolveAsync(ProjectInfo project, CancellationToken ct)
+    {
+        _calls.Enqueue("resolve");
+        if (ResolveThrows is { } exception)
+        {
+            return Task.FromException<SquadRootResolution>(exception);
+        }
+
+        if (Resolution is { } resolution)
+        {
+            return Task.FromResult(resolution(project)!);
+        }
+
+        if (project.SquadMarkerDirectory is not { } marker || !Path.IsPathFullyQualified(marker))
+        {
+            return Task.FromException<SquadRootResolution>(new ArgumentException("The project has no Squad marker directory.", nameof(project)));
+        }
+
+        return Task.FromResult<SquadRootResolution>(new SquadRootResolution.Local(LocalRoot(marker)));
+    }
+
+    /// <summary>A project-local root for <paramref name="folder"/>, built as Core builds one.</summary>
+    public static SquadRoot LocalRoot(string folder)
+    {
+        var real = RealPath.Resolve(folder);
+        return new SquadRoot(real, real, Path.Combine(real, SquadRoot.SquadDirectoryName), SquadRootSource.ProjectLocal);
+    }
+
+    /// <summary>A followed root for the linked team folder <paramref name="folder"/>, shaped as Core's resolver hands one out.</summary>
+    public static SquadRoot FollowedRoot(string folder)
+    {
+        var real = RealPath.Resolve(folder);
+        return new SquadRoot(real, real, Path.Combine(real, SquadRoot.SquadDirectoryName), SquadRootSource.LinkedFollowed);
     }
 
     Task<SquadRoster> ISquadRosterReader.ReadAsync(SquadRoot root, CancellationToken ct) => Answer("roster", root, () => Roster);
@@ -90,7 +135,7 @@ internal static class SquadTabs
     public static SquadTabViewModel For(IUiDispatcher ui, FakeSquad? squad = null)
     {
         squad ??= new FakeSquad();
-        return new SquadTabViewModel(squad, squad, squad, squad, squad, ui);
+        return new SquadTabViewModel(squad, squad, squad, squad, squad, squad, ui);
     }
 
     /// <summary>

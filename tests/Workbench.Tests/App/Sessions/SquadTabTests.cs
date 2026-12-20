@@ -177,10 +177,12 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             SquadTabs.Settle(ui, vm.Loading);
             SquadTabs.Settle(ui, vm.Team.Load);
 
-            // Opening reads the roster, the config and health (in the project directory), and the document tab already selected.
+            // Opening resolves the root first (#250), then reads the roster, the config and health (in
+            // the project directory), and the document tab already selected.
             var real = RealPath.Resolve(marker);
+            Assert.Equal(["detect", "resolve"], squad.Calls.Take(2));
             Assert.Equal(
-                new[] { "config", "detect", "document:Team:", "health:" + real, "roster" },
+                new[] { "config", "detect", "document:Team:", "health:" + real, "resolve", "roster" },
                 squad.Calls.Order(StringComparer.Ordinal));
             Assert.All(squad.Roots, root => Assert.Equal(real, root.AcceptedRoot));
             Assert.False(vm.Decisions.IsRequested);
@@ -198,6 +200,7 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             // Each document is read once; reopening reads nothing again.
             Assert.Single(squad.Calls, call => call == "document:Team:");
             Assert.Single(squad.Calls, call => call == "document:Decisions:");
+            Assert.Single(squad.Calls, call => call == "resolve");
             Assert.Single(squad.Calls, call => call == "roster");
             Assert.Single(squad.Calls, call => call.StartsWith("health:", StringComparison.Ordinal));
             Assert.Single(vm.Members);
@@ -508,6 +511,7 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             var squad = new FakeSquad { MarkerDirectory = project };
             using var vm = new SquadTabViewModel(
                 squad,
+                squad,
                 host.Get<ISquadConfigReader>(),
                 host.Get<ISquadRosterReader>(),
                 host.Get<ISquadDocumentProvider>(),
@@ -688,7 +692,172 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         Assert.Equal(SquadTabViewModel.RootUnreadableText, vm.StatusText);
         Assert.Equal(SquadHealthViewModel.FailedText, vm.Health.Summary);
         Assert.Equal(SquadDocumentViewModel.FailedText, vm.Team.Notice);
-        Assert.Equal(["detect"], squad.Calls);
+        Assert.Equal(["detect", "resolve"], squad.Calls);
+    }
+
+    // ---- #250: the root comes from ISquadRootResolver, on the load path only ----
+
+    /// <summary>
+    /// <c>Linked(followed, _)</c>: the roster, the config, the documents and health are all read
+    /// from the followed root, never from the project's own folder, and the resolver's explanation is
+    /// shown escaped at the tab level.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-08")]
+    public void AFollowedLinkedTeamIsReadFromTheFollowedRoot()
+    {
+        var project = Directory.CreateTempSubdirectory("wb-250-project-").FullName;
+        var team = Directory.CreateTempSubdirectory("wb-250-team-").FullName;
+        try
+        {
+            var ui = new ManualUiDispatcher();
+            var followed = FakeSquad.FollowedRoot(team);
+            var squad = new FakeSquad
+            {
+                MarkerDirectory = project,
+                Resolution = _ => new SquadRootResolution.Linked(followed, "Linked\u202E and followed."),
+                Roster = new(RosterSource.TeamMd, [Member("Kane", "Tests", "kane")], []),
+            };
+            using var vm = Ready(ui, squad);
+            vm.Team.IsSelected = true;
+            SquadTabs.Settle(ui, vm.Team.Load);
+            vm.Members.Single().OpenCharterCommand.Execute(null);
+            SquadTabs.Settle(ui, vm.MemberDocument!.Load);
+
+            Assert.Equal(["detect", "resolve"], squad.Calls.Take(2));
+            Assert.Equal(
+                new[] { "config", "detect", "document:Charter:kane", "document:Team:", "health:" + followed.ProjectDirectory, "resolve", "roster" },
+                squad.Calls.Order(StringComparer.Ordinal));
+            Assert.Equal(4, squad.Roots.Count);
+            Assert.All(squad.Roots, root => Assert.Same(followed, root));
+            Assert.Equal(ApprovalText.MakeVisible("Linked\u202E and followed."), vm.StatusText);
+            Assert.DoesNotContain('\u202E', vm.StatusText!);
+            Assert.Equal(["Kane"], vm.Members.Select(member => member.Name.Text));
+            Assert.Equal(SquadTabViewModel.SourceText(RosterSource.TeamMd), vm.RosterSource);
+            Assert.Null(vm.Team.Notice);
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(team, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// <c>Linked(null, explanation)</c> (WB-055, SEC-08): the tab shows the explanation and reads
+    /// nothing else. The project's own roster, config, documents and health are not shown as the
+    /// team's, and every document tab says why instead of asking the provider.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-08")]
+    public void ALinkedTeamThatIsNotFollowedShowsTheExplanationAndReadsNothing()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { Resolution = _ => new SquadRootResolution.Linked(null, "Not followed.") };
+        using var vm = Ready(ui, squad);
+        foreach (var document in new[] { vm.Team, vm.Decisions, vm.Routing, vm.Config })
+        {
+            document.IsSelected = true;
+            SquadTabs.Settle(ui, document.Load);
+            Assert.Equal("Not followed.", document.Notice);
+            Assert.Empty(document.Lines);
+        }
+
+        Assert.Equal(["detect", "resolve"], squad.Calls);
+        Assert.Empty(squad.Roots);
+        Assert.Equal("Not followed.", vm.StatusText);
+        Assert.Equal(SquadTabViewModel.LinkedNotReadText, vm.RosterSource);
+        Assert.Empty(vm.Members);
+        Assert.Empty(vm.ModelSummary);
+        Assert.Empty(vm.ModelOverrides);
+        Assert.Equal([SquadTabViewModel.LinkedNotReadText], vm.ConfigNotices);
+        Assert.Equal(SquadTabViewModel.LinkedNotReadText, vm.Health.Summary);
+        Assert.Empty(vm.Health.Checks);
+    }
+
+    /// <summary>
+    /// SEC-10: the resolver's explanation is untrusted text. At the tab level it is escaped and shown
+    /// as plain text, character for character, and so is the notice on each document tab.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    public Task ALinkedTeamsExplanationIsShownEscapedAsPlainText() => headless.RunAsync(() =>
+    {
+        const string explanation = "Linked\u202E <b>x</b> [y](https://example.com)\nnext\u0007";
+        var escaped = ApprovalText.MakeVisible(explanation);
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { Resolution = _ => new SquadRootResolution.Linked(null, explanation) };
+        using var vm = Ready(ui, squad, open: false);
+        var window = Show(vm);
+        try
+        {
+            vm.IsOpen = true;
+            SquadTabs.Settle(ui, vm.Loading);
+            vm.Team.IsSelected = true;
+            SquadTabs.Settle(ui, vm.Team.Load);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(escaped, vm.StatusText);
+            Assert.Equal(escaped, vm.Team.Notice);
+            Assert.DoesNotContain('\u202E', escaped);
+            Assert.DoesNotContain('\n', escaped);
+
+            var status = Named<TextBlock>(window, "SquadStatus");
+            Assert.True(status.IsEffectivelyVisible);
+            Assert.Equal(escaped, status.Text);
+            Assert.True(status.Inlines is null || status.Inlines.Count == 0 || status.Inlines.All(inline => inline is Run run && run.Text == status.Text));
+            Assert.NotEqual(Avalonia.Media.FontWeight.Bold, status.FontWeight);
+            Assert.DoesNotContain(VisibleTexts(window), text => text.Contains('\u202E', StringComparison.Ordinal) || text.Contains('\u0007', StringComparison.Ordinal));
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    /// <summary>
+    /// Fail closed: a resolver that throws, answers nothing, or hands out a root whose source does not
+    /// match its answer (a local answer with a followed root, a linked answer with a project-local
+    /// root) gives the tab nothing to read.
+    /// </summary>
+    [Theory]
+    [InlineData("throws")]
+    [InlineData("null")]
+    [InlineData("local answer, followed root")]
+    [InlineData("linked answer, project-local root")]
+    [Trait("Security", "SEC-08")]
+    public void AResolverWithoutAReadableRootReadsNothing(string answer)
+    {
+        var folder = Path.GetTempPath();
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        switch (answer)
+        {
+            case "throws":
+                squad.ResolveThrows = new IOException("boom");
+                break;
+            case "null":
+                squad.Resolution = _ => null;
+                break;
+            case "local answer, followed root":
+                squad.Resolution = _ => new SquadRootResolution.Local(FakeSquad.FollowedRoot(folder));
+                break;
+            default:
+                squad.Resolution = _ => new SquadRootResolution.Linked(FakeSquad.LocalRoot(folder), "Followed.");
+                break;
+        }
+
+        using var vm = Ready(ui, squad);
+        vm.Team.IsSelected = true;
+        SquadTabs.Settle(ui, vm.Team.Load);
+
+        Assert.True(vm.Loading.IsCompletedSuccessfully);
+        Assert.Equal(["detect", "resolve"], squad.Calls);
+        Assert.Equal(SquadTabViewModel.RootUnreadableText, vm.StatusText);
+        Assert.Equal(SquadTabViewModel.RosterFailedText, vm.RosterSource);
+        Assert.Equal(SquadHealthViewModel.FailedText, vm.Health.Summary);
+        Assert.Equal(SquadDocumentViewModel.FailedText, vm.Team.Notice);
+        Assert.DoesNotContain("boom", vm.StatusText + vm.RosterSource + vm.Health.Summary + vm.Team.Notice, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -713,7 +882,13 @@ public sealed class SquadTabTests(HeadlessSetup headless)
     {
         using var host = new TestAppHost();
 
-        Assert.NotNull(host.Get<SquadTabViewModelFactory>().Create());
+        using var tab = host.Get<SquadTabViewModelFactory>().Create();
+        Assert.NotNull(tab);
+
+        // #250: the tab resolves its root through Core's registered resolver (WB-055).
+        var resolver = host.Get<ISquadRootResolver>();
+        Assert.Equal("SquadRootResolver", resolver.GetType().Name);
+        Assert.Same(resolver, Field(tab, "_resolver"));
 
         // Since #245 the registered provider is the linked-team one (WB-055), wrapping the
         // state-backend-aware one (#244, WB-054), which wraps the local provider.
@@ -758,7 +933,7 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             // Built the way the app builds it: the real detail-screen factory, over the real Squad tab
             // factory, with the recording fake behind both. So whatever either factory runs while it
             // builds the screen is recorded, and a read there fails the "only detection" asserts.
-            var tabs = new SquadTabViewModelFactory(squad, squad, squad, squad, squad, ui);
+            var tabs = new SquadTabViewModelFactory(squad, squad, squad, squad, squad, squad, ui);
             var factory = new SessionDetailViewModelFactory(
                 _feed, manager, navigator, ui, _needsYou, new FakeGitContextReader(), InfoTabs.Runtime, new RecordingFolderLauncher(), new ErrorSurface(), tabs);
             Detail = factory.Create(id);
