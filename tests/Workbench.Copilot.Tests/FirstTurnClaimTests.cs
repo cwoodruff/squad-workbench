@@ -65,6 +65,7 @@ public sealed class FirstTurnClaimTests
         private readonly object _gate = new();
         private readonly Dictionary<int, int?> _parents = [];
         private readonly HashSet<int> _alive = [];
+        private readonly Dictionary<int, int> _generation = [];
         private readonly List<string> _log = [];
 
         public List<string> Log
@@ -98,6 +99,16 @@ public sealed class FirstTurnClaimTests
             }
         }
 
+        // The process ends and another one starts under the same id (#240: a reused id is never ended).
+        public void Reuse(int pid)
+        {
+            lock (_gate)
+            {
+                _generation[pid] = _generation.GetValueOrDefault(pid) + 1;
+                _alive.Add(pid);
+            }
+        }
+
         public bool IsRunning(int pid)
         {
             lock (_gate)
@@ -114,19 +125,51 @@ public sealed class FirstTurnClaimTests
             }
         }
 
-        public ProcessRecord? Capture(int pid) => IsRunning(pid) ? new ProcessRecord(pid, DateTimeOffset.UnixEpoch, null) : null;
+        public ProcessRecord? Capture(int pid)
+        {
+            lock (_gate)
+            {
+                return _alive.Contains(pid) ? new ProcessRecord(pid, StartOf(pid), null) : null;
+            }
+        }
 
-        public bool IsAlive(ProcessRecord record) => IsRunning(record.Pid);
+        public bool IsAlive(ProcessRecord record)
+        {
+            lock (_gate)
+            {
+                return _alive.Contains(record.Pid) && record.StartTimeUtc == StartOf(record.Pid);
+            }
+        }
 
+        // Like the real table: a record of an earlier process under a reused id ends nothing.
         public void KillTree(ProcessRecord record)
         {
             lock (_gate)
             {
-                if (_alive.Remove(record.Pid))
+                if (record.StartTimeUtc == StartOf(record.Pid) && _alive.Remove(record.Pid))
                 {
                     Killed.Add(record.Pid);
+                    _log.Add("kill " + record.Pid.ToString(CultureInfo.InvariantCulture));
                 }
             }
+        }
+
+        private DateTimeOffset StartOf(int pid) => DateTimeOffset.UnixEpoch.AddSeconds(_generation.GetValueOrDefault(pid));
+    }
+
+    /// <summary>A table whose kill always fails, over a <see cref="World"/>.</summary>
+    private sealed class FailingKillTable(World world) : IProcessTable
+    {
+        public int Attempts { get; private set; }
+
+        public ProcessRecord? Capture(int pid) => world.Capture(pid);
+
+        public bool IsAlive(ProcessRecord record) => world.IsAlive(record);
+
+        public void KillTree(ProcessRecord record)
+        {
+            Attempts++;
+            throw new Win32Exception(1, "Operation not permitted");
         }
     }
 
@@ -1123,6 +1166,108 @@ public sealed class FirstTurnClaimTests
         real.AssertGone();
     }
 
+    // #240: the SDK's dispose calls Process.Kill(entireProcessTree: true), which stops the tree first on
+    // macOS. The session ends the claimed tree with ProcessTree.Kill (through the table) before that.
+    [Fact]
+    public async Task StopEndsTheClaimedRuntimeTreeBeforeTheSdkClientIsDisposed()
+    {
+        var world = new World();
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(77, Own);
+            return Task.CompletedTask;
+        }, world);
+
+        var session = await rig.StartAsync(Ct);
+        await session.StopAsync(Ct);
+
+        var log = world.Log;
+        Assert.Equal([77], world.Killed);
+        Assert.True(At(log, "kill 77") < At(log, "dispose"), "The SDK client was disposed before the claimed runtime tree was ended.");
+        await session.DisposeAsync();
+        Assert.Equal([77], world.Killed);
+    }
+
+    [Fact]
+    public async Task DisposeWithoutAStopAlsoEndsTheClaimedRuntimeTreeFirst()
+    {
+        var world = new World();
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(77, Own);
+            return Task.CompletedTask;
+        }, world);
+
+        var session = await rig.StartAsync(Ct);
+        await session.DisposeAsync();
+
+        var log = world.Log;
+        Assert.True(At(log, "kill 77") < At(log, "dispose"), "The SDK client was disposed before the claimed runtime tree was ended.");
+    }
+
+    [Fact]
+    public async Task AnIdReusedAfterTheClaimIsNotEndedByTheStop()
+    {
+        var world = new World();
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(77, Own);
+            return Task.CompletedTask;
+        }, world);
+
+        var session = await rig.StartAsync(Ct);
+        world.Reuse(77);
+        await session.StopAsync(Ct);
+
+        Assert.Empty(world.Killed);
+        Assert.True(world.IsRunning(77), "A process that only reuses the claimed id was ended.");
+        Assert.Contains("dispose", world.Log);
+    }
+
+    [Fact]
+    public async Task AKillThatFailsBeforeTheDisposeStillDisposesTheSdkClient()
+    {
+        var world = new World();
+        var table = new FailingKillTable(world);
+        var rig = new Rig(_ =>
+        {
+            world.Spawn(77, Own);
+            return Task.CompletedTask;
+        }, world, table: table);
+
+        var session = await rig.StartAsync(Ct);
+        await session.StopAsync(Ct);
+
+        Assert.Equal(1, table.Attempts);
+        Assert.Contains("dispose", world.Log);
+        await session.DisposeAsync();
+        Assert.Equal(1, table.Attempts);
+    }
+
+    [Fact(Skip = "Needs the real process table and the OS parent: not run on Windows (ADR-0004 addendum).", SkipUnless = nameof(NotWindows))]
+    public async Task StoppingAClaimedRealRuntimeEndsItAndItsChildBeforeTheSdkClientIsDisposed()
+    {
+        await using var real = new RealRuntimeProcess();
+        bool? goneAtDispose = null;
+        var rig = new Rig(
+            _ => real.StartAsync(Ct),
+            onDispose: () =>
+            {
+                // Nothing here ends the process: it is gone only if the session ended it before the dispose.
+                goneAtDispose = real.WaitGone(TimeSpan.FromSeconds(5));
+                return Task.CompletedTask;
+            },
+            table: new SystemProcessTable(),
+            snapshot: real.Snapshot);
+
+        var session = await rig.StartAsync(Ct);
+        Assert.True(real.IsRunning);
+        await session.StopAsync(Ct);
+
+        Assert.True(goneAtDispose, "The runtime or its child was still running when the SDK client was disposed.");
+        real.AssertGone();
+    }
+
     // The real agent process, started by the fake agent host.
     private sealed class RealRuntimeProcess : IAsyncDisposable
     {
@@ -1146,6 +1291,17 @@ public sealed class FirstTurnClaimTests
 
         public IReadOnlyList<RuntimeProcess> Snapshot() =>
             _agent is { } agent && !agent.HasExited ? [new RuntimeProcess(agent.Id, Own)] : [];
+
+        public bool WaitGone(TimeSpan timeout)
+        {
+            var deadline = Stopwatch.StartNew();
+            while ((IsRunning || ChildRunning()) && deadline.Elapsed < timeout)
+            {
+                Thread.Sleep(25);
+            }
+
+            return !IsRunning && !ChildRunning();
+        }
 
         public void AssertGone()
         {
