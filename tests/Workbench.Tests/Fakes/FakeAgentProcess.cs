@@ -159,7 +159,7 @@ internal sealed class FakeAgentProcess : IAsyncDisposable
     /// </summary>
     public async Task KillAgentOnlyAsync()
     {
-        _agent.Kill(entireProcessTree: false);
+        _agent.Kill();
         await _agent.WaitForExitAsync(CancellationToken.None).WaitAsync(Bound, CancellationToken.None);
     }
 

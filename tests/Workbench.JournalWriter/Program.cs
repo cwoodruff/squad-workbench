@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Globalization;
 using Workbench.Core.Journal;
+using Workbench.Core.Processes;
 using Workbench.Core.Sessions;
 using Workbench.Core.Settings;
 
@@ -17,8 +19,36 @@ using Workbench.Core.Settings;
 // itself after five minutes, so a failed test cannot leave it running for long.
 //
 // Entry n has the text EntryText(n, <text chars>); JournalCrashTests computes the same text.
+//
+//   Workbench.JournalWriter kill-tree <pid>
+//
+// Test support for ProcessTreeTests (#238): asks ProcessTree.Kill to end the tree of <pid>, which
+// the test makes an ancestor of this process, prints "refused" or "ended" and exits.
 
 const int UsageError = 2;
+
+if (args is ["kill-tree", var pidText])
+{
+    if (!int.TryParse(pidText, NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
+    {
+        await Console.Error.WriteLineAsync("usage: Workbench.JournalWriter kill-tree <pid>");
+        return UsageError;
+    }
+
+    using var target = Process.GetProcessById(pid);
+    try
+    {
+        ProcessTree.Kill(target);
+        Console.Out.WriteLine("ended");
+    }
+    catch (InvalidOperationException)
+    {
+        Console.Out.WriteLine("refused");
+    }
+
+    Console.Out.Flush();
+    return 0;
+}
 
 if (args.Length != 4
     || !Path.IsPathFullyQualified(args[0])
