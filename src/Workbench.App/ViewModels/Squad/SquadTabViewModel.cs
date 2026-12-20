@@ -21,10 +21,15 @@ internal sealed record SquadSummaryRow(string Name, string Value);
 /// <item><description>The tab is offered only when <see cref="IProjectDetector"/> says the session's
 /// folder is in a Squad project (AC 1). Detection is the only thing done before the tab is
 /// opened.</description></item>
-/// <item><description>Nothing else is read until the tab is opened (<see cref="IsOpen"/>): then the
-/// roster, the config and health. Each document is read the first time its own tab is
-/// opened.</description></item>
-/// <item><description>All file access is Core's (<see cref="ISquadRosterReader"/>,
+/// <item><description>Nothing else is read until the tab is opened (<see cref="IsOpen"/>): then
+/// <see cref="ISquadRootResolver"/> decides where the team lives, and the roster, the config and
+/// health are read there. Each document is read the first time its own tab is opened. The root is
+/// resolved only on that load path, never during detection, because resolving can start
+/// <c>squad health</c> (risk 13).</description></item>
+/// <item><description>A team linked from outside the project is read from the root the resolver
+/// followed. When it followed none, the tab shows the resolver's explanation and reads nothing:
+/// the project's own roster and config are not the team's (WB-055, SEC-08).</description></item>
+/// <item><description>All file access is Core's (<see cref="ISquadRootResolver"/>, <see cref="ISquadRosterReader"/>,
 /// <see cref="ISquadConfigReader"/>, <see cref="ISquadDocumentProvider"/>) under its confinement
 /// rules; health is <see cref="ISquadHealthRunner"/>. This class opens no file and starts no
 /// process.</description></item>
@@ -40,9 +45,11 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     internal const string RootUnreadableText = "The squad directory could not be resolved, so nothing was read.";
     internal const string RosterFailedText = "The roster could not be read.";
     internal const string ConfigFailedText = "config.json could not be read.";
+    internal const string LinkedNotReadText = "Nothing is read: this project's Squad team is linked from a folder outside the project.";
     internal const string NotSet = "Not set";
 
     private readonly IProjectDetector _detector;
+    private readonly ISquadRootResolver _resolver;
     private readonly ISquadConfigReader _config;
     private readonly ISquadRosterReader _roster;
     private readonly ISquadDocumentProvider _documents;
@@ -50,13 +57,14 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     private readonly IUiDispatcher _ui;
     private readonly CancellationTokenSource _cancellation = new();
     private readonly CancellationToken _token;
-    private readonly TaskCompletionSource<SquadRoot?> _root = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<SquadRootResolution?> _root = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ProjectInfo? _project;
     private Task? _detection;
     private Task? _load;
 
     public SquadTabViewModel(
         IProjectDetector detector,
+        ISquadRootResolver resolver,
         ISquadConfigReader config,
         ISquadRosterReader roster,
         ISquadDocumentProvider documents,
@@ -64,12 +72,14 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         IUiDispatcher ui)
     {
         ArgumentNullException.ThrowIfNull(detector);
+        ArgumentNullException.ThrowIfNull(resolver);
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(documents);
         ArgumentNullException.ThrowIfNull(health);
         ArgumentNullException.ThrowIfNull(ui);
         _detector = detector;
+        _resolver = resolver;
         _config = config;
         _roster = roster;
         _documents = documents;
@@ -107,7 +117,10 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>App text about the tab as a whole: not opened, or the squad directory could not be resolved. Null otherwise.</summary>
+    /// <summary>
+    /// Text about the tab as a whole: not opened, the squad directory could not be resolved, or the
+    /// resolver's explanation of a linked team (escaped, SEC-10). Null otherwise.
+    /// </summary>
     [ObservableProperty]
     public partial string? StatusText { get; private set; } = NotOpenedText;
 
@@ -163,6 +176,13 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     /// <summary>The roster, config and health reads, for tests: it completes once every result has been posted.</summary>
     internal Task Loading => _load ?? Task.CompletedTask;
 
+    /// <summary>
+    /// The root the document reads wait on, for tests. Every branch of the load settles it before
+    /// the load completes, so a test can check it as soon as <see cref="Loading"/> has completed
+    /// instead of waiting on a document that would never be released.
+    /// </summary>
+    internal Task<SquadRootResolution?> RootForDocuments => _root.Task;
+
     private IEnumerable<SquadDocumentViewModel> TeamDocuments => [Team, Decisions, Routing, Config];
 
     /// <summary>The first call starts deciding whether the session's folder is a Squad project; later calls do nothing.</summary>
@@ -190,8 +210,14 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
 
     private async Task<SquadDocumentResult> ReadDocumentAsync(SquadDocumentRequest request, CancellationToken ct)
     {
-        var root = await _root.Task.WaitAsync(ct).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("The squad directory was not resolved.");
+        var resolution = await _root.Task.WaitAsync(ct).ConfigureAwait(false);
+        if (resolution is SquadRootResolution.Linked { Followed: null } linked)
+        {
+            // Nothing outside the project may be read, and the project's own files are not the team's.
+            return new SquadDocumentResult.LinkedTeam(linked.Explanation);
+        }
+
+        var root = ReadableRoot(resolution) ?? throw new InvalidOperationException("The squad directory was not resolved.");
         return await _documents.ReadAsync(root, request, ct).ConfigureAwait(false);
     }
 
@@ -270,12 +296,16 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// The load path: the only place the root is resolved (risk 13). Runs once, after the tab has
+    /// been opened for a Squad project.
+    /// </summary>
     private async Task LoadAsync(ProjectInfo project, CancellationToken ct)
     {
-        SquadRoot root;
+        SquadRootResolution? resolution;
         try
         {
-            root = await Task.Run(() => SquadRoot.ForLocalProject(project), ct).ConfigureAwait(false);
+            resolution = await Task.Run(() => _resolver.ResolveAsync(project, ct), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -283,6 +313,28 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         }
         catch (Exception)
         {
+            resolution = null;
+        }
+
+        if (resolution is SquadRootResolution.Linked { Followed: null } linked)
+        {
+            // WB-055, SEC-08: the team lives outside the project and may not be read. Say why, and
+            // read nothing: not the roster, the config or health of the project's own files.
+            _root.TrySetResult(resolution);
+            var explanation = ApprovalText.MakeVisible(linked.Explanation);
+            await PostAsync(() =>
+            {
+                StatusText = explanation;
+                RosterSource = LinkedNotReadText;
+                ConfigNotices = [LinkedNotReadText];
+                Health.ShowNotRun(LinkedNotReadText);
+            }).ConfigureAwait(false);
+            return;
+        }
+
+        if (ReadableRoot(resolution) is not { } root)
+        {
+            // The resolver failed or gave no root it may read: fail closed.
             _root.TrySetResult(null);
             await PostAsync(() =>
             {
@@ -293,12 +345,27 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _root.TrySetResult(root);
+        _root.TrySetResult(resolution);
+        if (resolution is SquadRootResolution.Linked followed)
+        {
+            // A followed team: say that it is linked and why it is shown.
+            var explanation = ApprovalText.MakeVisible(followed.Explanation);
+            await PostAsync(() => StatusText = explanation).ConfigureAwait(false);
+        }
+
         await Task.WhenAll(
             LoadRosterAsync(root, ct),
             LoadConfigAsync(root, ct),
             LoadHealthAsync(root, ct)).ConfigureAwait(false);
     }
+
+    /// <summary>The root to read for <paramref name="resolution"/>: the local root or the followed one; null when there is none.</summary>
+    private static SquadRoot? ReadableRoot(SquadRootResolution? resolution) => resolution switch
+    {
+        SquadRootResolution.Local { Root: { Source: SquadRootSource.ProjectLocal } local } => local,
+        SquadRootResolution.Linked { Followed: { Source: SquadRootSource.LinkedFollowed } followed } => followed,
+        _ => null,
+    };
 
     private async Task LoadRosterAsync(SquadRoot root, CancellationToken ct)
     {
@@ -450,11 +517,12 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
 /// <summary>Creates the Squad tab for a session detail screen; the screen disposes it when it closes.</summary>
 internal sealed class SquadTabViewModelFactory(
     IProjectDetector detector,
+    ISquadRootResolver resolver,
     ISquadConfigReader config,
     ISquadRosterReader roster,
     ISquadDocumentProvider documents,
     ISquadHealthRunner health,
     IUiDispatcher ui)
 {
-    public SquadTabViewModel Create() => new(detector, config, roster, documents, health, ui);
+    public SquadTabViewModel Create() => new(detector, resolver, config, roster, documents, health, ui);
 }

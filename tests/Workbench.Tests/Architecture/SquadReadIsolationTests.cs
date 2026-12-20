@@ -111,10 +111,12 @@ public sealed class SquadReadIsolationTests
         Tab + "SquadTabViewModel -> " + Health + "ISquadHealthRunner",
         Tab + "SquadTabViewModel -> " + Context + "ISquadConfigReader",
         Tab + "SquadTabViewModel -> " + Context + "ISquadDocumentProvider",
+        Tab + "SquadTabViewModel -> " + Context + "ISquadRootResolver",
         Tab + "SquadTabViewModel -> " + Context + "ISquadRosterReader",
         Tab + "SquadTabViewModelFactory -> " + Health + "ISquadHealthRunner",
         Tab + "SquadTabViewModelFactory -> " + Context + "ISquadConfigReader",
         Tab + "SquadTabViewModelFactory -> " + Context + "ISquadDocumentProvider",
+        Tab + "SquadTabViewModelFactory -> " + Context + "ISquadRootResolver",
         Tab + "SquadTabViewModelFactory -> " + Context + "ISquadRosterReader",
         Root + " -> " + Health + "ISquadHealthRunner",
         Root + " -> " + Health + "SquadHealthRunner",
@@ -184,6 +186,16 @@ public sealed class SquadReadIsolationTests
         "Workbench.App.ViewModels.SessionDetailViewModelFactory -> " + Tab + "SquadTabViewModelFactory.Create",
     ];
 
+    /// <summary>
+    /// The Squad tab's methods that use a member of <see cref="ISquadRootResolver"/>, by the method
+    /// that wrote them (a lambda or an async state machine counts as the method it is written in).
+    /// Only the load path, which runs once the tab is opened (#250).
+    /// </summary>
+    private static readonly string[] PinnedResolverCallers =
+    [
+        Tab + "SquadTabViewModel.LoadAsync",
+    ];
+
     private static readonly Lazy<SquadReadReach.Result> Product = new(Analyze);
 
     [Fact]
@@ -224,6 +236,57 @@ public sealed class SquadReadIsolationTests
         Assert.All(bindings, use => Assert.True(IsPropertyAccessor(use.Member), $"compiled XAML uses {SquadReadReach.Describe(use.Member)}, which is not a property"));
         AssertPinned(PinnedTabUses, Product.Value.GatedUses.Where(use => use.Owner.FullName != CompiledXaml).Select(Edge), "Squad tab members used outside it");
     }
+
+    /// <summary>
+    /// #250, risk 13: resolving the root can start <c>squad health</c>, so the tab may resolve it only
+    /// on its load path, never in detection (which runs as the detail screen is built), the
+    /// constructor, the factory or <c>Dispose</c>. The type-level scan above cannot see which of the
+    /// tab's methods calls the resolver, so this pins it by method. The behaviour tests
+    /// <c>SquadTabTests.SessionStartAndTheDetailScreenReadNothingButDetection</c> and
+    /// <c>SquadTabTests.NothingIsReadUntilTheTabIsOpenedAndEachDocumentWhenItsTabIsOpened</c> cover the
+    /// same rule on the paths they drive.
+    /// </summary>
+    [Fact]
+    public void TheSquadTabResolvesTheRootOnlyOnItsLoadPath()
+    {
+        var resolver = Seeds().Single(seed => seed.Name == "ISquadRootResolver");
+        var tab = Assembly.Load("Workbench.App");
+        var callers = SquadReadReach.TypesOf(tab)
+            .Where(type => Gated().Contains(IlReferences.Owner(type)))
+            .SelectMany(type => IlReferences.Referenced(type)
+                .Where(reference => reference.Member is MethodBase && reference.Member.DeclaringType == resolver)
+                .Select(reference => SquadReadReach.Name(IlReferences.Owner(type)) + "." + WrittenIn(type, reference.Caller)))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        AssertPinned(PinnedResolverCallers, callers, "Squad tab methods that use the root resolver");
+    }
+
+    /// <summary>
+    /// The method a compiled body was written in: <c>&lt;LoadAsync&gt;b__12_0</c> (a lambda) and the
+    /// <c>MoveNext</c> of <c>&lt;LoadAsync&gt;d__12</c> (an async state machine) are both <c>LoadAsync</c>.
+    /// </summary>
+    private static string WrittenIn(Type type, string caller)
+    {
+        var method = caller[(type.FullName!.Length + 1)..];
+        if (WrittenInName(method) is { } fromMethod)
+        {
+            return fromMethod;
+        }
+
+        for (var nested = type; nested.DeclaringType is not null; nested = nested.DeclaringType)
+        {
+            if (WrittenInName(nested.Name) is { } fromType)
+            {
+                return fromType;
+            }
+        }
+
+        return method;
+    }
+
+    private static string? WrittenInName(string name) =>
+        name.StartsWith('<') && name.IndexOf('>', StringComparison.Ordinal) is var end and > 1 ? name[1..end] : null;
 
     private static SquadReadReach.Result Analyze() =>
         SquadReadReach.Analyze(
