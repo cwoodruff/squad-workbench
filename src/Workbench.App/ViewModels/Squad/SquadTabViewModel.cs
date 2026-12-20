@@ -157,6 +157,9 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     /// <summary>Detection, for tests: it completes once the result has been posted to the UI thread.</summary>
     internal Task Detection => _detection ?? Task.CompletedTask;
 
+    /// <summary>True once <see cref="Update"/> has started detection, for tests.</summary>
+    internal bool DetectionStarted => _detection is not null;
+
     /// <summary>The roster, config and health reads, for tests: it completes once every result has been posted.</summary>
     internal Task Loading => _load ?? Task.CompletedTask;
 
@@ -203,7 +206,11 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     private void OpenMemberDocument(SquadMemberViewModel member, SquadDocumentKind kind)
     {
         UiThread.Assert(_ui);
-        if (member.Id is not { } id || _load is null)
+
+        // No "not opened yet" check is needed here (risk 13): members exist only once LoadRosterAsync
+        // has read the roster, and that runs only after StartLoad has set _load, which happens only
+        // when the tab is opened. Before then Members is empty, so there is nothing to click.
+        if (member.Id is not { } id)
         {
             return;
         }

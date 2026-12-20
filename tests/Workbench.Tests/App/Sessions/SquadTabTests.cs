@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -156,7 +157,7 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         var marker = Directory.CreateTempSubdirectory("wb-056-").FullName;
         try
         {
-            var squad = new FakeSquad { MarkerDirectory = marker };
+            var squad = new FakeSquad { MarkerDirectory = marker, Roster = new(RosterSource.TeamMd, [Member("Lambert", "UI Engineer", "lambert")], []) };
             using var vm = Ready(ui, squad, open: false);
 
             // Selecting a document tab before the Squad tab has been opened reads nothing.
@@ -165,6 +166,10 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             Assert.Equal(["detect"], squad.Calls);
             Assert.Equal(SquadTabViewModel.NotOpenedText, vm.StatusText);
             Assert.False(vm.Team.IsRequested);
+
+            // No member, so no Charter or History button, exists before the tab is opened: that is
+            // why OpenMemberDocument needs no "not opened yet" check of its own (Bishop #247 R1).
+            Assert.Empty(vm.Members);
 
             vm.IsOpen = true;
             SquadTabs.Settle(ui, vm.Loading);
@@ -193,6 +198,7 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             Assert.Single(squad.Calls, call => call == "document:Decisions:");
             Assert.Single(squad.Calls, call => call == "roster");
             Assert.Single(squad.Calls, call => call.StartsWith("health:", StringComparison.Ordinal));
+            Assert.Single(vm.Members);
         }
         finally
         {
@@ -570,9 +576,10 @@ public sealed class SquadTabTests(HeadlessSetup headless)
     }
 
     [Fact]
-    public Task ADocumentAtTheCapRendersWithoutBlockingTheUi() => headless.RunAsync(() =>
+    public Task ADocumentAtTheCapIsVirtualizedInTheView() => headless.RunAsync(() =>
     {
         // The worst case for escaping: a document at the provider's cap made only of control characters, on one line.
+        // The evidence is that the list virtualizes (only some rows are realized), not how long it took.
         var content = new string('\u0001', ISquadDocumentProvider.MaxBytes);
         var ui = new ManualUiDispatcher();
         var squad = new FakeSquad { Documents = _ => new SquadDocumentResult.Found(content, Truncated: true) };
@@ -581,7 +588,6 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         SquadTabs.Settle(ui, vm.Team.Load);
         Assert.Equal((ISquadDocumentProvider.MaxBytes + SquadText.ChunkLength - 1) / SquadText.ChunkLength, vm.Team.Lines.Count);
 
-        var started = DateTime.UtcNow;
         var window = Show(vm);
         try
         {
@@ -589,7 +595,6 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             Dispatcher.UIThread.RunJobs();
             var realized = Named<SquadDocumentView>(window, "TeamDocument").GetVisualDescendants().OfType<ListBoxItem>().Count();
             Assert.InRange(realized, 1, vm.Team.Lines.Count - 1);
-            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10), "showing a document at the cap took too long");
             Assert.Equal("Only the first 256 KB of this document is shown.", vm.Team.Notice);
         }
         finally
@@ -707,7 +712,12 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         using var host = new TestAppHost();
 
         Assert.NotNull(host.Get<SquadTabViewModelFactory>().Create());
-        Assert.Equal("SquadDocumentProvider", host.Get<ISquadDocumentProvider>().GetType().Name);
+
+        // Since #244 the registered provider is the state-backend-aware one, wrapping the local provider (WB-054).
+        var documents = host.Get<ISquadDocumentProvider>();
+        Assert.Equal("BackendAwareDocumentProvider", documents.GetType().Name);
+        var local = documents.GetType().GetField("_local", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(documents);
+        Assert.Equal("SquadDocumentProvider", local?.GetType().Name);
         Assert.Equal("SquadHealthRunner", host.Get<ISquadHealthRunner>().GetType().Name);
         Assert.NotNull(host.Host.Services.GetRequiredService<SessionDetailViewModelFactory>());
     }
@@ -734,12 +744,12 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             _list = new NeedsYouList(manager, broker);
             _needsYou = new NeedsYouFeed(_list, broker, manager, navigator, ui);
             Detail = new SessionDetailViewModel(id, _feed, manager, navigator, ui, _needsYou, InfoTabs.For(ui), SquadTabs.For(ui, squad));
-            for (var i = 0; i < 200 && !Detail.Squad.Detection.IsCompleted; i++)
-            {
-                time.Advance(SessionFeed.DefaultInterval);
-                ui.Drain();
-                Thread.Sleep(1);
-            }
+
+            // The feed lists the seeded session at once, so building the screen starts detection.
+            // Wait for that task itself, and fail here if it never started or did not succeed.
+            Assert.True(Detail.Squad.DetectionStarted, "building the detail screen did not start detection");
+            SquadTabs.Settle(ui, Detail.Squad.Detection);
+            Assert.True(Detail.Squad.Detection.IsCompletedSuccessfully, "detection did not complete successfully");
         }
 
         public SessionDetailViewModel Detail { get; }

@@ -93,19 +93,13 @@ internal static class SquadTabs
         return new SquadTabViewModel(squad, squad, squad, squad, squad, ui);
     }
 
-    /// <summary>Runs posted work until <paramref name="done"/> holds or 30 s pass.</summary>
-    public static void Settle(ManualUiDispatcher ui, Func<bool> done)
+    /// <summary>
+    /// Runs posted work until <paramref name="task"/> has completed, waking on each post or on the
+    /// task itself (<see cref="ManualUiDispatcher.RunUntil"/>), then runs what is left.
+    /// </summary>
+    public static void Settle(ManualUiDispatcher ui, Task task)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!done() && DateTime.UtcNow < deadline)
-        {
-            ui.Drain();
-            Thread.Sleep(5);
-        }
-
+        ui.RunUntil(task);
         ui.Drain();
-        Assert.True(done(), "the Squad tab did not settle");
     }
-
-    public static void Settle(ManualUiDispatcher ui, Task task) => Settle(ui, () => task.IsCompleted);
 }

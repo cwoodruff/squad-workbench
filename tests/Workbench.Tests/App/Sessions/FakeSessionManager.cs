@@ -269,6 +269,14 @@ internal sealed class ManualUiDispatcher : Workbench.App.Threading.IUiDispatcher
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly Lock _gate = new();
     private readonly Queue<Action> _posted = new();
+    private TaskCompletionSource _postedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private long? _hangGuardEnds;
+
+    /// <summary>
+    /// How long one test may wait in <see cref="RunUntil"/> in all, counted from its first wait. A
+    /// guard against a hang, never a pass condition: every wait wakes on the event itself.
+    /// </summary>
+    public static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(60);
 
     /// <summary>How many posted actions have run: one per UI turn.</summary>
     public int Turns { get; private set; }
@@ -280,6 +288,42 @@ internal sealed class ManualUiDispatcher : Workbench.App.Threading.IUiDispatcher
         lock (_gate)
         {
             _posted.Enqueue(action);
+            _postedSignal.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Runs posted work on the calling (UI) thread until <paramref name="task"/> completes. It sleeps
+    /// until work is posted or the task completes, so it never polls the clock. If neither happens
+    /// before the test's <see cref="HangGuard"/> runs out or the test is cancelled, it fails the test.
+    /// </summary>
+    public void RunUntil(Task task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        _hangGuardEnds ??= Environment.TickCount64 + (long)HangGuard.TotalMilliseconds;
+        while (true)
+        {
+            // Take a fresh signal before draining: work posted from here on completes it, so no wake is lost.
+            Task posted;
+            lock (_gate)
+            {
+                if (_postedSignal.Task.IsCompleted)
+                {
+                    _postedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+
+                posted = _postedSignal.Task;
+            }
+
+            Drain();
+            if (task.IsCompleted)
+            {
+                return;
+            }
+
+            var left = (int)Math.Max(0, _hangGuardEnds.Value - Environment.TickCount64);
+            var woke = Task.WaitAny([posted, task], left, TestContext.Current.CancellationToken);
+            Assert.True(woke >= 0, $"Nothing was posted and the task did not complete within the hang guard ({HangGuard.TotalSeconds} s).");
         }
     }
 
