@@ -112,21 +112,27 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
     /// than <c>squad health</c>: the walk follows every Core type the provider's IL and signatures
     /// name, its compiler-generated closures and state machines, and every Core implementation of
     /// a reached interface or abstract type (so an injected reader counts as reached). None may
-    /// reference <c>System.Diagnostics</c> or <c>Workbench.Core.Processes</c>. The one exception,
-    /// by name, is the health runner's state-backend source: it is reached through
-    /// <see cref="ISquadStateBackendSource"/> and runs <c>squad health --json</c> by design (SEC-13),
-    /// so it is not walked.
+    /// reference <c>System.Diagnostics</c> or <c>Workbench.Core.Processes</c>. The health runner's
+    /// state-backend source is walked too; its one exempt edge is its call to
+    /// <see cref="Workbench.Core.Health.ISquadHealthRunner.RunAsync"/>, which runs <c>squad health --json</c> by design
+    /// (SEC-13). Code the walk cannot see is ruled out as well: the provider takes and holds only
+    /// Core interfaces, and no Core code outside the walk (the composition root included) may pass a
+    /// delegate into reached code.
     /// </summary>
     [Fact]
     public void TheGitReadIsNotImplementedSoNoCoreCodeTheProviderReachesStartsAProcessButHealth()
     {
-        var (reached, violations) = ProcessReach.From(typeof(BackendAwareDocumentProvider));
+        var (reached, violations, exempted) = ProcessReach.From(typeof(BackendAwareDocumentProvider));
 
-        // The walk is live: it crosses interfaces to their implementations and stops at health.
+        // The walk is live: it crosses interfaces to their implementations and walks into the health source.
         Assert.Contains(typeof(SquadDocumentProvider), reached);
         Assert.Contains(typeof(SquadConfigReader), reached);
         Assert.Contains(typeof(SquadRosterReader), reached);
         Assert.Contains(ProcessReach.HealthSource, reached);
+        Assert.Contains(typeof(Workbench.Core.Health.HealthMetadata), reached);
+
+        // The exemption is one edge, not the health source's whole body.
+        Assert.Equal(typeof(Workbench.Core.Health.ISquadHealthRunner).GetMethod(nameof(Workbench.Core.Health.ISquadHealthRunner.RunAsync)), Assert.Single(exempted));
         Assert.Empty(violations);
     }
 
@@ -134,9 +140,9 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
     [Fact]
     public void TheProcessWalkFlagsTheHealthRunnerItself()
     {
-        var (_, violations) = ProcessReach.From(typeof(Workbench.Core.Health.SquadHealthRunner));
+        var (_, violations, _) = ProcessReach.From(typeof(Workbench.Core.Health.SquadHealthRunner));
 
-        Assert.NotEmpty(violations);
+        Assert.Contains(violations, violation => violation.Contains("-> Workbench.Core.Processes.", StringComparison.Ordinal));
     }
 
     /// <summary>

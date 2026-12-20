@@ -10,30 +10,48 @@ namespace Workbench.Tests.Architecture;
 /// (<c>System.Diagnostics</c> or <c>Workbench.Core.Processes</c>). Used by the WB-054 AC 3 guard.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A type is reached when a reached type's IL or signatures name it (generic arguments and element
 /// types included), and, for a reached interface or abstract type, every Core type that implements
 /// or derives from it, so a dependency injected through an interface counts as reached. Closures
 /// and state machines are walked with the type that wrote them; a named nested type is its own unit.
-/// The health runner's state-backend source is the one exception: it is recorded as reached and not
-/// walked, because it runs <c>squad health --json</c> by design (SEC-13).
+/// </para>
+/// <para>
+/// The health runner's state-backend source is walked like any other type, with one exempt edge:
+/// its call to <see cref="ISquadHealthRunner.RunAsync"/>, which runs <c>squad health --json</c> by
+/// design (SEC-13), and the runner it holds for that call. Any other member of the runner it uses
+/// is a violation, and every other reference it makes is walked and checked, so a process started
+/// inside it, or in Core code it calls, is a violation too.
+/// </para>
+/// <para>
+/// A delegate handed in from outside the walk runs code the walk never visits (a lambda built in the
+/// composition root is a closure of the composition root). So the start type may take and hold only
+/// Core interfaces, and any Core code the walk did not visit that calls a reached member taking a
+/// delegate (a constructor, method or field) is a violation. Test seams that only tests call stay allowed.
+/// </para>
 /// </remarks>
 internal static class ProcessReach
 {
     private const BindingFlags NonPublic = BindingFlags.NonPublic;
+    private const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
-    /// <summary>The one allowed process path, by name: <c>SquadHealthRunner.StateBackendSource</c>.</summary>
+    /// <summary>The type that holds the one allowed process path: <c>SquadHealthRunner.StateBackendSource</c>.</summary>
     public static Type HealthSource { get; } =
         typeof(SquadHealthRunner).GetNestedType("StateBackendSource", NonPublic)
         ?? throw new InvalidOperationException("SquadHealthRunner.StateBackendSource was not found; update the allowed health path.");
 
-    /// <summary>The reached Core types, and every reference from one of them to a process API.</summary>
-    public static (IReadOnlySet<Type> Reached, IReadOnlyList<string> Violations) From(Type start)
+    /// <summary>
+    /// The reached Core types, every reference from one of them to a process API or way past the
+    /// walk, and the members the walk let through as the exempt health edge.
+    /// </summary>
+    public static (IReadOnlySet<Type> Reached, IReadOnlyList<string> Violations, IReadOnlySet<MemberInfo> Exempted) From(Type start)
     {
         var core = start.Assembly;
         var all = IlReferences.TypesOf(core).ToList();
         var units = all.Where(type => !IsGenerated(type)).ToList();
         var reached = new HashSet<Type>();
         var violations = new List<string>();
+        var exempted = new HashSet<MemberInfo>();
         var queue = new Queue<Type>();
 
         void Reach(Type type)
@@ -48,14 +66,24 @@ internal static class ProcessReach
             }
         }
 
-        Reach(start);
-        while (queue.TryDequeue(out var unit))
+        // The one exempt edge: the health source's call to ISquadHealthRunner.RunAsync. Recorded, so a test can pin it.
+        bool Exempt(Type unit, MemberInfo member)
         {
-            if (unit == HealthSource)
+            if (unit != HealthSource || !IsHealthCall(member))
             {
-                continue;
+                return false;
             }
 
+            exempted.Add(member);
+            return true;
+        }
+
+        Reach(start);
+        violations.AddRange(NonInterfaceInputs(start));
+        var delegateInputs = new List<(Type Unit, MemberInfo Member)>();
+        while (queue.TryDequeue(out var unit))
+        {
+            delegateInputs.AddRange(DelegateInputs(unit).Select(member => (unit, member)));
             if (unit.IsInterface || unit.IsAbstract)
             {
                 foreach (var implementation in units.Where(type => type != unit && Implements(type, unit)))
@@ -66,9 +94,19 @@ internal static class ProcessReach
 
             foreach (var type in all.Where(type => Unit(type) == unit))
             {
-                var named = IlReferences.Referenced(type)
+                var references = IlReferences.Referenced(type).ToList();
+                if (unit == HealthSource)
+                {
+                    violations.AddRange(references
+                        .Where(reference => reference.Member.DeclaringType == typeof(ISquadHealthRunner) && !IsHealthCall(reference.Member))
+                        .Select(reference => $"{reference.Caller} -> {reference.Member}: only ISquadHealthRunner.RunAsync is allowed"));
+                }
+
+                var named = references
+                    .Where(reference => !Exempt(unit, reference.Member))
                     .SelectMany(reference => IlReferences.TypesNamedBy(reference.Member).Select(target => (reference.Caller, Target: target)))
-                    .Concat(IlReferences.SignatureTypes(type).Select(target => (Caller: type.FullName ?? type.Name, Target: target)));
+                    .Concat(IlReferences.SignatureTypes(type).Select(target => (Caller: type.FullName ?? type.Name, Target: target)))
+                    .Where(named => !(unit == HealthSource && named.Target == typeof(ISquadHealthRunner)));
                 foreach (var (caller, target) in named)
                 {
                     foreach (var part in IlReferences.Expand(target))
@@ -84,8 +122,59 @@ internal static class ProcessReach
             }
         }
 
-        return (reached, violations);
+        // A delegate passed into reached code by Core code the walk did not visit (the composition
+        // root, say) runs that code unseen: every such call is a violation.
+        foreach (var type in all.Where(type => !reached.Contains(Unit(type))))
+        {
+            foreach (var (caller, member) in IlReferences.Referenced(type))
+            {
+                foreach (var input in delegateInputs.Where(input => SameMember(input.Member, member)))
+                {
+                    violations.Add($"{caller} -> {input.Unit.FullName}.{input.Member.Name}: passes a delegate the walk does not visit");
+                }
+            }
+        }
+
+        return (reached, violations, exempted);
     }
+
+    /// <summary>The exempt edge: the state-backend source's call to <see cref="ISquadHealthRunner.RunAsync"/>.</summary>
+    private static bool IsHealthCall(MemberInfo member) =>
+        member is MethodInfo { Name: nameof(ISquadHealthRunner.RunAsync) } method
+        && method.DeclaringType == typeof(ISquadHealthRunner);
+
+    /// <summary>The start type's constructor parameters and fields that are not Core interfaces.</summary>
+    private static IEnumerable<string> NonInterfaceInputs(Type start)
+    {
+        foreach (var constructor in start.GetConstructors(Declared))
+        {
+            foreach (var parameter in constructor.GetParameters().Where(parameter => !IsCoreInterface(start, parameter.ParameterType)))
+            {
+                yield return $"{start.FullName}..ctor takes {parameter.ParameterType} {parameter.Name}: only Core interfaces are walked";
+            }
+        }
+
+        foreach (var field in start.GetFields(Declared).Where(field => !IsCoreInterface(start, field.FieldType)))
+        {
+            yield return $"{start.FullName}.{field.Name} holds {field.FieldType}: only Core interfaces are walked";
+        }
+    }
+
+    /// <summary>A reached type's members that take a delegate from code outside it: methods, constructors, fields and property setters.</summary>
+    private static IEnumerable<MemberInfo> DelegateInputs(Type unit)
+    {
+        var methods = unit.GetMethods(Declared).Cast<MethodBase>().Concat(unit.GetConstructors(Declared))
+            .Where(method => method.GetParameters().Any(parameter => HasDelegate(parameter.ParameterType)));
+        var fields = unit.GetFields(Declared).Where(field => HasDelegate(field.FieldType));
+        return methods.Concat<MemberInfo>(fields);
+    }
+
+    private static bool SameMember(MemberInfo input, MemberInfo reference) =>
+        input.Module == reference.Module && input.MetadataToken == reference.MetadataToken;
+
+    private static bool IsCoreInterface(Type start, Type type) => type.IsInterface && type.Assembly == start.Assembly;
+
+    private static bool HasDelegate(Type type) => IlReferences.Expand(type).Any(part => typeof(Delegate).IsAssignableFrom(part));
 
     private static bool IsProcessApi(Type type) =>
         type.Namespace is { } ns
