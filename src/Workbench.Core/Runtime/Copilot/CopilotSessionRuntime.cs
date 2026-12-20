@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Squad.Agents.AI;
 using Workbench.Core.Approvals;
+using Workbench.Core.Journal;
+using Workbench.Core.Processes;
 using Workbench.Core.Sessions;
 
 // GHCP001: the SDK marks PermissionDecision experimental; it is the only way to answer OnPermissionRequest. 1.0.29 is pinned (ADR-0004).
@@ -177,7 +179,8 @@ internal sealed class SquadAgentHost : ICopilotAgentHost
         }
     }
 
-    // Disposing the client ends the runtime and its process tree (SDK: Kill(entireProcessTree: true)).
+    // The session ends the claimed runtime tree with ProcessTree.Kill before it calls this (#240):
+    // the SDK's own dispose calls Process.Kill(entireProcessTree: true), which stops the tree first on macOS.
     public ValueTask DisposeAsync() => _agent.DisposeAsync();
 }
 
@@ -197,6 +200,8 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
     private ICopilotAgentHost? _host;
     private bool _ready;
     private IReadOnlyCollection<int> _processIds = [];
+    private IProcessTable? _table;
+    private IReadOnlyList<ProcessRecord> _claimed = [];
     private Task _lastTurn = Task.CompletedTask;
     private long _sequence;
     private int _stopped;
@@ -247,6 +252,10 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
             ct,
             seams.Cleanup,
             _logger).ConfigureAwait(false);
+
+        // Identified now, while they run, so a process id reused after the runtime exits is never ended (#240).
+        _table = seams.Table;
+        Volatile.Write(ref _claimed, [.. _processIds.Select(seams.Table.Capture).OfType<ProcessRecord>()]);
         _claim.TrySetResult(true);
     }
 
@@ -307,9 +316,10 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         _claim.TrySetResult(false);
         if (Interlocked.Exchange(ref _host, null) is { } agent)
         {
+            EndClaimedTree();
             try
             {
-                // Disposing the client ends the runtime and its process tree (SDK: Kill(entireProcessTree: true)).
+                // The claimed tree is already gone, so the SDK's Kill(entireProcessTree: true) finds nothing left to stop (#240).
                 await agent.DisposeAsync().ConfigureAwait(false);
             }
             catch (Exception exception)
@@ -319,6 +329,36 @@ internal sealed class CopilotRuntimeSession : IRuntimeSession
         }
 
         _events.Writer.TryComplete();
+    }
+
+    /// <summary>
+    /// Ends the claimed runtime and everything under it with <see cref="ProcessTree.Kill"/>, before
+    /// the SDK client is disposed (#240). The SDK's dispose calls <c>Process.Kill(entireProcessTree: true)</c>,
+    /// which on macOS stops the whole tree before it kills the root, and a stopped child left in our
+    /// process group can make the kernel hang up the app (#233). Once the tree is gone, that call has
+    /// nothing left to stop. A kill that fails is logged and the dispose still runs: the session
+    /// stopper confirms the processes are gone and kills again.
+    /// </summary>
+    private void EndClaimedTree()
+    {
+        var claimed = Interlocked.Exchange(ref _claimed, []);
+        var table = _table;
+        if (table is null)
+        {
+            return;
+        }
+
+        foreach (var record in claimed)
+        {
+            try
+            {
+                table.KillTree(record);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                CopilotLog.ClaimedKillFailed(_logger, record.Pid, exception.GetType().Name, null);
+            }
+        }
     }
 
     private async Task RunTurnAsync(Task previous, string input)
@@ -415,6 +455,9 @@ internal static class CopilotLog
 
     public static readonly Action<ILogger, string, Exception?> LateSweepFailed =
         LoggerMessage.Define<string>(LogLevel.Error, new EventId(2417, nameof(LateSweepFailed)), "A clean-up sweep of a stopped start failed ({ExceptionType}); it will sweep again");
+
+    public static readonly Action<ILogger, int, string, Exception?> ClaimedKillFailed =
+        LoggerMessage.Define<int, string>(LogLevel.Warning, new EventId(2418, nameof(ClaimedKillFailed)), "Ending Copilot runtime process {Pid} before the client was disposed failed ({ExceptionType}); the stop kills it again");
 }
 
 /// <summary>
