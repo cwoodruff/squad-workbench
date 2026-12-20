@@ -32,8 +32,9 @@ public sealed class PermissionRoutingTests
         "shell" => """{"kind":"shell","toolCallId":"call-1","fullCommandText":"echo hi","intention":"run","canOfferSessionApproval":false,"hasWriteFileRedirection":false,"commands":[],"possiblePaths":[],"possibleUrls":[]}""",
         "url" => """{"kind":"url","toolCallId":"call-1","intention":"fetch","url":"https://example.com/"}""",
         "read" => """{"kind":"read","toolCallId":"call-1","intention":"read","path":"a.txt"}""",
-        "write" => """{"kind":"write","toolCallId":"call-1","intention":"write","fileName":"a.txt","diff":"","canOfferSessionApproval":false}""",
-        "mcp" => """{"kind":"mcp","toolCallId":"call-1","serverName":"s","toolName":"t","toolTitle":"T","readOnly":false}""",
+        // write and mcp carry a payload: without one they are deny-only (#181, spec 2.11).
+        "write" => """{"kind":"write","toolCallId":"call-1","intention":"write","fileName":"a.txt","diff":"+a","canOfferSessionApproval":false}""",
+        "mcp" => """{"kind":"mcp","toolCallId":"call-1","serverName":"s","toolName":"t","toolTitle":"T","readOnly":false,"args":{}}""",
         "custom-tool" => """{"kind":"custom-tool","toolCallId":"call-1","toolName":"t","toolDescription":"d"}""",
         "hook" => """{"kind":"hook","toolCallId":"call-1","toolName":"t"}""",
         "memory" => """{"kind":"memory","toolCallId":"call-1","fact":"f"}""",

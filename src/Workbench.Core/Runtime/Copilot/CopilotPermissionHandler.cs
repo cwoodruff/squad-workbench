@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using GitHub.Copilot;
 using GitHub.Copilot.Rpc;
 using Workbench.Core.Approvals;
@@ -89,7 +91,38 @@ internal sealed class CopilotPermissionHandler
             // The refusal is itself journaled (FR-23, WB-044): an over-long request may be an
             // injection attempt, so the audit trail records kind, tool call id and field lengths,
             // never the content.
-            PublishRefusal(request, kind, id, toolCallId);
+            PublishRefusal(request, kind, id, toolCallId, RefusalForLength(request));
+            return PermissionDecision.Reject(RejectFeedback);
+        }
+
+        // A file edit with neither side says nothing about what it writes: the request is malformed
+        // and refused unseen (spec 5.2: "at least one side is present").
+        if (request is PermissionRequestWrite { FileEdits: { } edits } && edits.Any(edit => edit is null || (edit.Before is null && edit.After is null)))
+        {
+            PublishRefusal(request, kind, id, toolCallId, "Refused unseen: a file edit has neither a before nor an after side");
+            return PermissionDecision.Reject(RejectFeedback);
+        }
+
+        // A side with a JSON null path or content is malformed too (spec 5.2: both are required on every
+        // side). The SDK accepts the nulls, so without this a null after content would drop every file
+        // edit from the card, and a null path would show a move or creation with no destination (spec 2.11).
+        if (request is PermissionRequestWrite { FileEdits: { } sides } && sides.Any(HasNullSideField))
+        {
+            PublishRefusal(request, kind, id, toolCallId, "Refused unseen: a file edit has a side with no path or no content");
+            return PermissionDecision.Reject(RejectFeedback);
+        }
+
+        // The payload is shown whole before "Allow once" (spec 2.11). One longer than the ceiling is
+        // refused unseen, as an over-long command is; the journal gets its source and length only.
+        var payload = PayloadOf(request);
+        if (payload is not null && payload.Length > ApprovalPayload.Ceiling)
+        {
+            PublishRefusal(
+                request,
+                kind,
+                id,
+                toolCallId,
+                $"Refused unseen: the payload ({SourceName(payload.Source)}) is {payload.Length.ToString("N0", CultureInfo.InvariantCulture)} characters long, more than the {ApprovalPayload.Ceiling.ToString("N0", CultureInfo.InvariantCulture)} allowed");
             return PermissionDecision.Reject(RejectFeedback);
         }
 
@@ -104,6 +137,11 @@ internal sealed class CopilotPermissionHandler
             CommandOrTarget = TargetOf(request),
             Paths = PathsOf(request),
             Urls = UrlsOf(request),
+            Payload = payload,
+            FileEdits = FileEditsOf(request),
+            SandboxBypassRequested = request is PermissionRequestWrite { RequestSandboxBypass: true },
+            SandboxBypassReason = request is PermissionRequestWrite { RequestSandboxBypass: true } bypass ? Supplied(bypass.RequestSandboxBypassReason) : null,
+            ServerDisplayName = request is PermissionRequestMcp mcp ? Supplied(mcp.ServerDisplayName) : null,
             RequestedAt = _time.GetUtcNow(),
         };
 
@@ -134,6 +172,7 @@ internal sealed class CopilotPermissionHandler
             && ReferenceEquals(valid.Decision, ApprovalDecision.AllowOnce)
             && valid.State == ApprovalState.Allowed
             && !PermissionKinds.IsAlwaysDenied(kind)
+            && !approval.IsDenyOnly
             && !_sessionToken.IsCancellationRequested;
 
         var outcome = resolution is { IsValid: true } ok ? ok.State : ApprovalState.Cancelled;
@@ -227,7 +266,7 @@ internal sealed class CopilotPermissionHandler
             PermissionRequestShell s => [("command", s.FullCommandText), .. List("path", s.PossiblePaths), .. List("url", s.PossibleUrls.Select(u => u.Url))],
             PermissionRequestUrl u => [("url", u.Url)],
             PermissionRequestRead r => [("path", r.Path)],
-            PermissionRequestWrite w => [("file", w.FileName)],
+            PermissionRequestWrite w => [("file", w.FileName), .. EditPaths(w)],
             PermissionRequestMcp m => [("server", m.ServerName), ("tool", m.ToolName)],
             PermissionRequestCustomTool c => [("tool", c.ToolName)],
             PermissionRequestHook h => [("tool", h.ToolName), ("message", h.HookMessage)],
@@ -240,9 +279,27 @@ internal sealed class CopilotPermissionHandler
         };
     }
 
-    private void PublishRefusal(PermissionRequest request, PermissionKind kind, ApprovalId id, string? toolCallId)
+    /// <summary>The paths of every file edit, before and after, named for the journal.</summary>
+    private static IEnumerable<(string Name, string? Value)> EditPaths(PermissionRequestWrite request) =>
+        (request.FileEdits ?? []).SelectMany((edit, index) => new (string, string?)[]
+        {
+            ($"edit[{index}].before", edit?.Before?.Path),
+            ($"edit[{index}].after", edit?.After?.Path),
+        });
+
+    /// <summary>True when a present side of the edit has a null path or a null content.</summary>
+    private static bool HasNullSideField(PermissionWriteFileEdit? edit) =>
+        edit is { Before: { Path: null } or { Content: null } }
+        || edit is { After: { Path: null } or { Content: null } };
+
+    private static string RefusalForLength(PermissionRequest request)
     {
         var lengths = string.Join(", ", LimitedFields(request).Select(field => $"{field.Name}={field.Value?.Length ?? 0}"));
+        return $"Refused unseen: a field is longer than {MaxTextLength} characters (field lengths: {lengths})";
+    }
+
+    private void PublishRefusal(PermissionRequest request, PermissionKind kind, ApprovalId id, string? toolCallId, string reason)
+    {
         var refused = new ApprovalRequest
         {
             Id = id,
@@ -250,8 +307,9 @@ internal sealed class CopilotPermissionHandler
             ToolCallId = toolCallId,
             Kind = kind,
             RuntimeKind = Bound(request.Kind),
-            Title = $"Refused unseen: a field is longer than {MaxTextLength} characters (field lengths: {lengths})",
+            Title = reason,
             CommandOrTarget = null,
+            RefusedUnseen = true,
             RequestedAt = _time.GetUtcNow(),
         };
 
@@ -306,6 +364,73 @@ internal sealed class CopilotPermissionHandler
         PermissionRequestRead r => [Bound(r.Path)],
         PermissionRequestWrite w => [Bound(w.FileName)],
         _ => [],
+    };
+
+    /// <summary>
+    /// The payload of a <c>write</c> or <c>mcp</c> request (spec 2.11), or null when the runtime sent
+    /// none. <c>write</c>: the diff when non-empty (an empty diff counts as not sent), else the new file
+    /// contents when sent (empty is an empty file), else the file edits when sent. <c>mcp</c>: the
+    /// arguments as the raw JSON text the runtime sent, never rebuilt.
+    /// </summary>
+    private static ApprovalPayload? PayloadOf(PermissionRequest request)
+    {
+        switch (request)
+        {
+            case PermissionRequestWrite write when !string.IsNullOrEmpty(write.Diff):
+                return new ApprovalPayload { Source = ApprovalPayloadSource.Diff, Parts = [new ApprovalPayloadPart(write.Diff)] };
+            case PermissionRequestWrite write when write.NewFileContents is not null:
+                return new ApprovalPayload { Source = ApprovalPayloadSource.NewFileContents, Parts = [new ApprovalPayloadPart(write.NewFileContents)] };
+            case PermissionRequestWrite write when FileEditsOf(write) is { Count: > 0 } edits:
+                return new ApprovalPayload
+                {
+                    Source = ApprovalPayloadSource.FileEdits,
+                    Parts = [.. edits.Select(edit => new ApprovalPayloadPart(edit.AfterContent, edit))],
+                };
+            case PermissionRequestMcp mcp when ArgumentsText(mcp) is { } arguments:
+                return new ApprovalPayload { Source = ApprovalPayloadSource.McpArguments, Parts = [new ApprovalPayloadPart(arguments)] };
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>The MCP arguments as the JSON text the runtime sent, or null when it sent none.</summary>
+    private static string? ArgumentsText(PermissionRequestMcp request) => request.Args switch
+    {
+        null => null,
+        JsonElement { ValueKind: JsonValueKind.Undefined or JsonValueKind.Null } => null,
+        JsonElement element => element.GetRawText(),
+    };
+
+    /// <summary>
+    /// Every file edit of a <c>write</c> request, with what it does. The handler refuses a side with a
+    /// null path or content before this runs; should one get here anyway, an after side with no content
+    /// is not "an empty file", and no file edit is returned (so no file-edits payload, and deny-only
+    /// unless another source is sent).
+    /// </summary>
+    private static IReadOnlyList<ApprovalFileEdit> FileEditsOf(PermissionRequest request)
+    {
+        if (request is not PermissionRequestWrite { FileEdits: { } edits } || edits.Any(edit => edit?.After is { Content: null }))
+        {
+            return [];
+        }
+
+        return [.. edits.Where(edit => edit is not null && (edit.Before is not null || edit.After is not null)).Select(edit => new ApprovalFileEdit(
+            edit.Before is null ? ApprovalFileEditKind.Creation
+                : edit.After is null ? ApprovalFileEditKind.Deletion
+                : string.Equals(edit.Before.Path, edit.After.Path, StringComparison.Ordinal) ? ApprovalFileEditKind.Change
+                : ApprovalFileEditKind.Move,
+            edit.Before?.Path,
+            edit.After?.Path,
+            edit.After?.Content))];
+    }
+
+    private static string SourceName(ApprovalPayloadSource source) => source switch
+    {
+        ApprovalPayloadSource.Diff => "diff",
+        ApprovalPayloadSource.NewFileContents => "new file contents",
+        ApprovalPayloadSource.FileEdits => "file edits",
+        ApprovalPayloadSource.McpArguments => "MCP arguments",
+        _ => "unknown",
     };
 
     private static string[] UrlsOf(PermissionRequest request) => request switch

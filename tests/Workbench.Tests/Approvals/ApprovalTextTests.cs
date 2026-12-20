@@ -179,4 +179,40 @@ public sealed class ApprovalTextTests
 
         Assert.Null(request.CommandDisplay);
     }
+
+    // #181, spec 2.11: untrusted text is cut on a code-point boundary before it is escaped, never after.
+    // Cut anywhere, the escaped parts put back together are the escaped whole: no escape is split, and a
+    // backslash before the cut reads as it does in the whole text.
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    [Trait("Category", "181")]
+    public void ATextCutAtAnyCodePointBoundaryEscapesToPartsThatMakeTheEscapedWhole()
+    {
+        const string Text = "a\\nb\\\\u\U0001F600\u202E\\\U000E0041\t\\x\u0007\\";
+        var whole = ApprovalText.MakeVisible(Text);
+        for (var max = 0; max <= Text.Length; max++)
+        {
+            var cut = ApprovalText.CutIndex(Text, max);
+            Assert.True(cut <= max);
+            Assert.False(cut > 0 && cut < Text.Length && char.IsHighSurrogate(Text[cut - 1]) && char.IsLowSurrogate(Text[cut]), $"Cut {cut} splits a surrogate pair.");
+            Assert.Equal(whole, ApprovalText.MakeVisiblePart(Text, 0, cut) + ApprovalText.MakeVisiblePart(Text, cut, Text.Length));
+        }
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    [Trait("Category", "181")]
+    public void ShortenedTextIsEscapedAfterTheCutAndCountsWhatWasCut()
+    {
+        var (shown, hidden) = ApprovalText.Shorten("ab\U0001F600cd", 3);
+        Assert.Equal("ab", shown);
+        Assert.Equal(4, hidden);
+
+        (shown, hidden) = ApprovalText.Shorten("\u0007\u0007xyz", 2);
+        Assert.Equal("\\u{0007}\\u{0007}", shown);
+        Assert.Equal(3, hidden);
+
+        Assert.Equal("[1 more character not shown]", ApprovalText.CutMarker(1));
+        Assert.Equal(("whole", 0), ApprovalText.Shorten("whole", 10));
+    }
 }

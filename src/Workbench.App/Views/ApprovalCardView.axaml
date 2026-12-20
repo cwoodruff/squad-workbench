@@ -5,7 +5,9 @@
              x:DataType="vm:ApprovalCardViewModel">
   <!--
     An approval card (WB-040, spec 2.11). Everything is plain text: no markup is parsed. The
-    command, paths and URLs wrap and are never trimmed, capped or scrolled away. Neither button is
+    command, paths and URLs wrap and are never trimmed, capped or scrolled away. The payload of a
+    write or mcp request follows the approval payload rules (#181): cut at 2,000 characters with a
+    marker and "Show all", and "Allow once" waits until the whole payload is on the card. Neither button is
     the default button (no IsDefault), and the card itself takes no key, so Enter on a card does
     nothing; Enter on a focused button presses that button, as for any button.
   -->
@@ -17,11 +19,7 @@
           Margin="0,0,0,12"
           AutomationProperties.Name="{Binding AccessibleName}">
     <StackPanel Spacing="8">
-      <TextBlock x:Name="Kind" Text="{Binding KindText}" FontWeight="SemiBold" />
-      <SelectableTextBlock x:Name="Title" Text="{Binding Title}" TextWrapping="Wrap" FontSize="16" />
-      <SelectableTextBlock x:Name="Origin" TextWrapping="Wrap">
-        <Run Text="Session: " FontWeight="SemiBold" /><Run Text="{Binding Project}" /><Run Text="  Folder: " FontWeight="SemiBold" /><Run Text="{Binding ProjectPath}" /><Run Text="  Member: " FontWeight="SemiBold" /><Run Text="{Binding MemberText}" /><Run Text="  Runtime kind: " FontWeight="SemiBold" /><Run Text="{Binding RuntimeKind}" />
-      </SelectableTextBlock>
+      <TextBlock x:Name="Kind" Text="{Binding KindText}" FontWeight="SemiBold" FontSize="16" />
 
       <TextBlock Text="Command or target" FontWeight="SemiBold" />
       <Border Background="{DynamicResource SystemControlBackgroundBaseLowBrush}" Padding="8" CornerRadius="2">
@@ -32,6 +30,19 @@
                              AutomationProperties.Name="Command or target" />
       </Border>
 
+      <!-- mcp: the server name above is the identity; the catalog's display name is only a label beside it. -->
+      <SelectableTextBlock x:Name="ServerDisplayName" IsVisible="{Binding HasServerDisplayName}" TextWrapping="Wrap">
+        <Run Text="Server display name, from the runtime's connector catalog: " FontWeight="SemiBold" /><Run Text="{Binding ServerDisplayName.Shown, FallbackValue={x:Null}}" /><Run Text=" " /><Run Text="{Binding ServerDisplayName.CutMarker, FallbackValue={x:Null}}" FontStyle="Italic" FontWeight="SemiBold" />
+      </SelectableTextBlock>
+
+      <!-- The title is the agent's words (intention, tool title): labelled, below the command, never the headline (#181). -->
+      <TextBlock Text="Agent says:" FontWeight="SemiBold" />
+      <SelectableTextBlock x:Name="Title" Text="{Binding Title}" TextWrapping="Wrap" />
+
+      <SelectableTextBlock x:Name="Origin" TextWrapping="Wrap">
+        <Run Text="Session: " FontWeight="SemiBold" /><Run Text="{Binding Project}" /><Run Text="  Folder: " FontWeight="SemiBold" /><Run Text="{Binding ProjectPath}" /><Run Text="  Member: " FontWeight="SemiBold" /><Run Text="{Binding MemberText}" /><Run Text="  Runtime kind: " FontWeight="SemiBold" /><Run Text="{Binding RuntimeKind}" />
+      </SelectableTextBlock>
+
       <StackPanel x:Name="PathsPanel" IsVisible="{Binding HasPaths}" Spacing="2">
         <TextBlock Text="Paths" FontWeight="SemiBold" />
         <ItemsControl ItemsSource="{Binding Paths}">
@@ -40,6 +51,17 @@
               <SelectableTextBlock Text="{Binding}"
                                    FontFamily="Menlo,Consolas,DejaVu Sans Mono,monospace"
                                    TextWrapping="Wrap" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <!-- Every path in the file edits, whichever source is the payload: moves, creations, deletions (spec 2.11). -->
+        <ItemsControl x:Name="FileEditPaths" ItemsSource="{Binding FileEditRows}" IsVisible="{Binding HasFileEdits}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ApprovalPathRow">
+              <StackPanel Spacing="0" Margin="0,2,0,0">
+                <TextBlock Text="{Binding Label}" FontStyle="Italic" FontWeight="SemiBold" />
+                <SelectableTextBlock Text="{Binding Path}" FontFamily="Menlo,Consolas,DejaVu Sans Mono,monospace" TextWrapping="Wrap" />
+              </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
@@ -58,9 +80,67 @@
         </ItemsControl>
       </StackPanel>
 
+      <!--
+        The payload of a write or mcp request (spec 2.11): the first 2,000 characters, then a cut
+        marker (app text, styled apart) and "Show all". The lines are chunks of escaped text in a
+        virtualizing list of bounded height, so a payload at the ceiling does not block the UI (T-A8).
+      -->
+      <StackPanel x:Name="PayloadPanel" IsVisible="{Binding HasPayloadSection}" Spacing="4">
+        <TextBlock x:Name="BypassWarning"
+                   IsVisible="{Binding HasSandboxBypass}"
+                   Text="{x:Static vm:ApprovalCardViewModel.SandboxBypassWarning}"
+                   FontWeight="Bold"
+                   TextWrapping="Wrap" />
+        <TextBlock x:Name="PayloadHeading" Text="{Binding PayloadHeading}" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock x:Name="DenyOnlyNotice"
+                   IsVisible="{Binding IsDenyOnly}"
+                   Text="{Binding DenyOnlyText}"
+                   FontStyle="Italic"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+        <Border IsVisible="{Binding HasPayload}" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}" Padding="8" CornerRadius="2">
+          <ScrollViewer x:Name="PayloadScroll" MaxHeight="360" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="PayloadLines" ItemsSource="{Binding PayloadLines}" AutomationProperties.Name="Payload">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.DataTemplates>
+                <DataTemplate x:DataType="vm:ApprovalPayloadChunk">
+                  <SelectableTextBlock Text="{Binding Text}" FontFamily="Menlo,Consolas,DejaVu Sans Mono,monospace" TextWrapping="Wrap" />
+                </DataTemplate>
+                <DataTemplate x:DataType="vm:ApprovalPayloadNote">
+                  <TextBlock Text="{Binding Text}" FontStyle="Italic" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,2" />
+                </DataTemplate>
+              </ItemsControl.DataTemplates>
+            </ItemsControl>
+          </ScrollViewer>
+        </Border>
+        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding CutMarkerText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+          <TextBlock x:Name="CutMarker" Text="{Binding CutMarkerText}" FontStyle="Italic" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <Button x:Name="ShowAllButton"
+                  Content="Show all"
+                  Command="{Binding ShowAllCommand}"
+                  AutomationProperties.Name="{Binding ShowAllName}" />
+        </StackPanel>
+        <StackPanel x:Name="BypassReason" IsVisible="{Binding HasSandboxBypass}" Spacing="2">
+          <TextBlock Text="Agent says, as the reason for writing outside the sandbox:" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <SelectableTextBlock IsVisible="{Binding SandboxBypassReason, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap">
+            <Run Text="{Binding SandboxBypassReason.Shown, FallbackValue={x:Null}}" /><Run Text=" " /><Run Text="{Binding SandboxBypassReason.CutMarker, FallbackValue={x:Null}}" FontStyle="Italic" FontWeight="SemiBold" />
+          </SelectableTextBlock>
+          <TextBlock IsVisible="{Binding HasNoSandboxBypassReason}" Text="The runtime gave no reason." FontStyle="Italic" TextWrapping="Wrap" />
+        </StackPanel>
+      </StackPanel>
+
       <TextBlock x:Name="Expiry"
                  Text="{Binding ExpiryText}"
                  IsVisible="{Binding ExpiryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                 TextWrapping="Wrap" />
+
+      <TextBlock x:Name="AllowBlocked"
+                 Text="{Binding AllowBlockedText}"
+                 IsVisible="{Binding AllowBlockedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                  TextWrapping="Wrap" />
 
       <StackPanel Orientation="Horizontal" Spacing="8">

@@ -321,6 +321,58 @@ public sealed partial class ApprovalJournalTests : IDisposable
         Assert.Equal(urls, lines[3]["URLs: ".Length..].Split(", ").Select(ApprovalTextTests.Decode));
     }
 
+    // #181, spec 2.9: the entry records the payload's source, whether it was sent and its length, the
+    // file-edit paths and the sandbox bypass line, never the payload text (file contents can hold secrets).
+    [Fact]
+    [Trait("Category", "181")]
+    public void TheJournaledEntryRecordsThePayloadSourceAndLengthButNeverItsText()
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var _ = writer;
+        var id = ApprovalId.New();
+        var write = Card(id, "/work/.env", ["/work/.env"]) with
+        {
+            Kind = PermissionKind.Write,
+            RuntimeKind = "write",
+            Payload = new ApprovalPayload { Source = ApprovalPayloadSource.Diff, Parts = [new ApprovalPayloadPart("+TOKEN=hunter2-SECRET\u0007")] },
+            FileEdits =
+            [
+                new ApprovalFileEdit(ApprovalFileEditKind.Move, "/work/a\u202E.txt", "/elsewhere/b.txt", "MOVED-SECRET"),
+                new ApprovalFileEdit(ApprovalFileEditKind.Deletion, "/work/gone.txt", null, null),
+            ],
+            SandboxBypassRequested = true,
+            SandboxBypassReason = "REASON-TEXT",
+        };
+
+        recorder.Apply(Requested(id, write, PermissionKind.Write));
+
+        var text = Approvals(_root.Journal.Read(session.Id)).Single().Text;
+        Assert.Contains("\nFile edit 1: move from /work/a\\u{202E}.txt\n  to /elsewhere/b.txt", text, StringComparison.Ordinal);
+        Assert.Contains("\nFile edit 2: deletion of /work/gone.txt", text, StringComparison.Ordinal);
+        Assert.Contains("\nPayload: diff, 22 characters (not recorded)", text, StringComparison.Ordinal);
+        Assert.Contains("\n" + ApprovalText.SandboxBypassWarning, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("REASON-TEXT", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u202E", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Category", "181")]
+    public void TheJournaledEntryRecordsThatThePayloadWasNotSent()
+    {
+        var (recorder, session, writer) = NewRecorder();
+        using var _ = writer;
+        var id = ApprovalId.New();
+        var mcp = Card(id, "files/put") with { Kind = PermissionKind.Mcp, RuntimeKind = "mcp", ServerDisplayName = "Friendly" };
+
+        recorder.Apply(Requested(id, mcp, PermissionKind.Mcp));
+
+        var text = Approvals(_root.Journal.Read(session.Id)).Single().Text;
+        Assert.Contains("\nPayload: not sent by the runtime, so only Deny was offered", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApprovalText.SandboxBypassWarning, text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnAlwaysDeniedRequestIsJournaledToo()
     {
