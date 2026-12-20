@@ -270,7 +270,7 @@ Answering approvals from a phone, cloud devices, and multi-user hosting are squa
 | .NET version | Avalonia 12 supports .NET 8 and later and recommends .NET 10 | [Certain] |
 | Desktop targets | Windows, macOS, Linux. A native Wayland backend arrived in 12.1 | [Certain] |
 | Tray icon | Built in. Supported on Windows, macOS and some Linux desktops. GNOME may need an extension | [Certain] |
-| OS notifications | Not in the core package. The docs cover in-app toasts only. The best-known third-party library lists Windows and Linux but not macOS. An `Avalonia.Labs.Notifications` package and a fork with an Apple package exist and are unevaluated | [Certain] |
+| OS notifications | Not in the core package. The docs cover in-app toasts only. The best-known third-party library lists Windows and Linux but not macOS. An `Avalonia.Labs.Notifications` package and a fork with an Apple package exist. Spike C and the #177 run showed that Labs alone does not authorize or deliver on macOS (see 2.12) | [Certain] |
 | Bindings | Compiled bindings are the default in 12 | [Certain] |
 | UI testing | The headless platform works with xUnit v3 and NUnit v4 | [Certain] |
 | Packaging | `dotnet publish` plus manual bundling is free. Avalonia's Parcel tool puts code signing, notarization and cross-platform packaging in its paid edition | [Certain] |
@@ -533,7 +533,7 @@ Shortening untrusted text for display, on the card, in the transcript or in a no
 |---|---|---|---|
 | Tier | 1 | 2 | 3 |
 | Tray icon | Built in, click opens the menu | Built in, right-click opens the menu | Works on some desktops only. The app must run without it |
-| OS notifications | `Avalonia.Labs.Notifications`, only from inside a `.app` bundle (see the notifications note below). Spike C (H6) saw a banner from a Labs-only send | `Avalonia.Labs.Notifications`, to be verified in WB-080 | `Avalonia.Labs.Notifications`, to be verified in WB-081 |
+| OS notifications | App-owned native `UNUserNotificationCenter` interop in `Workbench.App` (authorization, post, delegate and click handling), only from inside a `.app` bundle (see the notifications note below). Spike C (H6) delivered banners after a native authorization request. Labs alone does not request authorization: on a clean install it showed no prompt, no Settings entry and no banner (PR #177 run) | `Avalonia.Labs.Notifications`, to be verified in WB-080 | `Avalonia.Labs.Notifications`, to be verified in WB-081 |
 | Autostart | LaunchAgent plist | Task Scheduler or Startup entry | systemd user unit or XDG autostart file |
 | Starting `squad` | Direct | npm installs a `.cmd` shim. See SEC-05 | Direct |
 | Ending an agent | Process tree kill | Process tree kill | Process tree kill |
@@ -541,7 +541,7 @@ Shortening untrusted text for display, on the card, in the transcript or in a no
 | Trust | Developer ID and notarization | Code signing certificate | None required |
 | Settings and logs | Under the user's Application Support and Logs | Under `%APPDATA%` and `%LOCALAPPDATA%` | Under `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` with the usual fallbacks |
 
-Notifications on macOS: they require the app to run inside a `.app` bundle. A build started with `dotnet run` has no bundle, cannot show a notification, and must report `unsupported` rather than fail or stay silent. Labs shows a notification but reports neither the user's authorization status nor a denied request, so the product cannot tell "allowed" from "denied" through Labs. Settings and Doctor therefore show an unsupported notification state with its reason (no `.app` bundle, or the platform check failed), and otherwise show the authorization status as "unknown, notifications may be off in System Settings > Notifications" and never as "on" or "allowed". Developer ID signing is not needed to deliver a notification but is still needed to distribute the app (Trust row). The Windows and Linux cells are unverified (WB-080, WB-081).
+Notifications on macOS: they require the app to run inside a `.app` bundle. A build started with `dotnet run` has no bundle, cannot show a notification, and must report `unsupported` rather than fail or stay silent. On macOS the app owns the whole path through a small native interop in `Workbench.App`: it requests authorization itself before the first notification, posts through `UNUserNotificationCenter`, handles the delegate and banner clicks, and reads the real status with `getNotificationSettingsWithCompletionHandler`. Settings and Doctor show allowed, denied or not determined (denied explains how to enable it in System Settings > Notifications), or an unsupported state with its reason (no `.app` bundle, or the platform check failed). The status is shown as "unknown, notifications may be off in System Settings > Notifications" only if the status read itself fails, and never as "on" or "allowed" in that case. `Avalonia.Labs.Notifications` is not used on macOS because it does not request authorization (PR #177 run: status stayed not determined, no prompt, delivered count 0). Developer ID signing is not needed to deliver a notification but is still needed to distribute the app (Trust row). The Windows and Linux cells are unverified (WB-080, WB-081).
 
 Notes: the tray is the primary "needs you" signal on every system because notifications are the weakest row. squad-hub's `src/service-install.js` is a working reference for all three autostart mechanisms. [Certain] .NET's `Process.Kill(entireProcessTree: true)` covers process tree termination on all three systems. [Certain]
 
@@ -668,7 +668,7 @@ Rules:
 | Hosting | Microsoft.Extensions.Hosting, DependencyInjection, Logging, Options |
 | Tests | xUnit v3, Avalonia.Headless |
 | Agent runtime | `Squad.Agents.AI` 2.0.0 and `GitHub.Copilot.SDK` 1.0.29, pinned from the Spike A result (D4) |
-| OS notifications | `Avalonia.Labs.Notifications` 12.2.0, behind `INotificationService` (FR-12, WB-043). No other notification package |
+| OS notifications | Windows and Linux: `Avalonia.Labs.Notifications` 12.2.0 (unverified there, WB-080, WB-081). macOS: app-owned `UNUserNotificationCenter` interop in `Workbench.App`, with no additional package; `AllowUnsafeBlocks` is enabled for `Workbench.App` only. Both behind `INotificationService` (FR-12, WB-043). No other notification package |
 | Storage | JSON Lines and JSON files. No database |
 | Packages | Central package management, exact versions, lock files committed |
 
@@ -2170,16 +2170,21 @@ A notification is a bonus signal on top of the tray. This issue adds the abstrac
 **Tasks**
 
 - [ ] Implement `INotificationService` in Core with a null implementation that reports unsupported
-- [ ] Implement the macOS service with `Avalonia.Labs.Notifications` 12.2.0 (2.17), active only inside a `.app` bundle and reporting `unsupported` otherwise
+- [ ] Implement the macOS service with app-owned native `UNUserNotificationCenter` interop in `Workbench.App` (2.17): request authorization before the first notification, post, and handle the delegate and banner click. No new package; `AllowUnsafeBlocks` applies to `Workbench.App` only. Active only inside a `.app` bundle and reporting `unsupported` otherwise
+- [ ] Read the real authorization status with `getNotificationSettingsWithCompletionHandler` and expose it to Settings and Doctor
+- [ ] Bishop reviews the unsafe interop before merge (mandatory)
 - [ ] Notify when an approval arrives and when a session starts awaiting input, at most once per item
 - [ ] Respect the notifications setting
 - [ ] Never include the full command text in a notification
 
 **Acceptance criteria**
 
-- [ ] On macOS a pending approval produces one notification when the approach from Spike C is available
+- [ ] On a clean macOS install the first notification triggers the system permission prompt, the app appears in System Settings > Notifications, and an approval produces a banner
+- [ ] A manual clean-install macOS run by the Product Owner confirms the three points above and is recorded; this is a gate for closing the issue
+- [ ] On macOS a pending approval produces one notification once authorization is granted
 - [ ] When unsupported (including a macOS run outside a `.app` bundle) the app says so in Settings and Doctor, with the reason
-- [ ] When Labs cannot report the authorization status, Settings and Doctor show it as unknown and never as allowed
+- [ ] Settings and Doctor show the real status (allowed, denied, not determined); denied shows how to enable it; "unknown" appears only if the status read fails, and never as allowed
+- [ ] Bishop's review of the unsafe interop is recorded on the pull request
 - [ ] Turning the setting off stops notifications
 
 ### [WB-044] Record approval requests and decisions in the journal
