@@ -121,9 +121,9 @@ public sealed class SquadHealthEndToEndTests : IDisposable
 
         var runner = HealthRunner();
         var health = runner.RunAsync(project, Ct);
-        await WaitForFileAsync(healthPids);
-        await WaitForFileAsync(versionPids);
-        var pids = ProcessTestTree.ParsePids(Encoding.UTF8.GetBytes(File.ReadAllText(healthPids) + File.ReadAllText(versionPids)));
+        var healthLine = await WaitForLineAsync(healthPids);
+        var versionLine = await WaitForLineAsync(versionPids);
+        var pids = ProcessTestTree.ParsePids(Encoding.UTF8.GetBytes(healthLine + versionLine));
 
         try
         {
@@ -183,15 +183,41 @@ public sealed class SquadHealthEndToEndTests : IDisposable
     private static List<string> Calls(string project) =>
         [.. File.ReadAllLines(Path.Combine(project, ".fake-squad-calls.txt")).Order(StringComparer.Ordinal)];
 
-    private static async Task WaitForFileAsync(string path)
+    /// <summary>
+    /// Waits, bounded, until the fake has written a whole line to <paramref name="path"/>, and returns
+    /// the text. The fake writes it with File.WriteAllText, which holds the file open for writing with
+    /// FileShare.Read until it is done. File.ReadAllText asks for FileShare.Read only, which does not
+    /// allow that open write handle, so on Windows a read that lands in that window throws a sharing
+    /// violation (#237). Reading with FileShare.ReadWrite allows it; a read inside the window can see
+    /// a partial line, and the loop waits for the newline.
+    /// </summary>
+    private static async Task<string> WaitForLineAsync(string path)
     {
         var deadline = DateTime.UtcNow + ProcessTestTree.Bound;
-        while (!(File.Exists(path) && File.ReadAllText(path).EndsWith('\n')) && DateTime.UtcNow < deadline)
+        var text = string.Empty;
+        while (!text.EndsWith('\n') && DateTime.UtcNow < deadline)
         {
-            await Task.Delay(50, Ct);
+            if (File.Exists(path))
+            {
+                text = ReadSharedText(path);
+            }
+
+            if (!text.EndsWith('\n'))
+            {
+                await Task.Delay(50, Ct);
+            }
         }
 
-        Assert.True(File.Exists(path), $"{path} was not written.");
+        Assert.True(text.EndsWith('\n'), $"{path} did not hold a whole line within {ProcessTestTree.Bound}.");
+        return text;
+    }
+
+    /// <summary>Reads the file while another process may still hold it open for writing.</summary>
+    private static string ReadSharedText(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 
     private string Project(Dictionary<string, string[]> scenario)
