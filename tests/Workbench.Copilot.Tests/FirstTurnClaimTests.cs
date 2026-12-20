@@ -5,6 +5,7 @@ using GitHub.Copilot;
 using GitHub.Copilot.Rpc;
 using Workbench.Core.Approvals;
 using Workbench.Core.Journal;
+using Workbench.Core.Processes;
 using Workbench.Core.Runtime;
 using Workbench.Core.Runtime.Copilot;
 using Workbench.Core.Sessions;
@@ -1163,7 +1164,10 @@ public sealed class FirstTurnClaimTests
         {
             try
             {
-                _agent?.Kill(entireProcessTree: true);
+                if (_agent is not null)
+                {
+                    ProcessTree.Kill(_agent);
+                }
             }
             catch (InvalidOperationException)
             {

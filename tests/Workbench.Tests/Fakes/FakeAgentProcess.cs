@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Workbench.Core.Processes;
 
 namespace Workbench.Tests.Fakes;
 
@@ -12,7 +13,7 @@ namespace Workbench.Tests.Fakes;
 /// Test support, not the product's process tree termination: WB-026 owns stopping a session's
 /// real process tree, and WB-064 the reaping of orphaned agents. <see cref="KillTreeAsync"/> is the
 /// minimum the fake needs, using the .NET API spec 2.12 names
-/// (<c>Process.Kill(entireProcessTree: true)</c>).
+/// (<see cref="ProcessTree.Kill"/>).
 /// </para>
 /// <para>
 /// Only processes this class started are signalled: the agent through the <see cref="Process"/>
@@ -128,7 +129,7 @@ internal sealed class FakeAgentProcess : IAsyncDisposable
         }
         catch
         {
-            agent.Kill(entireProcessTree: true);
+            ProcessTree.Kill(agent);
             await agent.WaitForExitAsync(CancellationToken.None).WaitAsync(Bound, CancellationToken.None);
             agent.Dispose();
             child?.Dispose();
@@ -137,7 +138,7 @@ internal sealed class FakeAgentProcess : IAsyncDisposable
     }
 
     /// <summary>
-    /// Ends the agent and every process under it with <c>Process.Kill(entireProcessTree: true)</c>,
+    /// Ends the agent and every process under it with <see cref="ProcessTree.Kill"/>,
     /// and returns once both processes have ended and the output pipe is closed. Idempotent.
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -158,7 +159,7 @@ internal sealed class FakeAgentProcess : IAsyncDisposable
     /// </summary>
     public async Task KillAgentOnlyAsync()
     {
-        _agent.Kill(entireProcessTree: false);
+        _agent.Kill();
         await _agent.WaitForExitAsync(CancellationToken.None).WaitAsync(Bound, CancellationToken.None);
     }
 
@@ -198,7 +199,7 @@ internal sealed class FakeAgentProcess : IAsyncDisposable
 
         try
         {
-            _agent.Kill(entireProcessTree: true);
+            ProcessTree.Kill(_agent);
         }
         catch (InvalidOperationException) when (_agent.HasExited)
         {

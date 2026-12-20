@@ -18,7 +18,7 @@ namespace Workbench.Core.Processes;
 /// <para>
 /// Standard output and standard error are read at the same time, so a child that fills one pipe
 /// while the other is being read cannot deadlock, and one cap counts both. On timeout, on too much
-/// output and on cancellation the whole tree is ended with <c>Process.Kill(entireProcessTree: true)</c>
+/// output and on cancellation the whole tree is ended with <see cref="ProcessTree.Kill"/>
 /// and the child is waited for. Reading then stops after a short grace period even if a process
 /// that escaped the tree still holds a pipe open, so the call always returns.
 /// </para>
@@ -172,7 +172,7 @@ internal sealed class BoundedProcessRunner : IBoundedProcessRunner
     {
         try
         {
-            process.Kill(entireProcessTree: true);
+            ProcessTree.Kill(process);
         }
         catch (InvalidOperationException)
         {

@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using GitHub.Copilot;
 using GitHub.Copilot.Rpc;
 using Workbench.Core.Approvals;
+using Workbench.Core.Processes;
 using Workbench.Core.Runtime;
 using Workbench.Core.Runtime.Copilot;
 
@@ -238,7 +239,7 @@ public sealed class SideEffectTests : IAsyncLifetime
         }
         catch (OperationCanceledException)
         {
-            process.Kill(entireProcessTree: true);
+            ProcessTree.Kill(process);
             throw;
         }
 
