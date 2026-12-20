@@ -48,6 +48,24 @@ public sealed class CoreAppSurfaceTests
     public void ImplementationsStayInternal(Type type) =>
         Assert.False(type.IsVisible, $"{type.Name} is an implementation: keep it internal and register it in AddWorkbenchCore.");
 
+    /// <summary>
+    /// #250: <see cref="SquadRoot.ForLocalProject"/> was public only while the Squad tab had no
+    /// <see cref="ISquadRootResolver"/>. The App must get its root from the resolver, so building a
+    /// local root stays inside Core. Widening it again needs an amendment of decisions 1b and 1g.
+    /// </summary>
+    [Fact]
+    public void ForLocalProjectStaysInternal()
+    {
+        var method = typeof(SquadRoot).GetMethod(
+            nameof(SquadRoot.ForLocalProject),
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+            [typeof(ProjectInfo)]);
+
+        Assert.NotNull(method);
+        Assert.False(method.IsPublic, "SquadRoot.ForLocalProject must not be public: the App resolves its root through ISquadRootResolver (#250).");
+        Assert.True(method.IsAssembly, "SquadRoot.ForLocalProject must be internal (#250).");
+    }
+
     [Fact]
     public void StartSessionRequestCarriesAModel() =>
         Assert.True(typeof(StartSessionRequest).GetProperty(nameof(StartSessionRequest.Model))?.GetMethod?.IsPublic);
