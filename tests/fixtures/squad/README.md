@@ -4,6 +4,8 @@ Real files and command output captured from Squad CLI **2.0.0** (`squad --versio
 
 Captured on 2026-12-12 on macOS for issue WB-014 (#14).
 
+The fixture suite in `tests/Workbench.Tests/SquadFixtures/` (WB-060, #60) runs every file listed in `fixtures.json` through every Squad parser. To recapture the fixtures when Squad releases a new version, follow [REFRESHING.md](REFRESHING.md), which also records the Squad versions the suite covers.
+
 ## How they were made
 
 - Every project was a disposable repository created with `scripts/disposable-repo.sh create <variant>` outside this repository and removed afterwards with `scripts/disposable-repo.sh cleanup --all` (working agreement 10, spec 2.18).
