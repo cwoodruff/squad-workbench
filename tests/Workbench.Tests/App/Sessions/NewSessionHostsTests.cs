@@ -70,13 +70,24 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
     });
 
     /// <summary>
+    /// Starts the test's own probes for <see cref="ScheduledTaskTracker"/>, with the tracker open: a
+    /// synchronous <c>Task.Run</c>, whose task raises TaskScheduled, and one whose lambda awaits, whose
+    /// returned task (the proxy for the async lambda) raises TraceOperationBegin. <see cref="Settle"/>
+    /// checks that the tracker recorded each probe's own task id for its event.
+    /// </summary>
+    private static (Task Sync, Task Async) StartProbes() => (
+        Task.Run(() => { }, TestContext.Current.CancellationToken),
+        Task.Run(async () => await Task.Yield(), TestContext.Current.CancellationToken));
+
+    /// <summary>
     /// After the screen was closed with <paramref name="tracker"/> open: runs what the close posted to
     /// either UI queue while the close's marker still applies, then lets every task and async operation
     /// the close started end (on the task events, not a timer), then runs the UI queues once more. Checks
-    /// that the tracker saw <paramref name="probe"/>, the test's own <c>Task.Run</c>, so a tracker that
-    /// sees nothing fails the test instead of passing it.
+    /// that the tracker saw both of <paramref name="probes"/> (<see cref="StartProbes"/>): the scheduled
+    /// task and the begun async operation. So a tracker that stops seeing either event fails the test
+    /// instead of passing it (Kane R3 on #266).
     /// </summary>
-    private static void Settle(HeadlessUiTurns ui, TestAppHost app, ScheduledTaskTracker tracker, Task probe)
+    private static void Settle(HeadlessUiTurns ui, TestAppHost app, ScheduledTaskTracker tracker, (Task Sync, Task Async) probes)
     {
         var manual = (ManualUiDispatcher)app.Get<Workbench.App.Threading.IUiDispatcher>();
         ui.Drain();
@@ -86,8 +97,16 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
         ui.Drain();
         manual.Drain();
 
-        Assert.True(probe.IsCompleted);
+        Assert.True(probes.Sync.IsCompleted);
         Assert.True(tracker.Scheduled >= 1, "The task tracker did not see the probe's Task.Run.");
+        Assert.True(tracker.SawScheduled(probes.Sync), "The task tracker did not see the probe's Task.Run scheduled.");
+        Assert.True(tracker.OperationsBegun >= 1, "The task tracker did not see the async probe's operation begin.");
+        Assert.True(tracker.SawBegin(probes.Async), "The task tracker did not see the async probe's operation begin.");
+
+        // An operation's end event can come before its task is marked complete, so wake on the completion itself.
+        _ = probes.Async.ContinueWith(_ => ui.Wake(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        ui.RunUntil(() => probes.Async.IsCompleted);
+        Assert.True(probes.Async.IsCompletedSuccessfully);
     }
 
     // ---- AC 1 and AC 2, through the real detector and the real hosts reader ----
@@ -293,11 +312,11 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
         var readsBefore = clients.Calls.Count;
         using var tracker = ScheduledTaskTracker.Open();
 
-        // The instrument must see a Task.Run of the test's own, or a read through Task.Run could slip past it.
-        var probe = Task.Run(() => { }, TestContext.Current.CancellationToken);
+        // The instrument must see a Task.Run and an async operation of the test's own, or a read could slip past it.
+        var probes = StartProbes();
         clients.Close();
         vm.Dispose();
-        Settle(ui, app, tracker, probe);
+        Settle(ui, app, tracker, probes);
 
         Assert.Empty(clients.CallsAfterClose);
         Assert.Equal(readsBefore, clients.Calls.Count);
@@ -329,7 +348,7 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
         vm.Prompt = "go";
 
         using var tracker = ScheduledTaskTracker.Open();
-        var probe = Task.Run(() => { }, TestContext.Current.CancellationToken);
+        var probes = StartProbes();
         clients.Close();
         if (close == "start")
         {
@@ -343,7 +362,7 @@ public sealed class NewSessionHostsTests(HeadlessSetup headless) : IDisposable
             ui.RunUntil(() => !ReferenceEquals(main.Content, vm));
         }
 
-        Settle(ui, app, tracker, probe);
+        Settle(ui, app, tracker, probes);
         Assert.True(clients.Calls[0].Token.IsCancellationRequested, "The main window did not close the screen.");
         Assert.Empty(clients.CallsAfterClose);
         Assert.Single(clients.Calls);

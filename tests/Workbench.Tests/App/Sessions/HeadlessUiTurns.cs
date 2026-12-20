@@ -142,13 +142,28 @@ internal sealed class HeadlessUiTurns : SynchronizationContext, IDisposable
 /// Every task scheduled (TaskScheduled) and every asynchronous operation begun (TraceOperationBegin:
 /// async methods and lambdas, <c>Task.Delay</c>) by code carrying the marker is recorded, on any thread,
 /// so a <c>Task.Run</c> whose lambda awaits before it reads is followed too. <see cref="WaitForAll"/>
-/// waits until each recorded item has ended (TaskCompleted or TraceOperationEnd).
+/// waits until each recorded item has ended: a scheduled task on TaskCompleted, an operation on
+/// TraceOperationEnd.
 /// </summary>
 /// <remarks>
-/// It does not see <c>ThreadPool.QueueUserWorkItem</c>, raw timers or new threads, nor a continuation
-/// that the runtime schedules from a thread without the marker (for example <c>ContinueWith</c> on a
-/// <c>Task.Delay</c>). Each test that relies on it first checks that it saw a <c>Task.Run</c> of the
-/// test's own, so a runtime that stops raising these events fails the test instead of passing it.
+/// <para>
+/// A raw <c>System.Threading.Timer</c> callback is not caught: it fires at an arbitrary later time and
+/// raises none of these events, so only a timed wait could see it, and the tests use none. Thread-pool
+/// work (<c>ThreadPool.QueueUserWorkItem</c>), a new thread and a <c>ContinueWith</c> on a
+/// <c>Task.Delay</c> are caught (Kane's K1 to K3 on #266, 20 of 20 runs each). The <c>Task.Delay</c>
+/// is followed through its TraceOperationBegin. The first two raise no task events, so the tracker
+/// does not follow them: they are caught in practice because they run at once, before the probes and
+/// what the close started have ended.
+/// </para>
+/// <para>
+/// Each test that relies on it starts two probes of its own and checks both start events by task id:
+/// a synchronous <c>Task.Run</c> must be seen scheduled (<see cref="SawScheduled"/>), and one whose
+/// lambda awaits must be seen as an operation begun (<see cref="SawBegin"/>), with
+/// <see cref="Scheduled"/> and <see cref="OperationsBegun"/> at least 1 each. A scheduled task is
+/// closed only by TaskCompleted and a begun operation only by TraceOperationEnd, so losing either end
+/// leaves a probe pending and <see cref="WaitForAll"/> fails at the hang guard. So a runtime that stops
+/// raising any of the four events fails the test instead of passing it (Kane R3 on #266).
+/// </para>
 /// </remarks>
 internal sealed class ScheduledTaskTracker : EventListener
 {
@@ -164,7 +179,9 @@ internal sealed class ScheduledTaskTracker : EventListener
     private static readonly AsyncLocal<ScheduledTaskTracker?> Marker = new();
 
     private readonly Lock _gate = new();
-    private readonly HashSet<int> _pending = [];
+    private readonly HashSet<(int EventId, int TaskId)> _pending = [];
+    private readonly HashSet<int> _scheduled = [];
+    private readonly HashSet<int> _begun = [];
     private readonly TaskCompletionSource _allDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _open;
     private bool _closed;
@@ -175,6 +192,29 @@ internal sealed class ScheduledTaskTracker : EventListener
 
     /// <summary>How many tasks code carrying the marker scheduled while the tracker was open.</summary>
     public int Scheduled { get; private set; }
+
+    /// <summary>How many asynchronous operations code carrying the marker began while the tracker was open.</summary>
+    public int OperationsBegun { get; private set; }
+
+    /// <summary>Whether <paramref name="task"/> was recorded as scheduled (TaskScheduled) by code carrying the marker.</summary>
+    public bool SawScheduled(Task task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        lock (_gate)
+        {
+            return _scheduled.Contains(task.Id);
+        }
+    }
+
+    /// <summary>Whether <paramref name="task"/> was recorded as an operation begun (TraceOperationBegin) by code carrying the marker.</summary>
+    public bool SawBegin(Task task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        lock (_gate)
+        {
+            return _begun.Contains(task.Id);
+        }
+    }
 
     /// <summary>Starts following what the calling code starts, until <see cref="Close"/>.</summary>
     public static ScheduledTaskTracker Open()
@@ -248,16 +288,20 @@ internal sealed class ScheduledTaskTracker : EventListener
             switch (eventData.EventId)
             {
                 // Both are raised before the task can run or end (TaskScheduler.InternalQueueTask, task creation).
-                case TaskScheduledId or TraceOperationBeginId when _open && ReferenceEquals(Marker.Value, this):
-                    _pending.Add(taskId);
-                    if (eventData.EventId == TaskScheduledId)
-                    {
-                        Scheduled++;
-                    }
-
+                // Each kind is closed only by its own end event, so losing either end leaves the item
+                // pending and fails at the hang guard instead of passing (Kane R3 on #266).
+                case TaskScheduledId when _open && ReferenceEquals(Marker.Value, this):
+                    _pending.Add((TaskCompletedId, taskId));
+                    _scheduled.Add(taskId);
+                    Scheduled++;
+                    break;
+                case TraceOperationBeginId when _open && ReferenceEquals(Marker.Value, this):
+                    _pending.Add((TraceOperationEndId, taskId));
+                    _begun.Add(taskId);
+                    OperationsBegun++;
                     break;
                 case TaskCompletedId or TraceOperationEndId:
-                    if (_pending.Remove(taskId) && _closed && _pending.Count == 0)
+                    if (_pending.Remove((eventData.EventId, taskId)) && _closed && _pending.Count == 0)
                     {
                         _allDone.TrySetResult();
                     }
