@@ -502,7 +502,7 @@ public sealed class SquadDocumentProviderTests : IDisposable
             () => new SquadDocumentProvider(Roster(Member)).ReadAsync(_tree.Root, Request(SquadDocumentKind.Team), cancelled.Token));
     }
 
-    /// <summary>App-facing types are public, the provider is internal and comes from <c>AddWorkbenchCore</c>.</summary>
+    /// <summary>App-facing types are public, the providers are internal, and the backend-aware one (WB-054) comes from <c>AddWorkbenchCore</c>.</summary>
     [Fact]
     public void TheAppGetsThePublicContractFromAddWorkbenchCore()
     {
@@ -518,7 +518,8 @@ public sealed class SquadDocumentProviderTests : IDisposable
         services.AddWorkbenchCore();
         using var provider = services.BuildServiceProvider();
 
-        Assert.IsType<SquadDocumentProvider>(provider.GetRequiredService<ISquadDocumentProvider>());
+        Assert.False(typeof(BackendAwareDocumentProvider).IsPublic);
+        Assert.IsType<BackendAwareDocumentProvider>(provider.GetRequiredService<ISquadDocumentProvider>());
     }
 
     /// <summary>Decision 1d: every outcome names its status, including the two reserved for #54 and #55.</summary>
