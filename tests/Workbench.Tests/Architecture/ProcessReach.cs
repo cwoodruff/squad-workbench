@@ -29,6 +29,14 @@ namespace Workbench.Tests.Architecture;
 /// Core interfaces, and any Core code the walk did not visit that calls a reached member taking a
 /// delegate (a constructor, method or field) is a violation. Test seams that only tests call stay allowed.
 /// </para>
+/// <para>
+/// Limits (an accepted residual gap, PO decision on PR #244): the delegate scan checks declared types
+/// only, and implementations are followed only for interfaces and abstract classes. So the walk does
+/// not see a delegate wrapped in a non-delegate generic such as <c>Lazy&lt;T&gt;</c> (N1), a Core
+/// subclass of a reached non-sealed, non-abstract class (N2), a delegate passed as <c>object</c> (N3),
+/// a delegate resolved from an <c>IServiceProvider</c> (N5), reflection, or a type outside
+/// Workbench.Core given in through DI.
+/// </para>
 /// </remarks>
 internal static class ProcessReach
 {

@@ -107,20 +107,32 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
     }
 
     /// <summary>
-    /// AC 3: the optional <c>squad-state</c> git read is not implemented (risk 10), so it needs no
-    /// timeout or cap. No code the provider can reach in Workbench.Core can start a process other
-    /// than <c>squad health</c>: the walk follows every Core type the provider's IL and signatures
-    /// name, its compiler-generated closures and state machines, and every Core implementation of
-    /// a reached interface or abstract type (so an injected reader counts as reached). None may
-    /// reference <c>System.Diagnostics</c> or <c>Workbench.Core.Processes</c>. The health runner's
-    /// state-backend source is walked too; its one exempt edge is its call to
-    /// <see cref="Workbench.Core.Health.ISquadHealthRunner.RunAsync"/>, which runs <c>squad health --json</c> by design
-    /// (SEC-13). Code the walk cannot see is ruled out as well: the provider takes and holds only
-    /// Core interfaces, and no Core code outside the walk (the composition root included) may pass a
-    /// delegate into reached code.
+    /// A guard beside AC 3, not its proof. AC 3 is met because the optional <c>squad-state</c> git
+    /// read is not implemented (risk 10; PO decision: PR #244 narrows its process-walk test claim).
+    /// <para>
+    /// What this test proves: starting from the provider, the static walk reaches the Workbench.Core
+    /// types named in a reached type's IL or signatures (generic arguments and element types included,
+    /// closures and state machines walked with the type that wrote them), plus every Core type that
+    /// implements a reached interface or derives from a reached abstract class. None of those types
+    /// references <c>System.Diagnostics</c> or <c>Workbench.Core.Processes</c>, except one pinned
+    /// edge: <c>SquadHealthRunner.StateBackendSource</c> calling
+    /// <see cref="Workbench.Core.Health.ISquadHealthRunner.RunAsync"/> (<c>squad health --json</c>,
+    /// SEC-13), which the test asserts is the only exempted member. The provider's constructors take,
+    /// and its fields hold, only Core interfaces. No Core type outside the walk calls a reached
+    /// constructor, method or field whose declared parameter or field type contains a delegate type.
+    /// </para>
+    /// <para>
+    /// Accepted residual gap (what the walk does not see). Given to a reached type other than the
+    /// provider, whose inputs are not pinned: N1, a delegate wrapped in a non-delegate generic such
+    /// as <c>Lazy&lt;T&gt;</c>; N3, a delegate passed as <c>object</c> and cast back; N5, a delegate
+    /// resolved from an <c>IServiceProvider</c>. And N2, a Core subclass of a reached non-sealed,
+    /// non-abstract Core class, built outside the walk (only interfaces and abstract classes are
+    /// followed to their implementations). Reflection and types outside Workbench.Core given in
+    /// through DI are not seen either.
+    /// </para>
     /// </summary>
     [Fact]
-    public void TheGitReadIsNotImplementedSoNoCoreCodeTheProviderReachesStartsAProcessButHealth()
+    public void NoReachedCoreTypeReferencesAProcessApiExceptThePinnedHealthEdge()
     {
         var (reached, violations, exempted) = ProcessReach.From(typeof(BackendAwareDocumentProvider));
 
