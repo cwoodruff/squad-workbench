@@ -37,6 +37,9 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRo
     /// <summary>When set, the resolver throws this.</summary>
     public Exception? ResolveThrows { get; set; }
 
+    /// <summary>When set, the resolver answers with this, given the token it was called with (after recording the call).</summary>
+    public Func<ProjectInfo, CancellationToken, Task<SquadRootResolution>>? ResolveWith { get; set; }
+
     public SquadRoster Roster { get; set; } = new(RosterSource.TeamMd, [], []);
 
     public SquadConfig Config { get; set; } = Configs.Empty(ConfigStatus.Absent);
@@ -69,6 +72,11 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRo
     public Task<SquadRootResolution> ResolveAsync(ProjectInfo project, CancellationToken ct)
     {
         _calls.Enqueue("resolve");
+        if (ResolveWith is { } answer)
+        {
+            return answer(project, ct);
+        }
+
         if (ResolveThrows is { } exception)
         {
             return Task.FromException<SquadRootResolution>(exception);

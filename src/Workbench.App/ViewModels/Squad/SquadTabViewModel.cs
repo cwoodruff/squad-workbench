@@ -176,6 +176,13 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     /// <summary>The roster, config and health reads, for tests: it completes once every result has been posted.</summary>
     internal Task Loading => _load ?? Task.CompletedTask;
 
+    /// <summary>
+    /// The root the document reads wait on, for tests. Every branch of the load settles it before
+    /// the load completes, so a test can check it as soon as <see cref="Loading"/> has completed
+    /// instead of waiting on a document that would never be released.
+    /// </summary>
+    internal Task<SquadRootResolution?> RootForDocuments => _root.Task;
+
     private IEnumerable<SquadDocumentViewModel> TeamDocuments => [Team, Decisions, Routing, Config];
 
     /// <summary>The first call starts deciding whether the session's folder is a Squad project; later calls do nothing.</summary>

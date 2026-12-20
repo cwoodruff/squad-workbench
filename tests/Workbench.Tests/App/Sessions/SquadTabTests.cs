@@ -53,6 +53,22 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         return vm;
     }
 
+    /// <summary>
+    /// Asserts that the load has ended and has released the document reads, and returns what they
+    /// were given. Every branch of the load settles the root before the load completes, so this is
+    /// checked at once once <see cref="SquadTabViewModel.Loading"/> has completed, with no wait: a
+    /// branch that forgot to settle it fails here with an assertion instead of leaving a document
+    /// tab waiting until the hang guard.
+    /// </summary>
+    private static SquadRootResolution? LoadEndedAndDocumentsReleased(SquadTabViewModel vm)
+    {
+        Assert.True(vm.Loading.IsCompletedSuccessfully, "The load did not end in a terminal state.");
+        Assert.True(
+            vm.RootForDocuments.IsCompletedSuccessfully,
+            "The load ended without settling the root, so every document tab would wait for a root that never comes.");
+        return vm.RootForDocuments.Result;
+    }
+
     // ---- AC 1: hidden for a folder that is not a Squad project ----
 
     [Fact]
@@ -687,8 +703,9 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         var squad = new FakeSquad { MarkerDirectory = "relative/not/qualified" };
         using var vm = Ready(ui, squad);
 
-        // The load ends in a terminal state, so no document waits on a root that never comes.
-        Assert.True(vm.Loading.IsCompletedSuccessfully);
+        // The load ends in a terminal state and releases the documents with no root, so no document
+        // waits on a root that never comes.
+        Assert.Null(LoadEndedAndDocumentsReleased(vm));
         vm.Team.IsSelected = true;
         SquadTabs.Settle(ui, vm.Team.Load);
 
@@ -756,8 +773,13 @@ public sealed class SquadTabTests(HeadlessSetup headless)
     public void ALinkedTeamThatIsNotFollowedShowsTheExplanationAndReadsNothing()
     {
         var ui = new ManualUiDispatcher();
-        var squad = new FakeSquad { Resolution = _ => new SquadRootResolution.Linked(null, "Not followed.") };
+        var answer = new SquadRootResolution.Linked(null, "Not followed.");
+        var squad = new FakeSquad { Resolution = _ => answer };
         using var vm = Ready(ui, squad);
+
+        // Checked before a document is opened: the documents must be released with the linked
+        // answer, or each document tab would wait for a root that never comes.
+        Assert.Same(answer, LoadEndedAndDocumentsReleased(vm));
         foreach (var document in new[] { vm.Team, vm.Decisions, vm.Routing, vm.Config })
         {
             document.IsSelected = true;
@@ -789,13 +811,15 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         const string explanation = "Linked\u202E <b>x</b> [y](https://example.com)\nnext\u0007";
         var escaped = ApprovalText.MakeVisible(explanation);
         var ui = new ManualUiDispatcher();
-        var squad = new FakeSquad { Resolution = _ => new SquadRootResolution.Linked(null, explanation) };
+        var answer = new SquadRootResolution.Linked(null, explanation);
+        var squad = new FakeSquad { Resolution = _ => answer };
         using var vm = Ready(ui, squad, open: false);
         var window = Show(vm);
         try
         {
             vm.IsOpen = true;
             SquadTabs.Settle(ui, vm.Loading);
+            Assert.Same(answer, LoadEndedAndDocumentsReleased(vm));
             vm.Team.IsSelected = true;
             SquadTabs.Settle(ui, vm.Team.Load);
             Dispatcher.UIThread.RunJobs();
@@ -852,8 +876,9 @@ public sealed class SquadTabTests(HeadlessSetup headless)
 
         using var vm = Ready(ui, squad);
 
-        // Checked before a document is opened: a load that faulted would leave the document waiting.
-        Assert.True(vm.Loading.IsCompletedSuccessfully);
+        // Checked before a document is opened: a load that faulted, or that ended without releasing
+        // the documents, would leave the document waiting.
+        Assert.Null(LoadEndedAndDocumentsReleased(vm));
         vm.Team.IsSelected = true;
         SquadTabs.Settle(ui, vm.Team.Load);
 
@@ -878,6 +903,43 @@ public sealed class SquadTabTests(HeadlessSetup headless)
         ui.Drain();
 
         Assert.Equal(["detect"], squad.Calls);
+    }
+
+    /// <summary>
+    /// #250 specifies <c>ResolveAsync(project, ct)</c>: resolving can start <c>squad health</c>, so
+    /// closing the detail screen (which disposes the tab) while the root is being resolved must
+    /// cancel the resolve, and nothing is read after it.
+    /// </summary>
+    [Fact]
+    [Trait("Security", "SEC-08")]
+    public void DisposingTheTabCancelsAnInFlightResolve()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var token = CancellationToken.None;
+        var resolve = new TaskCompletionSource<SquadRootResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
+        squad.ResolveWith = (_, ct) =>
+        {
+            ct.Register(() => resolve.TrySetCanceled(ct));
+            token = ct;
+            started.SetResult();
+            return resolve.Task;
+        };
+        var vm = Ready(ui, squad, open: false);
+        vm.IsOpen = true;
+        SquadTabs.Settle(ui, started.Task);
+        Assert.True(token.CanBeCanceled, "The resolver was not given the load's token, so closing the tab cannot stop it.");
+        Assert.False(token.IsCancellationRequested);
+
+        vm.Dispose();
+
+        Assert.True(token.IsCancellationRequested, "Disposing the tab did not cancel the resolve.");
+        Assert.True(resolve.Task.IsCanceled);
+        SquadTabs.Settle(ui, vm.Loading);
+        Assert.True(vm.Loading.IsCompletedSuccessfully);
+        Assert.Equal(["detect", "resolve"], squad.Calls);
+        Assert.Empty(squad.Roots);
     }
 
     // ---- Composition ----
