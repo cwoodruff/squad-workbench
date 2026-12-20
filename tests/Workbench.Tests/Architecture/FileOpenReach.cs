@@ -31,6 +31,17 @@ namespace Workbench.Tests.Architecture;
 /// only Core interfaces, and any Core code the walk did not visit that calls a reached member taking
 /// a delegate (a constructor, method or field) is a violation. Test seams that only tests call stay
 /// allowed. This is the guard of #244's <c>ProcessReach</c>.</para>
+/// <para>Limits (an accepted residual gap, PO decision: PR #245 narrows its file-open scan claim).
+/// The scan proves only the above: the reached types, interface and abstract-class implementations,
+/// the start types' interface pin, the declared-delegate scan, and the pinned member edges. It does
+/// not prove that no other way to open a file exists. The delegate scan checks declared types only,
+/// and implementations are followed only for interfaces and abstract classes, so it does not see a
+/// delegate wrapped in a non-delegate generic such as <c>Lazy&lt;T&gt;</c> (N1), a Core subclass of a
+/// reached non-sealed, non-abstract class (N2), a delegate passed as <c>object</c> (N3), or a delegate
+/// resolved from an <c>IServiceProvider</c> (N5). A pin names a caller member and a target member,
+/// not the arguments or the order of checks, so a pinned caller misusing its own allowed call (P1) is
+/// left to the behavior tests of <see cref="ConfinedFile"/> and the readers. Reflection and types
+/// outside Workbench.Core given in through DI are not seen either.</para>
 /// </remarks>
 internal static class FileOpenReach
 {

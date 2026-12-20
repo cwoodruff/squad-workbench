@@ -103,19 +103,38 @@ public sealed class SquadRootResolverTests : IDisposable
     }
 
     /// <summary>
-    /// AC 1, whatever API is used (Kane K1): the runtime test above records only opens made through
-    /// <see cref="ConfinedFile"/>, so this proves there is no other way to open a file. Every
-    /// Workbench.Core type the resolver and the document decorator can reach (including every Core
-    /// implementation of a reached interface) is walked, and none may open a file except through
-    /// <see cref="ConfinedFile"/>: no <see cref="File"/> read, <see cref="FileStream"/>,
-    /// <c>RegularFile</c>, path-taking reader or platform call. <see cref="ConfinedFile"/>,
+    /// A guard beside AC 1, not its whole proof (Kane K1). The runtime test above records only opens
+    /// made through <see cref="ConfinedFile"/>; this static scan narrows the other ways in (PO
+    /// decision: PR #245 narrows its file-open scan claim).
+    /// <para>
+    /// What this test proves: starting from <see cref="SquadRootResolver"/> and
+    /// <see cref="LinkedTeamDocumentProvider"/>, the scan reaches the Workbench.Core types named in a
+    /// reached type's IL or signatures (generic arguments and element types included, closures and
+    /// state machines walked with the type that wrote them), plus every Core type that implements a
+    /// reached interface or derives from a reached abstract class. None of those types calls a
+    /// file-open API (a <see cref="File"/> read, <see cref="FileStream"/>, <c>RegularFile</c>, a
+    /// memory-mapped file, a <see cref="FileInfo"/> open, a path-taking reader or writer, or a
+    /// platform call), except the 14 member edges pinned in <c>FileOpenReach.Pinned</c>, and the test
+    /// asserts that exactly those were let through. <see cref="ConfinedFile"/>,
     /// <see cref="FileIdentity"/> and the health runner's team-root source are walked like any other
-    /// type; only the pinned member edges are let through, and exactly those are (Kane, #245 re-review
-    /// (b)). The start types take only Core interfaces, and no Core code outside the walk hands reached
-    /// code a delegate (Kane (a)).
+    /// type (Kane, #245 re-review (b)). Both start types take, and hold, only Core interfaces, and no
+    /// Core type outside the walk calls a reached constructor, method or field whose declared
+    /// parameter or field type contains a delegate type (Kane (a)).
+    /// </para>
+    /// <para>
+    /// Accepted residual gap (what the scan does not see). Given to a reached type other than the
+    /// start types, whose inputs are not pinned: N1, a delegate wrapped in a non-delegate generic such
+    /// as <c>Lazy&lt;T&gt;</c>; N3, a delegate passed as <c>object</c> and cast back; N5, a delegate
+    /// resolved from an <c>IServiceProvider</c>. N2, a Core subclass of a reached non-sealed,
+    /// non-abstract Core class, built outside the walk (only interfaces and abstract classes are
+    /// followed to their implementations). P1, a pinned caller member's own body misusing its allowed
+    /// call (a pin names the caller and target members, not the arguments or the order of checks);
+    /// the behavior tests on <see cref="ConfinedFile"/> and the readers cover that. Reflection and
+    /// types outside Workbench.Core given in through DI are not seen either.
+    /// </para>
     /// </summary>
     [Fact]
-    public void WithTheSettingOffNoTeamFileCanBeOpenedByAnyApiOutsideConfinedFile()
+    public void NoReachedCoreTypeOpensAFileExceptThroughThePinnedEdges()
     {
         var (reached, violations, exempted) = Architecture.FileOpenReach.From(typeof(SquadRootResolver), typeof(LinkedTeamDocumentProvider));
 
