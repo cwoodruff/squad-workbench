@@ -121,6 +121,10 @@
                              FontStyle="Italic"
                              Margin="4,0,0,0" />
                 </WrapPanel>
+                <TextBlock Text="{Binding MatchNote}"
+                           IsVisible="{Binding IsMatched}"
+                           FontStyle="Italic"
+                           TextWrapping="Wrap" />
                 <WrapPanel>
                   <TextBlock Text="Asked to: " FontStyle="Italic" />
                   <TextBlock Text="{Binding Task.Text}" TextWrapping="Wrap" />

@@ -52,6 +52,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         SyncApprovals();
         _transcript = feed.OpenTranscript(id);
         Strip = new MemberStripViewModel(_transcript.Entries, memberAttribution, ui);
+        squad.RosterChanged += OnRosterChanged;
         ((INotifyCollectionChanged)feed.Sessions).CollectionChanged += OnSessionsChanged;
         Refresh();
     }
@@ -116,6 +117,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     {
         ((INotifyCollectionChanged)_feed.Sessions).CollectionChanged -= OnSessionsChanged;
         ((INotifyCollectionChanged)_needsYou.Approvals).CollectionChanged -= OnApprovalsChanged;
+        Squad.RosterChanged -= OnRosterChanged;
         Strip.Dispose();
         _transcript.Dispose();
         Squad.Dispose();
@@ -160,6 +162,9 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
             StopError = "The session could not be stopped: " + exception.Message;
         }
     }
+
+    /// <summary>The roster the Squad tab read once it was opened; only passed on to the strip (WB-058).</summary>
+    private void OnRosterChanged(IReadOnlySet<string> ids) => Strip.UseRoster(ids);
 
     private void OnApprovalsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncApprovals();
 

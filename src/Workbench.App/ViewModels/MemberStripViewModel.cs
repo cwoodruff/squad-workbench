@@ -19,21 +19,38 @@ internal sealed record MemberStripItem
     internal const string NoNameText = "A member the agent did not name";
     internal const string NoTaskText = "The agent did not say what it was asked to do.";
 
-    public MemberStripItem(ActiveMember member)
+    /// <summary>The label before a reported name that matches a roster Id. Still "reported": a match proves the name is on the roster, not that this member ran.</summary>
+    internal const string MatchedLabel = "Reported by the agent: ";
+
+    /// <summary>App text shown with a matched name.</summary>
+    internal const string MatchedText = "This name matches a member of the team.";
+
+    public MemberStripItem(ActiveMember member, IReadOnlySet<string>? roster = null)
     {
         ArgumentNullException.ThrowIfNull(member);
         IsNamed = !string.IsNullOrWhiteSpace(member.MemberName);
-        NameLabel = IsNamed ? ApprovalText.ReportedNameLabel : null;
+        IsMatched = IsNamed && Matches(member.MemberName!, roster);
+        NameLabel = IsMatched ? MatchedLabel : IsNamed ? ApprovalText.ReportedNameLabel : null;
+        MatchNote = IsMatched ? MatchedText : null;
         Name = IsNamed ? SquadText.Show(member.MemberName!, SquadText.NameLimit) : new ShownText(NoNameText, null);
         Task = string.IsNullOrWhiteSpace(member.Task) ? new ShownText(NoTaskText, null) : SquadText.Show(member.Task, SquadText.DetailLimit);
         NameLine = (NameLabel ?? string.Empty) + Name.Text;
-        AccessibleName = (NameLabel ?? string.Empty) + Name.Spoken + ". Asked to: " + Task.Spoken;
+        AccessibleName = (NameLabel ?? string.Empty) + Name.Spoken + (IsMatched ? ". " + MatchedText : ".") + " Asked to: " + Task.Spoken;
     }
+
+    /// <summary>True when the reported name equals a roster Id, ignoring case and nothing else.</summary>
+    public bool IsMatched { get; }
+
+    /// <summary>App text saying the name matches a team member; null when it does not.</summary>
+    public string? MatchNote { get; }
 
     /// <summary>True when the runtime gave a name.</summary>
     public bool IsNamed { get; }
 
-    /// <summary>"Reported by the agent, not verified: " before a model-supplied name; null for an unnamed member.</summary>
+    /// <summary>
+    /// "Reported by the agent: " before a name that matches a roster Id, "Reported by the agent, not
+    /// verified: " before any other model-supplied name; null for an unnamed member.
+    /// </summary>
     public string? NameLabel { get; }
 
     /// <summary>The name, escaped and shortened, or app text when there is none.</summary>
@@ -56,6 +73,10 @@ internal sealed record MemberStripItem
     /// <c>ToString</c>, and a record's default would print the raw fields (#196).
     /// </summary>
     public override string ToString() => AccessibleName;
+
+    /// <summary>The raw reported name against the raw roster Ids, case-insensitively, before any escaping or shortening.</summary>
+    private static bool Matches(string name, IReadOnlySet<string>? roster) =>
+        roster is not null && roster.Any(id => string.Equals(id, name, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>
@@ -84,6 +105,7 @@ internal sealed partial class MemberStripViewModel : ObservableObject, IDisposab
     private readonly ActiveMembers _active = new();
     private long _applied = -1;
     private bool _ended;
+    private IReadOnlySet<string>? _roster;
 
     public MemberStripViewModel(ReadOnlyObservableCollection<TranscriptEntry> entries, MemberAttribution attribution, IUiDispatcher ui)
     {
@@ -115,6 +137,18 @@ internal sealed partial class MemberStripViewModel : ObservableObject, IDisposab
     /// <summary>True while attribution is available, the session has not ended, and someone is working.</summary>
     [ObservableProperty]
     public partial bool IsVisible { get; private set; }
+
+    /// <summary>
+    /// The roster Ids the Squad tab read once the user opened it (WB-058). Names that equal an Id,
+    /// ignoring case, are shown as matching a team member; every name stays labelled as reported.
+    /// </summary>
+    public void UseRoster(IReadOnlySet<string> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        UiThread.Assert(_ui);
+        _roster = ids;
+        Publish();
+    }
 
     /// <summary>Follows the session's status: once it has ended, nobody is working.</summary>
     public void Update(SessionStatus status)
@@ -185,7 +219,7 @@ internal sealed partial class MemberStripViewModel : ObservableObject, IDisposab
     private void Publish()
     {
         var working = _active.Working;
-        Members = [.. working.Take(MaxShown).Select(member => new MemberStripItem(member))];
+        Members = [.. working.Take(MaxShown).Select(member => new MemberStripItem(member, _roster))];
         var hidden = working.Count - Members.Count;
         MoreText = _active.Overflowed
             ? OverflowText
