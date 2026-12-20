@@ -38,8 +38,12 @@ public sealed record SquadRoot(string ProjectDirectory, string AcceptedRoot, str
     /// is both the project directory and the accepted root, and the squad directory is its
     /// <c>.squad/</c>. A <c>.squad</c> that is a link out of that folder is therefore refused.
     /// </summary>
+    /// <remarks>
+    /// Public so the Squad tab (WB-056) can build the root for a local project without
+    /// InternalsVisibleTo. The linked-team resolver (WB-055) will decide between this and a linked root.
+    /// </remarks>
     /// <exception cref="ArgumentException">The project is not a Squad project.</exception>
-    internal static SquadRoot ForLocalProject(ProjectInfo project)
+    public static SquadRoot ForLocalProject(ProjectInfo project)
     {
         ArgumentNullException.ThrowIfNull(project);
         if (project.SquadMarkerDirectory is not { } marker || !Path.IsPathFullyQualified(marker))

@@ -350,7 +350,7 @@ public sealed class InfoTabTests(HeadlessSetup headless)
         using var list = new NeedsYouList(manager, broker);
         using var needsYou = new Workbench.App.Approvals.NeedsYouFeed(list, broker, manager, navigator, rig.Ui);
         var info = rig.Create();
-        using var detail = new SessionDetailViewModel(id, feed, manager, navigator, rig.Ui, needsYou, info);
+        using var detail = new SessionDetailViewModel(id, feed, manager, navigator, rig.Ui, needsYou, info, SquadTabs.For(rig.Ui));
         for (var i = 0; i < 200; i++)
         {
             time.Advance(SessionFeed.DefaultInterval);

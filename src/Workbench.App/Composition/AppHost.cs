@@ -125,6 +125,8 @@ internal static class AppHost
         services.AddSingleton<IQuitFlow>(static p => p.GetRequiredService<QuitFlow>());
         services.AddSingleton<SessionFeed>();
         services.AddSingleton<SessionDetailViewModelFactory>();
+        // WB-056: the Squad tab reads through Core's Squad readers and health runner (AddWorkbenchCore).
+        services.AddSingleton<Workbench.App.ViewModels.Squad.SquadTabViewModelFactory>();
         services.AddSingleton<NewSessionViewModelFactory>();
         services.AddSingleton<IFolderPicker, AvaloniaFolderPicker>();
         // The project detector comes from AddWorkbenchCore (#163); recent folders live under Core's

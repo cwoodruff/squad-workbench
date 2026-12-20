@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sq="using:Workbench.App.ViewModels.Squad"
+             xmlns:conv="using:Workbench.App.Converters"
+             x:Class="Workbench.App.Views.SquadDocumentView"
+             x:DataType="sq:SquadDocumentViewModel">
+  <!--
+    One Squad document (WB-056, FR-14). Each line is a plain TextBlock holding text the view model has
+    already escaped (SEC-10): nothing is parsed as markdown, HTML or XAML. The list virtualizes, so a
+    document at the 256 KB cap stays responsive. The notice is app text, styled apart from the document.
+  -->
+  <Grid RowDefinitions="Auto,*" RowSpacing="4">
+    <TextBlock x:Name="DocumentNotice"
+               Text="{Binding Notice}"
+               IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+               FontStyle="Italic"
+               TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Polite" />
+    <ListBox x:Name="DocumentLines"
+             Grid.Row="1"
+             ItemsSource="{Binding Lines}"
+             IsVisible="{Binding HasLines}"
+             AutomationProperties.Name="{Binding Title}">
+      <ListBox.Styles>
+        <!-- A line's screen-reader name is its escaped text; the default would be the record's ToString. -->
+        <Style Selector="ListBoxItem">
+          <Setter Property="AutomationProperties.Name" Value="{Binding Text, x:DataType=sq:SquadDocumentLine}" />
+          <Setter Property="Padding" Value="4,0" />
+          <Setter Property="MinHeight" Value="0" />
+        </Style>
+      </ListBox.Styles>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="sq:SquadDocumentLine">
+          <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontFamily="{x:Static conv:SquadConverters.Monospace}" />
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </Grid>
+</UserControl>
