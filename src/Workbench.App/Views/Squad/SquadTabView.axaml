@@ -1,0 +1,183 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sq="using:Workbench.App.ViewModels.Squad"
+             xmlns:conv="using:Workbench.App.Converters"
+             xmlns:views="using:Workbench.App.Views"
+             x:Class="Workbench.App.Views.SquadTabView"
+             x:DataType="sq:SquadTabViewModel">
+  <!--
+    The Squad tab (WB-056, spec 2.11, FR-13 to FR-16). Every value from the repository has been cut and
+    escaped by the view model and is shown as plain text, never markup (SEC-10). A cut marker is app
+    text in its own italic TextBlock. Each document is read the first time its tab is opened.
+  -->
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="sq:ShownText">
+      <WrapPanel>
+        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding CutMarker}"
+                   IsVisible="{Binding CutMarker, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   FontStyle="Italic"
+                   Margin="6,0,0,0" />
+      </WrapPanel>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <Grid RowDefinitions="Auto,*" RowSpacing="8">
+    <TextBlock x:Name="SquadStatus"
+               Text="{Binding StatusText}"
+               IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+               TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Polite" />
+
+    <TabControl x:Name="SquadSections" Grid.Row="1">
+      <TabItem Header="Roster" x:Name="RosterSection">
+        <Grid RowDefinitions="Auto,Auto,*,2*" RowSpacing="6">
+          <TextBlock x:Name="RosterSource" Text="{Binding RosterSource}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <ItemsControl x:Name="RosterWarnings" Grid.Row="1" ItemsSource="{Binding RosterWarnings}" AutomationProperties.Name="Roster warnings">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Text="{Binding}" FontStyle="Italic" TextWrapping="Wrap" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ListBox x:Name="Members" Grid.Row="2" ItemsSource="{Binding Members}" AutomationProperties.Name="Team members">
+            <ListBox.Styles>
+              <!-- A member's screen-reader name: the escaped name and role, never the view model's ToString. -->
+              <Style Selector="ListBoxItem">
+                <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName, x:DataType=sq:SquadMemberViewModel}" />
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="sq:SquadMemberViewModel">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <StackPanel Spacing="2">
+                    <ContentControl x:Name="MemberName" Content="{Binding Name}" FontWeight="SemiBold" />
+                    <ContentControl x:Name="MemberRole" Content="{Binding Role}" IsVisible="{Binding Role, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding Authority, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <TextBlock Text="Authority:" Opacity="0.8" />
+                      <ContentControl Content="{Binding Authority}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding RoutingHints, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <TextBlock Text="Routes:" Opacity="0.8" />
+                      <ContentControl Content="{Binding RoutingHints}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding NoDocumentsReason}"
+                               IsVisible="{Binding NoDocumentsReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               FontStyle="Italic"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+                    <Button x:Name="OpenCharter" Content="Charter" Command="{Binding OpenCharterCommand}" AutomationProperties.Name="{Binding AccessibleName, StringFormat='Read the charter of {0}'}" />
+                    <Button x:Name="OpenHistory" Content="History" Command="{Binding OpenHistoryCommand}" AutomationProperties.Name="{Binding AccessibleName, StringFormat='Read the history of {0}'}" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Grid Grid.Row="3"
+                x:Name="MemberDocumentPanel"
+                RowDefinitions="Auto,*"
+                RowSpacing="4"
+                IsVisible="{Binding MemberDocument, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <TextBlock x:Name="MemberDocumentTitle"
+                       Text="{Binding MemberDocument.Title, FallbackValue=''}"
+                       FontWeight="SemiBold"
+                       TextWrapping="Wrap"
+                       AutomationProperties.HeadingLevel="2" />
+            <views:SquadDocumentView Grid.Row="1" x:Name="MemberDocumentView" DataContext="{Binding MemberDocument}" />
+          </Grid>
+        </Grid>
+      </TabItem>
+
+      <TabItem Header="Team" x:Name="TeamSection" IsSelected="{Binding Team.IsSelected, Mode=TwoWay}">
+        <views:SquadDocumentView x:Name="TeamDocument" DataContext="{Binding Team}" />
+      </TabItem>
+
+      <TabItem Header="Decisions" x:Name="DecisionsSection" IsSelected="{Binding Decisions.IsSelected, Mode=TwoWay}">
+        <views:SquadDocumentView x:Name="DecisionsDocument" DataContext="{Binding Decisions}" />
+      </TabItem>
+
+      <TabItem Header="Routing" x:Name="RoutingSection" IsSelected="{Binding Routing.IsSelected, Mode=TwoWay}">
+        <views:SquadDocumentView x:Name="RoutingDocument" DataContext="{Binding Routing}" />
+      </TabItem>
+
+      <TabItem Header="Models" x:Name="ModelsSection" IsSelected="{Binding Config.IsSelected, Mode=TwoWay}">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="6">
+          <ItemsControl x:Name="ModelSummary" ItemsSource="{Binding ModelSummary}" AutomationProperties.Name="Model summary">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="sq:SquadSummaryRow">
+                <Grid ColumnDefinitions="200,*" ColumnSpacing="12">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                  <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Name}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl x:Name="ModelOverrides" Grid.Row="1" ItemsSource="{Binding ModelOverrides}" AutomationProperties.Name="Per-member model overrides">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="sq:SquadSummaryRow">
+                <Grid ColumnDefinitions="200,*" ColumnSpacing="12">
+                  <TextBlock Text="{Binding Name, StringFormat='Override for {0}'}" TextWrapping="Wrap" />
+                  <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Name, StringFormat='Model for {0}'}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl x:Name="ConfigNotices" Grid.Row="2" ItemsSource="{Binding ConfigNotices}" AutomationProperties.Name="Configuration notices">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Text="{Binding}" FontStyle="Italic" TextWrapping="Wrap" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Grid.Row="3" Text="config.json" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+          <views:SquadDocumentView Grid.Row="4" x:Name="ConfigDocument" DataContext="{Binding Config}" />
+        </Grid>
+      </TabItem>
+
+      <TabItem Header="Health" x:Name="HealthSection">
+        <Grid RowDefinitions="Auto,*" RowSpacing="6">
+          <TextBlock x:Name="HealthSummary" Text="{Binding Health.Summary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <ListBox x:Name="HealthChecks" Grid.Row="1" ItemsSource="{Binding Health.Checks}" AutomationProperties.Name="Health checks">
+            <ListBox.Styles>
+              <!-- The status is spoken in words, never left to colour or the glyph alone. -->
+              <Style Selector="ListBoxItem">
+                <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName, x:DataType=sq:SquadHealthCheckRow}" />
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="sq:SquadHealthCheckRow">
+                <Grid ColumnDefinitions="28,110,*" ColumnSpacing="8">
+                  <TextBlock x:Name="StatusGlyph"
+                             Text="{Binding Look.Glyph}"
+                             Foreground="{Binding Look.Tone, Converter={x:Static conv:SquadConverters.ToneBrush}}"
+                             FontWeight="Bold"
+                             HorizontalAlignment="Center" />
+                  <TextBlock x:Name="StatusLabel"
+                             Grid.Column="1"
+                             Text="{Binding Look.Label}"
+                             Foreground="{Binding Look.Tone, Converter={x:Static conv:SquadConverters.ToneBrush}}"
+                             FontWeight="SemiBold" />
+                  <StackPanel Grid.Column="2" Spacing="2">
+                    <TextBlock x:Name="CheckName" Text="{Binding Name}" FontWeight="SemiBold" />
+                    <TextBlock x:Name="CheckMessage"
+                               Text="{Binding Message}"
+                               IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               TextWrapping="Wrap" />
+                    <ItemsControl ItemsSource="{Binding Diagnostics}" IsVisible="{Binding HasDiagnostics}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                          <TextBlock Text="{Binding}" Opacity="0.8" TextWrapping="Wrap" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </TabItem>
+    </TabControl>
+  </Grid>
+</UserControl>

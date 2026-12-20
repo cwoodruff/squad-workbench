@@ -6,6 +6,7 @@ using Workbench.App.Approvals;
 using Workbench.App.Services;
 using Workbench.App.Sessions;
 using Workbench.App.Threading;
+using Workbench.App.ViewModels.Squad;
 using Workbench.Core.Sessions;
 using Workbench.Core.SquadContext;
 
@@ -13,7 +14,7 @@ namespace Workbench.App.ViewModels;
 
 /// <summary>
 /// The session detail screen (spec 2.11, FR-04, FR-05, WB-033): the header, the live transcript,
-/// the Squad tab (empty for now), the Info tab (WB-059) and Stop with confirmation.
+/// the Squad tab (WB-056), the Info tab (WB-059) and Stop with confirmation.
 /// </summary>
 internal sealed partial class SessionDetailViewModel : ObservableObject, IDisposable
 {
@@ -26,7 +27,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     private readonly TranscriptFeed _transcript;
     private readonly CancellationTokenSource _cancellation = new();
 
-    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou, InfoTabViewModel info)
+    public SessionDetailViewModel(SessionId id, SessionFeed feed, ISessionManager manager, INavigator navigator, IUiDispatcher ui, NeedsYouFeed needsYou, InfoTabViewModel info, SquadTabViewModel squad)
     {
         ArgumentNullException.ThrowIfNull(feed);
         ArgumentNullException.ThrowIfNull(manager);
@@ -34,6 +35,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         ArgumentNullException.ThrowIfNull(ui);
         ArgumentNullException.ThrowIfNull(needsYou);
         ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(squad);
 
         Id = id;
         _feed = feed;
@@ -42,6 +44,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         _ui = ui;
         _needsYou = needsYou;
         Info = info;
+        Squad = squad;
         Approvals = new ReadOnlyObservableCollection<ApprovalCardViewModel>(_approvals);
         ((INotifyCollectionChanged)needsYou.Approvals).CollectionChanged += OnApprovalsChanged;
         SyncApprovals();
@@ -61,7 +64,8 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
     /// <summary>True while at least one approval is pending for this session.</summary>
     public bool HasApprovals => _approvals.Count > 0;
 
-    public string SquadTabText { get; } = "The Squad view, with the team and who is working, arrives in a later release.";
+    /// <summary>The Squad tab: the team next to the session (WB-056). Hidden unless the folder is in a Squad project.</summary>
+    public SquadTabViewModel Squad { get; }
 
     /// <summary>The Info tab: where the session runs and as what (WB-059).</summary>
     public InfoTabViewModel Info { get; }
@@ -104,6 +108,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         ((INotifyCollectionChanged)_feed.Sessions).CollectionChanged -= OnSessionsChanged;
         ((INotifyCollectionChanged)_needsYou.Approvals).CollectionChanged -= OnApprovalsChanged;
         _transcript.Dispose();
+        Squad.Dispose();
         _cancellation.Cancel();
         _cancellation.Dispose();
     }
@@ -196,6 +201,7 @@ internal sealed partial class SessionDetailViewModel : ObservableObject, IDispos
         }
 
         Info.Update(info);
+        Squad.Update(info);
         Heading = SessionText.Project(info.WorkingDirectory);
         Prompt = info.Prompt;
         StatusText = SessionText.Status(info.Status);
@@ -221,8 +227,9 @@ internal sealed class SessionDetailViewModelFactory(
     IGitContextReader git,
     SessionRuntimeDescription runtime,
     IFolderLauncher launcher,
-    ErrorSurface errors)
+    ErrorSurface errors,
+    SquadTabViewModelFactory squad)
 {
     public SessionDetailViewModel Create(SessionId id) =>
-        new(id, feed, manager, navigator, ui, needsYou, new InfoTabViewModel(git, runtime, launcher, errors, ui));
+        new(id, feed, manager, navigator, ui, needsYou, new InfoTabViewModel(git, runtime, launcher, errors, ui), squad.Create());
 }

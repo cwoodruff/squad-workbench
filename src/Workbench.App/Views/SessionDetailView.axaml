@@ -141,8 +141,12 @@
                   AutomationProperties.Name="Jump to latest entry" />
         </Grid>
       </TabItem>
-      <TabItem Header="Squad" x:Name="SquadTab">
-        <TextBlock Text="{Binding SquadTabText}" TextWrapping="Wrap" />
+      <!-- WB-056: offered only for a Squad project; nothing past detection is read until it is opened. -->
+      <TabItem Header="Squad"
+               x:Name="SquadTab"
+               IsVisible="{Binding Squad.IsSquadProject}"
+               IsSelected="{Binding Squad.IsOpen, Mode=TwoWay}">
+        <views:SquadTabView x:Name="SquadTabContent" DataContext="{Binding Squad}" />
       </TabItem>
       <TabItem Header="Info" x:Name="InfoTab">
         <views:InfoTabView x:Name="InfoTabContent" DataContext="{Binding Info}" />

@@ -1,0 +1,777 @@
+using Avalonia.Automation.Peers;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.LogicalTree;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
+using Workbench.App.Approvals;
+using Workbench.App.Converters;
+using Workbench.App.Services;
+using Workbench.App.Sessions;
+using Workbench.App.ViewModels;
+using Workbench.App.ViewModels.Squad;
+using Workbench.App.Views;
+using Workbench.Core.Approvals;
+using Workbench.Core.Health;
+using Workbench.Core.Sessions;
+using Workbench.Core.SquadContext;
+
+namespace Workbench.Tests.App.Sessions;
+
+/// <summary>
+/// WB-056 acceptance: the Squad tab is hidden for a folder that is not a Squad project, each health
+/// status has a distinct and accessible presentation, and document text containing markup is shown
+/// literally (SEC-10). Also the issue's tasks: the roster with roles and source, the document tabs and
+/// member documents, the model summary, health with the reason when unavailable, and nothing read
+/// until the tab is opened.
+/// </summary>
+[Trait("Category", "WB-056")]
+public sealed class SquadTabTests(HeadlessSetup headless)
+{
+    private const string Markup = "<b>bold</b> **strong** [link](https://example.com) <TextBlock Text=\"x\"/> &amp; <Run>run</Run> # Heading";
+
+    private static SessionInfo Info(string workingDirectory = "/work/project") =>
+        FakeSessionManager.Info(SessionId.New(), workingDirectory: workingDirectory);
+
+    private static SquadMember Member(string name, string? role = null, string? id = "member", string? authority = null, params string[] hints) =>
+        new(name, role, authority, hints, id);
+
+    /// <summary>A view model that has detected its project (and, with <paramref name="open"/>, been opened and loaded).</summary>
+    private static SquadTabViewModel Ready(ManualUiDispatcher ui, FakeSquad squad, bool open = true)
+    {
+        var vm = SquadTabs.For(ui, squad);
+        vm.Update(Info());
+        SquadTabs.Settle(ui, vm.Detection);
+        if (open)
+        {
+            vm.IsOpen = true;
+            SquadTabs.Settle(ui, vm.Loading);
+        }
+
+        return vm;
+    }
+
+    // ---- AC 1: hidden for a folder that is not a Squad project ----
+
+    [Fact]
+    public Task TheTabIsHiddenForAFolderThatIsNotASquadProject() => headless.RunAsync(() =>
+    {
+        foreach (var (kind, visible) in new[] { (ProjectKind.Plain, false), (ProjectKind.Squad, true) })
+        {
+            var ui = new ManualUiDispatcher();
+            var squad = new FakeSquad { Kind = kind };
+            using var rig = new DetailRig(ui, squad);
+            var detail = rig.Detail;
+            SquadTabs.Settle(ui, detail.Squad.Detection);
+            var window = new Window { Width = 900, Height = 700, Content = new SessionDetailView { DataContext = detail } };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                Assert.Equal(visible, Named<TabItem>(window, "SquadTab").IsVisible);
+                Assert.Equal(visible, detail.Squad.IsSquadProject);
+
+                // Only detection ran: the tab has not been opened.
+                Assert.Equal(["detect"], squad.Calls);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+    });
+
+    /// <summary>
+    /// Risk 13 (decision 1f as amended for #55): a document read or a root resolution can start
+    /// squad health, so neither may run on the session-start path. A session that starts, runs and
+    /// ends with its detail screen open reads nothing but detection until the user opens the tab.
+    /// </summary>
+    [Fact]
+    public void SessionStartAndTheDetailScreenReadNothingButDetection()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        using var rig = new DetailRig(ui, squad);
+        SquadTabs.Settle(ui, rig.Detail.Squad.Detection);
+        foreach (var status in new[] { SessionStatus.Starting, SessionStatus.Running, SessionStatus.Completed })
+        {
+            var info = FakeSessionManager.Info(rig.Id, workingDirectory: "/work/hosted") with { Status = status };
+            rig.Manager.Raise(SessionNotificationKind.Changed, info);
+            for (var i = 0; i < 20; i++)
+            {
+                rig.Time.Advance(SessionFeed.DefaultInterval);
+                ui.Drain();
+            }
+        }
+
+        Assert.True(rig.Detail.Squad.IsSquadProject);
+        Assert.Equal(["detect"], squad.Calls);
+        Assert.False(rig.Detail.Squad.Team.IsRequested);
+
+        rig.Detail.Squad.IsOpen = true;
+        SquadTabs.Settle(ui, rig.Detail.Squad.Loading);
+        Assert.Contains(squad.Calls, call => call.StartsWith("health:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AFolderThatCannotBeCheckedGetsNoSquadTab()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { DetectThrows = new InvalidOperationException("unexpected") };
+        using var vm = SquadTabs.For(ui, squad);
+
+        vm.Update(Info());
+        SquadTabs.Settle(ui, vm.Detection);
+        vm.IsOpen = true;
+        ui.Drain();
+
+        // The failure ends in a terminal state on the UI thread, not an exception left on the task.
+        Assert.True(vm.Detection.IsCompletedSuccessfully);
+        Assert.False(vm.IsSquadProject);
+        Assert.Equal(["detect"], squad.Calls);
+    }
+
+    [Fact]
+    public void DetectionRunsOnceForTheFirstUpdate()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        using var vm = SquadTabs.For(ui, squad);
+
+        vm.Update(Info());
+        vm.Update(Info());
+        SquadTabs.Settle(ui, vm.Detection);
+        vm.Update(Info());
+
+        Assert.Equal(["detect"], squad.Calls);
+    }
+
+    // ---- Task: load nothing until it is opened ----
+
+    [Fact]
+    public void NothingIsReadUntilTheTabIsOpenedAndEachDocumentWhenItsTabIsOpened()
+    {
+        var ui = new ManualUiDispatcher();
+        var marker = Directory.CreateTempSubdirectory("wb-056-").FullName;
+        try
+        {
+            var squad = new FakeSquad { MarkerDirectory = marker };
+            using var vm = Ready(ui, squad, open: false);
+
+            // Selecting a document tab before the Squad tab has been opened reads nothing.
+            vm.Team.IsSelected = true;
+            ui.Drain();
+            Assert.Equal(["detect"], squad.Calls);
+            Assert.Equal(SquadTabViewModel.NotOpenedText, vm.StatusText);
+            Assert.False(vm.Team.IsRequested);
+
+            vm.IsOpen = true;
+            SquadTabs.Settle(ui, vm.Loading);
+            SquadTabs.Settle(ui, vm.Team.Load);
+
+            // Opening reads the roster, the config and health (in the project directory), and the document tab already selected.
+            var real = RealPath.Resolve(marker);
+            Assert.Equal(
+                new[] { "config", "detect", "document:Team:", "health:" + real, "roster" },
+                squad.Calls.Order(StringComparer.Ordinal));
+            Assert.All(squad.Roots, root => Assert.Equal(real, root.AcceptedRoot));
+            Assert.False(vm.Decisions.IsRequested);
+            Assert.False(vm.Routing.IsRequested);
+            Assert.False(vm.Config.IsRequested);
+
+            vm.Decisions.IsSelected = true;
+            SquadTabs.Settle(ui, vm.Decisions.Load);
+            vm.Team.IsSelected = false;
+            vm.Team.IsSelected = true;
+            vm.IsOpen = false;
+            vm.IsOpen = true;
+            ui.Drain();
+
+            // Each document is read once; reopening reads nothing again.
+            Assert.Single(squad.Calls, call => call == "document:Team:");
+            Assert.Single(squad.Calls, call => call == "document:Decisions:");
+            Assert.Single(squad.Calls, call => call == "roster");
+            Assert.Single(squad.Calls, call => call.StartsWith("health:", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(marker, recursive: true);
+        }
+    }
+
+    [Fact]
+    public Task TheTabsDocumentsAreReadWhenTheirTabsAreSelectedInTheView() => headless.RunAsync(() =>
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        using var vm = Ready(ui, squad, open: false);
+        var window = Show(vm);
+        try
+        {
+            var sections = Named<TabControl>(window, "SquadSections");
+            sections.SelectedItem = Named<TabItem>(window, "RoutingSection");
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain("document:Routing:", squad.Calls);
+
+            vm.IsOpen = true;
+            SquadTabs.Settle(ui, vm.Loading);
+            SquadTabs.Settle(ui, vm.Routing.Load);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains("document:Routing:", squad.Calls);
+            Assert.DoesNotContain("document:Team:", squad.Calls);
+
+            sections.SelectedItem = Named<TabItem>(window, "ModelsSection");
+            Dispatcher.UIThread.RunJobs();
+            SquadTabs.Settle(ui, vm.Config.Load);
+            Assert.Contains("document:Config:", squad.Calls);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    // ---- Task: roster with roles and the roster source ----
+
+    [Fact]
+    public void TheRosterShowsRolesAndItsSource()
+    {
+        foreach (var source in new[] { RosterSource.CapabilitiesBlock, RosterSource.TeamMd, RosterSource.None })
+        {
+            var ui = new ManualUiDispatcher();
+            var squad = new FakeSquad
+            {
+                Roster = new(
+                    source,
+                    source == RosterSource.None ? [] : [Member("Ripley", "Lead / Architect", "ripley", "review, edit", "architecture", "triage"), Member("Fact Checker", null, "fact-checker")],
+                    [new SquadWarning(SquadWarningKind.InvalidName, "A member's folder name is not a valid name.")]),
+            };
+            using var vm = Ready(ui, squad);
+
+            Assert.Equal(SquadTabViewModel.SourceText(source), vm.RosterSource);
+            Assert.Equal(["A member's folder name is not a valid name."], vm.RosterWarnings);
+            if (source == RosterSource.None)
+            {
+                Assert.Empty(vm.Members);
+                continue;
+            }
+
+            Assert.Equal(["Ripley", "Fact Checker"], vm.Members.Select(member => member.Name.Text));
+            Assert.Equal("Lead / Architect", vm.Members[0].Role!.Text);
+            Assert.Equal("review, edit", vm.Members[0].Authority!.Text);
+            Assert.Equal("architecture, triage", vm.Members[0].RoutingHints!.Text);
+            Assert.Null(vm.Members[1].Role);
+            Assert.Equal("Ripley, Lead / Architect", vm.Members[0].AccessibleName);
+        }
+
+        Assert.Contains("Team Capabilities block", SquadTabViewModel.SourceText(RosterSource.CapabilitiesBlock), StringComparison.Ordinal);
+        Assert.Contains("team.md", SquadTabViewModel.SourceText(RosterSource.TeamMd), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    public Task RosterTextIsEscapedAndCappedWithTheCutMarkerApart() => headless.RunAsync(() =>
+    {
+        var longName = "Evil\u202Egnp.exe\nInjected: done " + new string('x', 400);
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { Roster = new(RosterSource.TeamMd, [Member(longName, "Role\u0007<b>x</b>", "evil")], []) };
+        using var vm = Ready(ui, squad);
+
+        var member = Assert.Single(vm.Members);
+        var expected = ApprovalText.Shorten(longName, SquadText.NameLimit);
+        Assert.Equal(expected.Shown, member.Name.Text);
+        Assert.Equal(ApprovalText.CutMarker(expected.Hidden), member.Name.CutMarker);
+        Assert.Contains("\\u{202E}", member.Name.Text, StringComparison.Ordinal);
+        Assert.Contains("\\n", member.Name.Text, StringComparison.Ordinal);
+        Assert.Equal("Role\\u{0007}<b>x</b>", member.Role!.Text);
+        Assert.Null(member.Role.CutMarker);
+
+        var window = Show(vm);
+        try
+        {
+            var texts = VisibleTexts(window);
+            Assert.DoesNotContain(texts, text => text.Contains('\u202E', StringComparison.Ordinal) || text.Contains('\n', StringComparison.Ordinal) || text.Contains('\u0007', StringComparison.Ordinal));
+
+            // The cut marker is its own, differently styled TextBlock, outside the escaped name.
+            var marker = window.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Text == member.Name.CutMarker);
+            Assert.Equal(Avalonia.Media.FontStyle.Italic, marker.FontStyle);
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), block => block.Text == member.Name.Text);
+
+            // The row's screen-reader name is the escaped name and role, never the view model's ToString.
+            var item = window.GetVisualDescendants().OfType<ListBoxItem>().Single(row => row.DataContext == member);
+            var spoken = ControlAutomationPeer.CreatePeerForElement(item).GetName();
+            Assert.Equal(member.AccessibleName, spoken);
+            Assert.DoesNotContain('\u202E', spoken);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    // ---- Task: open a member to read charter or history ----
+
+    [Fact]
+    public void OpeningAMemberReadsItsCharterOrHistoryByRosterId()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { Roster = new(RosterSource.TeamMd, [Member("Lambert", "UI Engineer", "lambert")], []) };
+        using var vm = Ready(ui, squad);
+        var member = Assert.Single(vm.Members);
+
+        member.OpenCharterCommand.Execute(null);
+        SquadTabs.Settle(ui, vm.MemberDocument!.Load);
+        Assert.Equal("Charter of Lambert", vm.MemberDocument.Title);
+        Assert.Equal(["Charter lambert"], vm.MemberDocument.Lines.Select(line => line.Text));
+
+        member.OpenHistoryCommand.Execute(null);
+        SquadTabs.Settle(ui, vm.MemberDocument!.Load);
+        Assert.Equal("History of Lambert", vm.MemberDocument.Title);
+        Assert.Equal(["History lambert"], vm.MemberDocument.Lines.Select(line => line.Text));
+
+        Assert.Contains("document:Charter:lambert", squad.Calls);
+        Assert.Contains("document:History:lambert", squad.Calls);
+    }
+
+    [Fact]
+    public void AMemberWithoutAValidIdOffersNoDocuments()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { Roster = new(RosterSource.TeamMd, [Member("../../.ssh", null, id: null)], []) };
+        using var vm = Ready(ui, squad);
+        var member = Assert.Single(vm.Members);
+
+        Assert.False(member.HasDocuments);
+        Assert.False(member.OpenCharterCommand.CanExecute(null));
+        Assert.False(member.OpenHistoryCommand.CanExecute(null));
+        Assert.Equal(SquadMemberViewModel.NoDocumentsText, member.NoDocumentsReason);
+        Assert.Null(vm.MemberDocument);
+        Assert.DoesNotContain(squad.Calls, call => call.StartsWith("document:", StringComparison.Ordinal));
+    }
+
+    // ---- Task: model summary ----
+
+    [Fact]
+    public void TheModelSummaryShowsTheDefaultModelProfileCostCeilingEconomyModeAndOverrides()
+    {
+        var ui = new ManualUiDispatcher();
+        var config = Configs.Empty(ConfigStatus.Read) with
+        {
+            DefaultModel = "claude-sonnet-4.5",
+            ModelProfile = ModelProfile.QualityFirst,
+            MaxCategory = CostCategory.Versatile,
+            EconomyMode = true,
+            AgentModelOverrides = new Dictionary<string, string> { ["parker"] = "gpt-5", ["bishop"] = "claude-opus-4.1" },
+            Warnings = [new SquadWarning(SquadWarningKind.InvalidName, "A host name in clients is not a valid name, so it was ignored.")],
+        };
+        var squad = new FakeSquad { Config = config };
+        using var vm = Ready(ui, squad);
+
+        Assert.Equal(
+            [
+                new SquadSummaryRow("Default model", "claude-sonnet-4.5"),
+                new SquadSummaryRow("Model profile", "quality-first"),
+                new SquadSummaryRow("Cost ceiling", "versatile"),
+                new SquadSummaryRow("Economy mode (legacy)", "On"),
+            ],
+            vm.ModelSummary);
+        Assert.Equal([new SquadSummaryRow("bishop", "claude-opus-4.1"), new SquadSummaryRow("parker", "gpt-5")], vm.ModelOverrides);
+        Assert.Equal(["A host name in clients is not a valid name, so it was ignored."], vm.ConfigNotices);
+    }
+
+    [Fact]
+    public void AnAbsentConfigSaysSoAndLeavesEveryValueNotSet()
+    {
+        var ui = new ManualUiDispatcher();
+        using var vm = Ready(ui, new FakeSquad { Config = Configs.Empty(ConfigStatus.Absent) });
+
+        Assert.All(vm.ModelSummary, row => Assert.Equal(SquadTabViewModel.NotSet, row.Value));
+        Assert.Empty(vm.ModelOverrides);
+        Assert.Equal(["There is no config.json, so Squad's defaults apply."], vm.ConfigNotices);
+    }
+
+    // ---- Task: health per check with all five statuses and the reason when unavailable; AC 2 ----
+
+    private static readonly HealthStatus[] AllStatuses = Enum.GetValues<HealthStatus>();
+
+    [Fact]
+    public Task EachHealthStatusHasADistinctAccessiblePresentation() => headless.RunAsync(() =>
+    {
+        // The five Squad 2.0 statuses plus Unknown, one check each.
+        Assert.Equal(6, AllStatuses.Length);
+        var checks = AllStatuses.Select((status, index) => new HealthCheck(HealthCheck.KnownIds[index % 5], status, $"message {index}", [])).ToList();
+        var ui = new ManualUiDispatcher();
+        using var vm = Ready(ui, new FakeSquad { Health = new(true, null, "2.0.0", false, checks, null) });
+
+        var looks = AllStatuses.Select(SquadHealthViewModel.Look).ToList();
+        Assert.Equal(looks.Count, looks.Select(look => look.Glyph).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(looks.Count, looks.Select(look => look.Label).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(looks.Count, looks.Select(look => look.Tone).Distinct().Count());
+        Assert.Equal(looks.Count, looks.Select(look => SquadConverters.Brush(look.Tone).ToString()).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(["Pass", "Information", "Warning", "Fail", "Skipped", "Unknown"], looks.Select(look => look.Label));
+
+        var window = Show(vm);
+        try
+        {
+            Named<TabControl>(window, "SquadSections").SelectedItem = Named<TabItem>(window, "HealthSection");
+            Dispatcher.UIThread.RunJobs();
+
+            var rows = window.GetVisualDescendants().OfType<ListBoxItem>().Where(item => item.DataContext is SquadHealthCheckRow).ToList();
+            Assert.Equal(6, rows.Count);
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = (SquadHealthCheckRow)rows[i].DataContext!;
+                var look = looks[i];
+                Assert.Equal(look, row.Look);
+
+                // Not colour alone: the glyph and the words are on screen, and the status is spoken in words.
+                var blocks = rows[i].GetVisualDescendants().OfType<TextBlock>().ToList();
+                Assert.Contains(blocks, block => block.Name == "StatusGlyph" && block.Text == look.Glyph);
+                Assert.Contains(blocks, block => block.Name == "StatusLabel" && block.Text == look.Label);
+                var spoken = ControlAutomationPeer.CreatePeerForElement(rows[i]).GetName();
+                Assert.Equal($"{row.Name}: {look.Label}. message {i}", spoken);
+            }
+
+            Assert.Equal(6, rows.Select(row => ControlAutomationPeer.CreatePeerForElement(row).GetName()).Distinct(StringComparer.Ordinal).Count());
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void AnUnknownCheckIdIsShownAsUnknownAndKnownIdsAsThemselves()
+    {
+        var checks = new List<HealthCheck>
+        {
+            new("team", HealthStatus.Pass, null, []),
+            new("future-check", HealthStatus.Warn, "w", []),
+            new(HealthCheck.UnknownId, HealthStatus.Unknown, null, []),
+        };
+        var ui = new ManualUiDispatcher();
+        using var vm = Ready(ui, new FakeSquad { Health = new(true, null, null, true, checks, null) });
+
+        Assert.Equal(["team", "unknown", "unknown"], vm.Health.Checks.Select(row => row.Name));
+        Assert.Equal("Overall: pass.", vm.Health.Summary);
+        Assert.Equal("team: Pass", vm.Health.Checks[0].AccessibleName);
+    }
+
+    [Fact]
+    public void UnavailableHealthShowsTheReason()
+    {
+        var ui = new ManualUiDispatcher();
+        using var vm = Ready(ui, new FakeSquad { Health = new(false, "The squad command was not found on PATH.", null, null, [], null) });
+
+        Assert.Equal(SquadHealthViewModel.UnavailablePrefix + "The squad command was not found on PATH.", vm.Health.Summary);
+        Assert.Empty(vm.Health.Checks);
+    }
+
+    [Fact]
+    public void HealthWithAVersionAndAFailingReportSaysSo()
+    {
+        var ui = new ManualUiDispatcher();
+        var checks = new List<HealthCheck> { new("routing", HealthStatus.Fail, "routing.md is missing", ["see docs"]) };
+        using var vm = Ready(ui, new FakeSquad { Health = new(true, null, "2.0.1", false, checks, null) });
+
+        Assert.Equal("Overall: fail. Squad 2.0.1.", vm.Health.Summary);
+        var row = Assert.Single(vm.Health.Checks);
+        Assert.True(row.HasDiagnostics);
+        Assert.Equal("routing: Fail. routing.md is missing", row.AccessibleName);
+    }
+
+    // ---- AC 3: document text containing markup is shown literally (SEC-10) ----
+
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    public Task DocumentTextContainingMarkupIsShownLiterally() => headless.RunAsync(() =>
+    {
+        // The real Core readers over a real Squad project, so the whole path from file to screen is covered.
+        var project = RealPath.Resolve(Directory.CreateTempSubdirectory("wb-056-markup-").FullName);
+        try
+        {
+            var squadDir = Directory.CreateDirectory(Path.Combine(project, ".squad")).FullName;
+            var team = "# Team\r\n\r\n" + Markup + "\n| Name | Role |\n|---|---|\n| <i>Kane</i> | Tests\u202E |\nlast line\\";
+            File.WriteAllText(Path.Combine(squadDir, "team.md"), team);
+
+            using var host = new TestAppHost();
+            var ui = new ManualUiDispatcher();
+            var squad = new FakeSquad { MarkerDirectory = project };
+            using var vm = new SquadTabViewModel(
+                squad,
+                host.Get<ISquadConfigReader>(),
+                host.Get<ISquadRosterReader>(),
+                host.Get<ISquadDocumentProvider>(),
+                squad,
+                ui);
+            vm.Update(Info(project));
+            SquadTabs.Settle(ui, vm.Detection);
+            vm.IsOpen = true;
+            vm.Team.IsSelected = true;
+            SquadTabs.Settle(ui, vm.Loading);
+            SquadTabs.Settle(ui, vm.Team.Load);
+
+            Assert.Equal(
+                ["# Team", string.Empty, Markup, "| Name | Role |", "|---|---|", "| <i>Kane</i> | Tests\\u{202E} |", "last line\\"],
+                vm.Team.Lines.Select(line => line.Text));
+            Assert.Null(vm.Team.Notice);
+
+            var window = Show(vm);
+            try
+            {
+                Named<TabControl>(window, "SquadSections").SelectedItem = Named<TabItem>(window, "TeamSection");
+                Dispatcher.UIThread.RunJobs();
+
+                var document = Named<SquadDocumentView>(window, "TeamDocument");
+                var blocks = document.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && !string.IsNullOrEmpty(block.Text)).ToList();
+
+                // The markup is on screen character for character, as plain text: no inline was built from it.
+                Assert.Contains(blocks, block => block.Text == Markup);
+                Assert.Contains(blocks, block => block.Text == "| <i>Kane</i> | Tests\\u{202E} |");
+                Assert.All(blocks, block => Assert.True(block.Inlines is null || block.Inlines.Count == 0 || block.Inlines.All(inline => inline is Run run && run.Text == block.Text)));
+                Assert.DoesNotContain(blocks, block => block.Text!.Contains('\u202E', StringComparison.Ordinal) || block.Text.Contains('\r', StringComparison.Ordinal));
+                Assert.DoesNotContain(blocks, block => block.FontWeight == Avalonia.Media.FontWeight.Bold);
+
+                var line = document.GetVisualDescendants().OfType<ListBoxItem>().Single(item => item.DataContext is SquadDocumentLine { Text: Markup });
+                Assert.Equal(Markup, ControlAutomationPeer.CreatePeerForElement(line).GetName());
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    });
+
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    public void DocumentLinesKeepLineBreaksAndEscapeEverythingElse()
+    {
+        Assert.Equal([string.Empty], SquadText.Lines(string.Empty).Select(line => line.Text));
+        Assert.Equal(["a", "b"], SquadText.Lines("a\r\nb\n").Select(line => line.Text));
+        Assert.Equal(["a\\rb", string.Empty, "c"], SquadText.Lines("a\rb\n\nc").Select(line => line.Text));
+        Assert.Equal(["tab\\there", "nul\\u{0000}", "bidi\\u{2067}x", "space\\u{00A0}x"], SquadText.Lines("tab\there\nnul\0\nbidi\u2067x\nspace\u00A0x").Select(line => line.Text));
+
+        // A trailing backslash is a literal backslash: the line break that follows is not shown as an escape.
+        Assert.Equal(["end\\", "next"], SquadText.Lines("end\\\nnext").Select(line => line.Text));
+        Assert.Equal(["\\\\n literal"], SquadText.Lines("\\n literal").Select(line => line.Text));
+
+        // A long line is cut into chunks on code-point boundaries before escaping; together they are the escaped line.
+        var emoji = "\U0001F600";
+        var longLine = new string('a', SquadText.ChunkLength - 1) + emoji + new string('\u0001', 10);
+        var chunks = SquadText.Lines(longLine).Select(line => line.Text).ToList();
+        Assert.Equal(2, chunks.Count);
+        Assert.Equal(new string('a', SquadText.ChunkLength - 1), chunks[0]);
+        Assert.Equal(ApprovalText.MakeVisible(longLine), string.Concat(chunks));
+    }
+
+    [Fact]
+    public Task ADocumentAtTheCapRendersWithoutBlockingTheUi() => headless.RunAsync(() =>
+    {
+        // The worst case for escaping: a document at the provider's cap made only of control characters, on one line.
+        var content = new string('\u0001', ISquadDocumentProvider.MaxBytes);
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { Documents = _ => new SquadDocumentResult.Found(content, Truncated: true) };
+        using var vm = Ready(ui, squad);
+        vm.Team.IsSelected = true;
+        SquadTabs.Settle(ui, vm.Team.Load);
+        Assert.Equal((ISquadDocumentProvider.MaxBytes + SquadText.ChunkLength - 1) / SquadText.ChunkLength, vm.Team.Lines.Count);
+
+        var started = DateTime.UtcNow;
+        var window = Show(vm);
+        try
+        {
+            Named<TabControl>(window, "SquadSections").SelectedItem = Named<TabItem>(window, "TeamSection");
+            Dispatcher.UIThread.RunJobs();
+            var realized = Named<SquadDocumentView>(window, "TeamDocument").GetVisualDescendants().OfType<ListBoxItem>().Count();
+            Assert.InRange(realized, 1, vm.Team.Lines.Count - 1);
+            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10), "showing a document at the cap took too long");
+            Assert.Equal("Only the first 256 KB of this document is shown.", vm.Team.Notice);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    // ---- Every document outcome, including #54 and #55's ----
+
+    [Fact]
+    public void EveryDocumentOutcomeHasItsOwnNotice()
+    {
+        var outcomes = new SquadDocumentResult[]
+        {
+            new SquadDocumentResult.Found("text", Truncated: false),
+            new SquadDocumentResult.Found(string.Empty, Truncated: false),
+            new SquadDocumentResult.Found("start", Truncated: true),
+            SquadDocumentResult.Absent.Instance,
+            new SquadDocumentResult.Refused(SquadDocumentRefusal.OutsideRoot, "The document is outside the squad directory, so it was not read."),
+            new SquadDocumentResult.StoredOnBackend("orphan", "Decisions live on the squad-state branch."),
+            new SquadDocumentResult.LinkedTeam("This team is linked from another folder. Turn on \"Follow external Squad state\" in Settings to read it."),
+        };
+        var ui = new ManualUiDispatcher();
+        var notices = new List<string?>();
+        var lines = new List<int>();
+        foreach (var outcome in outcomes)
+        {
+            var document = new SquadDocumentViewModel("doc", _ => Task.FromResult(outcome), ui, CancellationToken.None);
+            document.EnsureLoaded();
+            Assert.Equal(SquadDocumentViewModel.ReadingText, document.Notice);
+            SquadTabs.Settle(ui, document.Load);
+            notices.Add(document.Notice);
+            lines.Add(document.Lines.Count);
+        }
+
+        Assert.Equal(
+            [
+                null,
+                SquadDocumentViewModel.EmptyText,
+                "Only the first 256 KB of this document is shown.",
+                SquadDocumentViewModel.AbsentText,
+                SquadDocumentViewModel.RefusedPrefix + "The document is outside the squad directory, so it was not read.",
+                SquadDocumentViewModel.StoredOnBackendPrefix + "\u201Corphan\u201D, and the copy in the working tree may be stale. Decisions live on the squad-state branch.",
+                "This team is linked from another folder. Turn on \"Follow external Squad state\" in Settings to read it.",
+            ],
+            notices);
+        Assert.Equal([1, 0, 1, 0, 0, 0, 0], lines);
+    }
+
+    [Fact]
+    [Trait("Security", "SEC-10")]
+    public void BackendAndLinkedTeamTextIsEscaped()
+    {
+        Assert.Equal(
+            SquadDocumentViewModel.StoredOnBackendPrefix + "\u201Cx\\u{202E}y\u201D, and the copy in the working tree may be stale. a\\nb",
+            SquadDocumentViewModel.NoticeFor(new SquadDocumentResult.StoredOnBackend("x\u202Ey", "a\nb")));
+        Assert.Equal("line\\u{0007}", SquadDocumentViewModel.NoticeFor(new SquadDocumentResult.LinkedTeam("line\u0007")));
+        Assert.Equal(SquadDocumentViewModel.RefusedPrefix + "r\\u{200B}", SquadDocumentViewModel.NoticeFor(new SquadDocumentResult.Refused(SquadDocumentRefusal.Unreadable, "r\u200B")));
+    }
+
+    // ---- Failures end in a plain notice, never a stuck "reading" ----
+
+    [Fact]
+    public void ReadersThatThrowEndInPlainNoticesNotAStuckReadingState()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { ReadThrows = new InvalidOperationException("boom") };
+        using var vm = Ready(ui, squad);
+        vm.Team.IsSelected = true;
+        SquadTabs.Settle(ui, vm.Team.Load);
+
+        Assert.Equal(SquadTabViewModel.RosterFailedText, vm.RosterSource);
+        Assert.Equal([SquadTabViewModel.ConfigFailedText], vm.ConfigNotices);
+        Assert.Equal(SquadHealthViewModel.FailedText, vm.Health.Summary);
+        Assert.Equal(SquadDocumentViewModel.FailedText, vm.Team.Notice);
+        Assert.DoesNotContain("boom", vm.RosterSource + vm.Health.Summary + vm.Team.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnUnresolvableSquadDirectoryReadsNothing()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad { MarkerDirectory = "relative/not/qualified" };
+        using var vm = Ready(ui, squad);
+        vm.Team.IsSelected = true;
+        SquadTabs.Settle(ui, vm.Team.Load);
+
+        Assert.Equal(SquadTabViewModel.RootUnreadableText, vm.StatusText);
+        Assert.Equal(SquadHealthViewModel.FailedText, vm.Health.Summary);
+        Assert.Equal(SquadDocumentViewModel.FailedText, vm.Team.Notice);
+        Assert.Equal(["detect"], squad.Calls);
+    }
+
+    [Fact]
+    public void DisposingCancelsAndReadsNothingMore()
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        var vm = Ready(ui, squad, open: false);
+        vm.Dispose();
+
+        vm.IsOpen = true;
+        SquadTabs.Settle(ui, vm.Loading);
+        ui.Drain();
+
+        Assert.Equal(["detect"], squad.Calls);
+    }
+
+    // ---- Composition ----
+
+    [Fact]
+    public void TheAppHostBuildsTheSquadTabFromCoresReaders()
+    {
+        using var host = new TestAppHost();
+
+        Assert.NotNull(host.Get<SquadTabViewModelFactory>().Create());
+        Assert.Equal("SquadDocumentProvider", host.Get<ISquadDocumentProvider>().GetType().Name);
+        Assert.Equal("SquadHealthRunner", host.Get<ISquadHealthRunner>().GetType().Name);
+        Assert.NotNull(host.Host.Services.GetRequiredService<SessionDetailViewModelFactory>());
+    }
+
+    /// <summary>A session detail screen with a seeded session, for the tab-visibility test.</summary>
+    private sealed class DetailRig : IDisposable
+    {
+        private readonly SessionFeed _feed;
+        private readonly NeedsYouList _list;
+        private readonly NeedsYouFeed _needsYou;
+
+        public DetailRig(ManualUiDispatcher ui, FakeSquad squad)
+        {
+            var id = SessionId.New();
+            var manager = new FakeSessionManager();
+            manager.Seed(FakeSessionManager.Info(id, workingDirectory: "/work/hosted"));
+            var time = new Workbench.Tests.Fakes.ManualTimeProvider();
+            Manager = manager;
+            Time = time;
+            Id = id;
+            _feed = new SessionFeed(manager, ui, time);
+            var navigator = new Navigator();
+            var broker = new ApprovalBroker();
+            _list = new NeedsYouList(manager, broker);
+            _needsYou = new NeedsYouFeed(_list, broker, manager, navigator, ui);
+            Detail = new SessionDetailViewModel(id, _feed, manager, navigator, ui, _needsYou, InfoTabs.For(ui), SquadTabs.For(ui, squad));
+            for (var i = 0; i < 200 && !Detail.Squad.Detection.IsCompleted; i++)
+            {
+                time.Advance(SessionFeed.DefaultInterval);
+                ui.Drain();
+                Thread.Sleep(1);
+            }
+        }
+
+        public SessionDetailViewModel Detail { get; }
+
+        public FakeSessionManager Manager { get; }
+
+        public Workbench.Tests.Fakes.ManualTimeProvider Time { get; }
+
+        public SessionId Id { get; }
+
+        public void Dispose()
+        {
+            Detail.Dispose();
+            _needsYou.Dispose();
+            _list.Dispose();
+            _feed.Dispose();
+        }
+    }
+
+    private static Window Show(SquadTabViewModel vm)
+    {
+        var window = new Window { Width = 900, Height = 700, Content = new SquadTabView { DataContext = vm } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return window;
+    }
+
+    private static List<string> VisibleTexts(Window window) =>
+        [.. window.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && block.Text is not null).Select(block => block.Text!)];
+
+    private static T Named<T>(Window window, string name)
+        where T : Control =>
+        window.GetLogicalDescendants().OfType<T>().FirstOrDefault(control => control.Name == name)
+        ?? throw new InvalidOperationException($"No {typeof(T).Name} named {name}.");
+}

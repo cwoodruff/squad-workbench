@@ -225,7 +225,7 @@ public sealed partial class NeedsYouTests
     {
         using var rig = new Rig();
         var (id, resolution, card) = AskFor(rig, WriteRequest(Diff(new string('d', 2001))));
-        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou, Workbench.Tests.App.Sessions.InfoTabs.For(rig.Ui));
+        using var detail = new SessionDetailViewModel(id, rig.Feed, rig.Manager, rig.Navigator, rig.Ui, rig.NeedsYou, Workbench.Tests.App.Sessions.InfoTabs.For(rig.Ui), Workbench.Tests.App.Sessions.SquadTabs.For(rig.Ui));
         var window = new Window { Width = 700, Height = 900, Content = new SessionDetailView { DataContext = detail } };
         window.Show();
         Dispatcher.UIThread.RunJobs();
