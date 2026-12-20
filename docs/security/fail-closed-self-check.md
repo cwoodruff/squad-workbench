@@ -48,6 +48,21 @@ A test that waits for something must have a bounded wait (for example `WaitAsync
 
 Do not commit the removed guard. The evidence is the written record in the pull request.
 
+### Removing a guard so the result means something
+
+These come from the first pull requests that filled in the check (#215, #223, #234, #243, #244, #245, #247):
+
+- **One removal per clause.** A guard made of several conditions gets one row per condition, each removed on its own. #234 removed each clause of `IsPlainSegment` (`.` and `..`, the length cap, separators, control characters) and recorded which cases failed for each. A removal of the whole guard cannot show that every clause is tested.
+- **A filtered `catch` needs two removals.** For `catch (X) when (condition)`, make the filter never true (the `catch` is gone, so the failure escapes) and always true (the `catch` swallows what it must not, such as the caller's own cancellation). Each direction needs its own test. #244 and #245 recorded both for `catch (OperationCanceledException) when (!ct.IsCancellationRequested)`.
+- **Keep the mutated code compiling and reachable.** Deleting a branch can trip the analyzers (for example CS0162, unreachable code). Use a condition the compiler cannot fold, such as `&& name.Length < 0` or a `when` that is never true, and say in the row what you wrote.
+- **Check that the mutation changes behaviour.** Some edits are equivalent to the original. For example, `ip?.AddressFamily != V6` is still true when `ip` is null, so it lets the same inputs through. Read the mutated condition's truth table before you trust "no test failed".
+- **A mutation that survives is recorded, not dropped.** If no test fails with a guard removed, the row says so, and the pull request does one of these:
+  - deletes the guard, because it is redundant (#215 removed a `Directory.Exists` check that `RegularFile` already covers);
+  - names the other layer that covers it and shows that the test fails once both are removed (#223, the locator's `PATH` skip and `RealPath`);
+  - keeps it as defence in depth and says why it cannot fail on its own (#247, M12).
+- **A guard that only runs on one system** is proved where it runs. Either run the mutation in CI through a throwaway pull request that is closed unmerged and link it (#215 used #227 for its Windows-only rows), or mark the row "CI only" and say which CI test covers it.
+- **Scripts and workflows count too.** In a shell script the guard is the condition (for example `[ "$body" = "$2" ]`) and the test is a named control case. Give each control an outer time limit so that a missing guard ends as a failure, not a stalled job (#243's `run_server_control <limit> <tag> <fn>`).
+
 ## How to fill it in
 
 The template has a table. One row per new branch or guard:
@@ -57,6 +72,22 @@ The template has a table. One row per new branch or guard:
 | `TranscriptRecorder.CloseApprovals`, a broker result of Allowed whose outcome the adapter never reported | `ApprovalJournalTests.AnOutcomeTheAdapterNeverReportedIsTheBrokersDenialOrCancelled`, `ApprovalState.Allowed` case | journal entry is unconfirmed, never Cancelled or Denied | mapped Allowed back to Cancelled in `CloseApprovals`; the Allowed cases of this test and of `ARequestWhoseAnnouncementIsOvertakenByAStopIsJournaledWithItsOutcome` failed on the journaled outcome |
 
 This row is the #194 safety net as merged (see the 2026-12-18 decision on #180). The fail-first record is the one from the #194 re-review. If the pull request adds no such branch or guard, write `N/A: no new fail-closed branch or guard on a security path` and say in one sentence why the change is not a security path or adds no branch.
+
+Keep the heading `## Security-path self-check`, both checkboxes and the four columns, also when you write the body by hand (for example with `gh pr create --body`, which does not load the template). A section under another name, or a list of checks and results without a fail-first record for each new guard, does not meet item 2. The reviewer treats it as missing.
+
+More real tables to copy from: #234 (document provider, file access: one row per refusal and per clause), #244 (backend-aware reads: filtered catches in both directions) and #245 (linked teams: identity checks on home and volume roots).
+
+## First use
+
+#208's "Done when" names the first M3 security-path pull requests. Each one recorded a fail-first table:
+
+| Issue | Pull request | What it recorded |
+|---|---|---|
+| #49, locate and start the Squad CLI | #223 | 17 guards removed one at a time (environment reduction, tree kill, output cap, shim refusal, path checks), each with the tests that failed. Includes the two-layer note on the locator and a bounded failure (30 s `WaitAsync`, not a hang) for the reader grace. |
+| #51, read Squad configuration | #215 | 22 guards (confinement, SEC-11 names, hint bounds, I/O errors), the redundant guard it deleted, and Windows-only rows proved in CI through #227. |
+| #53, Squad documents with confinement | #234 | The four-column table from the template: 17 rows, one per refusal and per clause. |
+
+#215 and #223 were opened before the template section merged (#213), so their tables have two columns (guard removed, tests that failed). Each one's safe outcomes are in its acceptance criteria. Later pull requests use the four columns.
 
 ## What the reviewer does
 
