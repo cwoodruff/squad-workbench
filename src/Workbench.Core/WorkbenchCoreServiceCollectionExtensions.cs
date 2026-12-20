@@ -59,10 +59,16 @@ public static class WorkbenchCoreServiceCollectionExtensions
         services.TryAddSingleton<ISquadRosterReader, SquadRosterReader>();
 
         // Documents (WB-053) behind the state-backend check (WB-054): only the backend name leaves health.
-        services.TryAddSingleton<ISquadDocumentProvider>(provider => new BackendAwareDocumentProvider(
-            new SquadDocumentProvider(provider.GetRequiredService<ISquadRosterReader>()),
-            provider.GetRequiredService<ISquadConfigReader>(),
-            SquadHealthRunner.StateBackendSourceFor(provider.GetRequiredService<ISquadHealthRunner>())));
+        // The local provider's own checks run first, so #53's refusals hold whatever the backend.
+        services.TryAddSingleton<ISquadDocumentProvider>(provider =>
+        {
+            var local = new SquadDocumentProvider(provider.GetRequiredService<ISquadRosterReader>());
+            return new BackendAwareDocumentProvider(
+                local,
+                local,
+                provider.GetRequiredService<ISquadConfigReader>(),
+                SquadHealthRunner.StateBackendSourceFor(provider.GetRequiredService<ISquadHealthRunner>()));
+        });
         return services;
     }
 }

@@ -108,26 +108,35 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
 
     /// <summary>
     /// AC 3: the optional <c>squad-state</c> git read is not implemented (risk 10), so it needs no
-    /// timeout or cap: the provider starts no process at all. Nothing it or its nested types
-    /// reference is in <c>System.Diagnostics</c> or <c>Workbench.Core.Processes</c>.
+    /// timeout or cap. No code the provider can reach in Workbench.Core can start a process other
+    /// than <c>squad health</c>: the walk follows every Core type the provider's IL and signatures
+    /// name, its compiler-generated closures and state machines, and every Core implementation of
+    /// a reached interface or abstract type (so an injected reader counts as reached). None may
+    /// reference <c>System.Diagnostics</c> or <c>Workbench.Core.Processes</c>. The one exception,
+    /// by name, is the health runner's state-backend source: it is reached through
+    /// <see cref="ISquadStateBackendSource"/> and runs <c>squad health --json</c> by design (SEC-13),
+    /// so it is not walked.
     /// </summary>
     [Fact]
-    public void TheGitReadIsNotImplementedSoTheProviderStartsNoProcess()
+    public void TheGitReadIsNotImplementedSoNoCoreCodeTheProviderReachesStartsAProcessButHealth()
     {
-        var types = IlReferences.TypesOf(typeof(BackendAwareDocumentProvider).Assembly)
-            .Where(type => IlReferences.Owner(type) == typeof(BackendAwareDocumentProvider))
-            .ToList();
-        var targets = types
-            .SelectMany(IlReferences.Referenced)
-            .Select(reference => reference.Member as Type ?? reference.Member.DeclaringType)
-            .OfType<Type>()
-            .Select(type => type.Namespace ?? string.Empty)
-            .ToList();
+        var (reached, violations) = ProcessReach.From(typeof(BackendAwareDocumentProvider));
 
-        Assert.NotEmpty(types);
-        Assert.Contains(typeof(ISquadConfigReader).Namespace, targets);
-        Assert.DoesNotContain(targets, ns => ns.StartsWith("System.Diagnostics", StringComparison.Ordinal));
-        Assert.DoesNotContain(targets, ns => ns == typeof(ISquadCliRunner).Namespace);
+        // The walk is live: it crosses interfaces to their implementations and stops at health.
+        Assert.Contains(typeof(SquadDocumentProvider), reached);
+        Assert.Contains(typeof(SquadConfigReader), reached);
+        Assert.Contains(typeof(SquadRosterReader), reached);
+        Assert.Contains(ProcessReach.HealthSource, reached);
+        Assert.Empty(violations);
+    }
+
+    /// <summary>The walk itself: the health runner is not exempt when reached any other way than its state-backend source.</summary>
+    [Fact]
+    public void TheProcessWalkFlagsTheHealthRunnerItself()
+    {
+        var (_, violations) = ProcessReach.From(typeof(Workbench.Core.Health.SquadHealthRunner));
+
+        Assert.NotEmpty(violations);
     }
 
     /// <summary>
@@ -225,9 +234,10 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
     [MemberData(nameof(MutableKinds))]
     public async Task ABackendResultNeverReadsTheWorkingTreeFile(SquadDocumentKind kind)
     {
-        var local = new CountingProvider(new SquadDocumentProvider(new SquadRosterReader()));
+        var inner = new SquadDocumentProvider(new SquadRosterReader());
+        var local = new CountingProvider(inner);
 
-        var result = await new BackendAwareDocumentProvider(local, new SquadConfigReader(), Reports("orphan")).ReadAsync(_tree.Root, Request(kind), Ct);
+        var result = await new BackendAwareDocumentProvider(local, inner, new SquadConfigReader(), Reports("orphan")).ReadAsync(_tree.Root, Request(kind), Ct);
 
         AssertStoredOn("orphan", result);
         Assert.Equal(0, local.Calls);
@@ -254,9 +264,87 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
     [InlineData(SquadDocumentKind.History, "")]
     public async Task AMalformedRequestIsStillRefused(SquadDocumentKind kind, string? memberId)
     {
-        var result = await Create(Reports("orphan")).ReadAsync(_tree.Root, new SquadDocumentRequest(kind, memberId), Ct);
+        var source = Reports("orphan");
+
+        var result = await Create(source).ReadAsync(_tree.Root, new SquadDocumentRequest(kind, memberId), Ct);
 
         Assert.Equal(SquadDocumentRefusal.InvalidRequest, Assert.IsType<SquadDocumentResult.Refused>(result).Reason);
+        Assert.Equal(0, source.Calls);
+    }
+
+    /// <summary>
+    /// Bishop R1, risk 8: a traversal id under a backend that is not local is refused exactly as
+    /// the local provider refuses it (here, not on the roster), never labelled as stored on the
+    /// backend, and Squad is not asked for the backend.
+    /// </summary>
+    [Theory]
+    [InlineData("../../.ssh")]
+    [InlineData("a/b")]
+    [InlineData("..")]
+    public async Task ATraversalHistoryIdUnderABackendIsRefusedNotLabelled(string memberId)
+    {
+        var source = Reports("orphan");
+        var request = new SquadDocumentRequest(SquadDocumentKind.History, memberId);
+
+        var result = await Create(source).ReadAsync(_tree.Root, request, Ct);
+
+        await AssertRefusedAsTheLocalProviderRefuses(SquadDocumentRefusal.NotOnRoster, request, result, new SquadRosterReader());
+        Assert.Equal(0, source.Calls);
+    }
+
+    /// <summary>
+    /// Bishop R1, decision 1d as amended: an id the roster does not list exactly (including a
+    /// different case) is refused as not on the roster under every backend that is not local.
+    /// </summary>
+    [Theory]
+    [InlineData("orphan", "not-on-roster")]
+    [InlineData("two-layer", "not-on-roster")]
+    [InlineData("external-stub", "not-on-roster")]
+    [InlineData("git-notes", "not-on-roster")]
+    [InlineData("orphan", "Parker")]
+    public async Task AnOffRosterHistoryIdUnderABackendIsRefusedNotLabelled(string backend, string memberId)
+    {
+        var source = Reports(backend);
+        var request = new SquadDocumentRequest(SquadDocumentKind.History, memberId);
+
+        var result = await Create(source).ReadAsync(_tree.Root, request, Ct);
+
+        await AssertRefusedAsTheLocalProviderRefuses(SquadDocumentRefusal.NotOnRoster, request, result, new SquadRosterReader());
+        Assert.Equal(0, source.Calls);
+    }
+
+    /// <summary>
+    /// Risk 8, second line: a roster that bypassed SEC-11 and lists a traversal id still cannot get
+    /// it labelled under a backend; it is refused as outside the root, as the local provider does.
+    /// </summary>
+    [Fact]
+    public async Task ARosterTraversalIdUnderABackendIsRefusedAsOutsideTheRoot()
+    {
+        const string Traversal = "../../.ssh";
+        var roster = new FixedRosterReader(Traversal);
+        var source = Reports("orphan");
+        var local = new SquadDocumentProvider(roster);
+        var request = new SquadDocumentRequest(SquadDocumentKind.History, Traversal);
+
+        var result = await new BackendAwareDocumentProvider(local, local, new SquadConfigReader(), source).ReadAsync(_tree.Root, request, Ct);
+
+        await AssertRefusedAsTheLocalProviderRefuses(SquadDocumentRefusal.OutsideRoot, request, result, roster);
+        Assert.Equal(0, source.Calls);
+    }
+
+    /// <summary>Through the product (composition root, real health runner): a traversal history id under the orphan backend is refused and starts no <c>squad health</c> run.</summary>
+    [Fact]
+    public async Task ThroughTheProductATraversalHistoryIdIsRefusedAndStartsNoHealthRun()
+    {
+        UseConfigFixture("config/state-orphan.json");
+        var cli = new ScriptedCli(Exited(1, Fixture("health/state-orphan.json")));
+        using var provider = Product(cli);
+
+        var result = await provider.GetRequiredService<ISquadDocumentProvider>()
+            .ReadAsync(_tree.Root, new SquadDocumentRequest(SquadDocumentKind.History, "../../.ssh"), Ct);
+
+        Assert.Equal(SquadDocumentRefusal.NotOnRoster, Assert.IsType<SquadDocumentResult.Refused>(result).Reason);
+        Assert.Empty(cli.Calls);
     }
 
     /// <summary>The health runner shut down under the call (its own cancellation, not the caller's): Squad is unavailable, so the config decides.</summary>
@@ -297,7 +385,7 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
         var config = new FakeConfigReader();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => new BackendAwareDocumentProvider(new SquadDocumentProvider(new SquadRosterReader()), config, source)
+            () => new BackendAwareDocumentProvider(Local(), Local(), config, source)
                 .ReadAsync(_tree.Root, Request(SquadDocumentKind.Decisions), cancel.Token));
         Assert.Equal(0, config.Calls);
     }
@@ -322,8 +410,13 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
 
     private static FakeBackendSource Reports(string? backend) => new(_ => Task.FromResult(backend));
 
-    private static BackendAwareDocumentProvider Create(ISquadStateBackendSource source) =>
-        new(new SquadDocumentProvider(new SquadRosterReader()), new SquadConfigReader(), source);
+    private static SquadDocumentProvider Local() => new(new SquadRosterReader());
+
+    private static BackendAwareDocumentProvider Create(ISquadStateBackendSource source)
+    {
+        var local = Local();
+        return new(local, local, new SquadConfigReader(), source);
+    }
 
     private static ServiceProvider Product(ISquadCliRunner cli)
     {
@@ -342,6 +435,15 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
         Assert.DoesNotContain(Stale, stored.Explanation, StringComparison.Ordinal);
         Assert.DoesNotContain(Path.DirectorySeparatorChar.ToString(), stored.Explanation, StringComparison.Ordinal);
         return stored;
+    }
+
+    /// <summary>The result is the local provider's own refusal for the same request, with this reason.</summary>
+    private async Task AssertRefusedAsTheLocalProviderRefuses(
+        SquadDocumentRefusal reason, SquadDocumentRequest request, SquadDocumentResult result, ISquadRosterReader roster)
+    {
+        var expected = await new SquadDocumentProvider(roster).ReadAsync(_tree.Root, request, Ct);
+        Assert.Equal(reason, Assert.IsType<SquadDocumentResult.Refused>(expected).Reason);
+        Assert.Equal(expected, Assert.IsType<SquadDocumentResult.Refused>(result));
     }
 
     private void UseConfigFixture(string relative) =>
@@ -378,6 +480,13 @@ public sealed class BackendAwareDocumentProviderTests : IDisposable
             Interlocked.Increment(ref _calls);
             return Task.FromResult(SquadConfig.Empty(ConfigStatus.Read) with { StateBackend = StateBackendKind.Orphan });
         }
+    }
+
+    /// <summary>A roster reader that lists one member with the given id, as a roster that bypassed SEC-11 would.</summary>
+    private sealed class FixedRosterReader(string id) : ISquadRosterReader
+    {
+        public Task<SquadRoster> ReadAsync(SquadRoot root, CancellationToken ct) =>
+            Task.FromResult(new SquadRoster(RosterSource.TeamMd, [new SquadMember("Member", null, null, [], id)], []));
     }
 
     private sealed class CountingProvider(ISquadDocumentProvider inner) : ISquadDocumentProvider

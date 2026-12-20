@@ -8,9 +8,13 @@ namespace Workbench.Core.SquadContext;
 /// <remarks>
 /// <list type="number">
 /// <item><description>Only <see cref="SquadDocumentKind.Decisions"/> and
-/// <see cref="SquadDocumentKind.History"/> are mutable state (spec 2.14). Every other request,
-/// including a malformed decisions or history request, goes to the local provider unchanged, so
-/// it is read or refused there.</description></item>
+/// <see cref="SquadDocumentKind.History"/> are mutable state (spec 2.14). Every other request
+/// goes to the local provider unchanged, so it is read or refused there.</description></item>
+/// <item><description>A decisions or history request is first checked exactly as the local
+/// provider checks it (<see cref="ISquadDocumentRequestCheck"/>): an invalid request, a member not
+/// listed on the roster with exactly that id (decision 1d) and an id that is not a plain folder
+/// name (risk 8) are refused with the local provider's refusal, before the backend is asked and
+/// before any label.</description></item>
 /// <item><description>The backend is the one Squad reports in <c>squad health --json</c> metadata;
 /// when Squad is unavailable or reports none, it is <c>stateBackend</c> in <c>config.json</c>; when
 /// that key or file is absent, it is <c>local</c>, Squad's default (spec 2.14 "Ask Squad").</description></item>
@@ -26,15 +30,18 @@ namespace Workbench.Core.SquadContext;
 internal sealed class BackendAwareDocumentProvider : ISquadDocumentProvider
 {
     private readonly ISquadDocumentProvider _local;
+    private readonly ISquadDocumentRequestCheck _check;
     private readonly ISquadConfigReader _configReader;
     private readonly ISquadStateBackendSource _backendSource;
 
-    public BackendAwareDocumentProvider(ISquadDocumentProvider local, ISquadConfigReader configReader, ISquadStateBackendSource backendSource)
+    public BackendAwareDocumentProvider(ISquadDocumentProvider local, ISquadDocumentRequestCheck check, ISquadConfigReader configReader, ISquadStateBackendSource backendSource)
     {
         ArgumentNullException.ThrowIfNull(local);
+        ArgumentNullException.ThrowIfNull(check);
         ArgumentNullException.ThrowIfNull(configReader);
         ArgumentNullException.ThrowIfNull(backendSource);
         _local = local;
+        _check = check;
         _configReader = configReader;
         _backendSource = backendSource;
     }
@@ -46,9 +53,14 @@ internal sealed class BackendAwareDocumentProvider : ISquadDocumentProvider
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
 
-        if (!IsMutableState(request))
+        if (request.Kind is not (SquadDocumentKind.Decisions or SquadDocumentKind.History))
         {
             return await _local.ReadAsync(root, request, ct).ConfigureAwait(false);
+        }
+
+        if (await _check.CheckAsync(root, request, ct).ConfigureAwait(false) is { } refused)
+        {
+            return refused;
         }
 
         var backend = await BackendOfAsync(root, ct).ConfigureAwait(false);
@@ -59,11 +71,6 @@ internal sealed class BackendAwareDocumentProvider : ISquadDocumentProvider
 
         return StoredOn(backend);
     }
-
-    /// <summary>A well-formed request for decisions or for a member's history.</summary>
-    private static bool IsMutableState(SquadDocumentRequest request) =>
-        request is { Kind: SquadDocumentKind.Decisions, MemberId: null }
-            or { Kind: SquadDocumentKind.History, MemberId: { Length: > 0 } };
 
     /// <summary>The project's state backend, or null when it could not be determined.</summary>
     private async Task<StateBackendKind?> BackendOfAsync(SquadRoot root, CancellationToken ct)
