@@ -23,6 +23,8 @@ public sealed class CoreAppSurfaceTests
         typeof(SelectionSource),
         typeof(SelectionWarning),
         typeof(SelectionWarningKind),
+        typeof(ISquadClientsReader),
+        typeof(SquadClients),
         typeof(IUserDirectories),
         typeof(ISettingsStore),
         typeof(WorkbenchSettings),
@@ -34,6 +36,7 @@ public sealed class CoreAppSurfaceTests
     [
         typeof(ProjectDetector),
         typeof(ProjectFile),
+        typeof(SquadClientsReader),
         typeof(UserDirectories),
         typeof(SettingsStore),
     ];
@@ -78,6 +81,7 @@ public sealed class CoreAppSurfaceTests
         Assert.IsType<ProjectDetector>(host.Get<IProjectDetector>());
         Assert.Same(host.Root.Directories, host.Get<IUserDirectories>());
         Assert.IsType<SettingsStore>(host.Get<ISettingsStore>());
+        Assert.IsType<SquadClientsReader>(host.Get<ISquadClientsReader>());
         Assert.Same(host.Get<IProjectDetector>(), host.Get<IProjectDetector>());
         Assert.Equal(host.Get<ISettingsStore>().Current, host.Get<IOptionsMonitor<WorkbenchSettings>>().CurrentValue);
     }

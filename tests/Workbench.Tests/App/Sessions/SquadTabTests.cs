@@ -529,6 +529,7 @@ public sealed class SquadTabTests(HeadlessSetup headless)
                 squad,
                 squad,
                 host.Get<ISquadConfigReader>(),
+                host.Get<ISquadClientsReader>(),
                 host.Get<ISquadRosterReader>(),
                 host.Get<ISquadDocumentProvider>(),
                 squad,
@@ -1000,7 +1001,7 @@ public sealed class SquadTabTests(HeadlessSetup headless)
             // Built the way the app builds it: the real detail-screen factory, over the real Squad tab
             // factory, with the recording fake behind both. So whatever either factory runs while it
             // builds the screen is recorded, and a read there fails the "only detection" asserts.
-            var tabs = new SquadTabViewModelFactory(squad, squad, squad, squad, squad, squad, ui);
+            var tabs = new SquadTabViewModelFactory(squad, squad, squad, squad.Hosts, squad, squad, squad, ui);
             var factory = new SessionDetailViewModelFactory(
                 _feed, manager, navigator, ui, _needsYou, new FakeGitContextReader(), InfoTabs.Runtime, new RecordingFolderLauncher(), new ErrorSurface(), tabs);
             Detail = factory.Create(id);

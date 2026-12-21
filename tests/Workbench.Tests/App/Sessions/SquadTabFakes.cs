@@ -49,6 +49,12 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRo
 
     public HealthResult Health { get; set; } = new(true, null, "2.0.0", true, [], null);
 
+    /// <summary>
+    /// The hosts reader the tab is given (#57). A separate fake, so <see cref="Calls"/> still lists only
+    /// the team reads, the resolver and health: the hosts are the project's own, read on their own path.
+    /// </summary>
+    public FakeClients Hosts { get; } = new();
+
     /// <summary>Every call, in order: "detect", "resolve", "roster", "config", "health:&lt;dir&gt;", "document:&lt;kind&gt;:&lt;member&gt;".</summary>
     public IReadOnlyList<string> Calls => [.. _calls];
 
@@ -130,6 +136,57 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRo
     }
 }
 
+/// <summary>
+/// An <see cref="ISquadClientsReader"/> for Squad tab tests: it records each project it is asked
+/// about and the token it was given, and answers with <see cref="Answer"/>, throws <see cref="Throws"/>,
+/// or defers to <see cref="With"/>. After <see cref="Close"/>, a call is also recorded in
+/// <see cref="CallsAfterClose"/> and fails, so a test can show that disposing the tab starts no read.
+/// </summary>
+internal sealed class FakeClients : ISquadClientsReader
+{
+    private readonly ConcurrentQueue<ProjectInfo> _projects = new();
+    private readonly ConcurrentQueue<CancellationToken> _tokens = new();
+    private readonly ConcurrentQueue<ProjectInfo> _afterClose = new();
+    private volatile bool _closed;
+
+    public SquadClients Answer { get; set; } = new(ConfigStatus.Absent, null);
+
+    public Exception? Throws { get; set; }
+
+    /// <summary>When set, answers with this, given the token it was called with (after recording the call).</summary>
+    public Func<ProjectInfo, CancellationToken, Task<SquadClients>>? With { get; set; }
+
+    /// <summary>The projects asked about, in order.</summary>
+    public IReadOnlyList<ProjectInfo> Projects => [.. _projects];
+
+    /// <summary>The tokens the reads were given, in order.</summary>
+    public IReadOnlyList<CancellationToken> Tokens => [.. _tokens];
+
+    /// <summary>Calls made after <see cref="Close"/>: a read the disposed tab started.</summary>
+    public IReadOnlyList<ProjectInfo> CallsAfterClose => [.. _afterClose];
+
+    /// <summary>From now on every call is a failure, recorded in <see cref="CallsAfterClose"/>.</summary>
+    public void Close() => _closed = true;
+
+    public Task<SquadClients> ReadAsync(ProjectInfo project, CancellationToken ct)
+    {
+        _projects.Enqueue(project);
+        _tokens.Enqueue(ct);
+        if (_closed)
+        {
+            _afterClose.Enqueue(project);
+            return Task.FromException<SquadClients>(new InvalidOperationException("The tab read the hosts after it was disposed."));
+        }
+
+        if (With is { } answer)
+        {
+            return answer(project, ct);
+        }
+
+        return Throws is { } exception ? Task.FromException<SquadClients>(exception) : Task.FromResult(Answer);
+    }
+}
+
 /// <summary>Config values for Squad tab tests.</summary>
 internal static class Configs
 {
@@ -143,7 +200,7 @@ internal static class SquadTabs
     public static SquadTabViewModel For(IUiDispatcher ui, FakeSquad? squad = null)
     {
         squad ??= new FakeSquad();
-        return new SquadTabViewModel(squad, squad, squad, squad, squad, squad, ui);
+        return new SquadTabViewModel(squad, squad, squad, squad.Hosts, squad, squad, squad, ui);
     }
 
     /// <summary>
