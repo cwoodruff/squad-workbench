@@ -213,12 +213,14 @@ Write each body to a temporary file and use `gh issue create --title "<title>" -
 
 Check all of the following and include the results in your report:
 
-- The number of issues per milestone matches the table in section 3.3.
+- The issue of every Part 4 block is in that block's milestone, and the number of Part 4 blocks per milestone matches the table in section 3.3. Follow-up issues (below) are not counted.
 - Every issue has exactly one `type:` label, one `priority:` label, one `release:` label and one milestone.
 - No issue has a `go:` label.
 - Every issue with owner role `human` is assigned to the Product Owner and has the `human` label.
 - Every dependency in every footer points at an existing issue number.
 - The only files you committed are `docs/spec/backlog-map.md` and any team state files that Squad's own tooling wrote under `.squad/` while recording the working agreements. `git status` shows nothing else changed.
+
+**Follow-up issues (Product Owner decision, 2026-12-21, #251).** At bootstrap every issue comes from a Part 4 block. Later, review follow-ups, retro actions and other issues are filed into milestones without one. A follow-up issue is any issue that is not the issue of a Part 4 block. It counts as scope of its milestone even though Part 4 has no block for it: the milestone is not complete while it is open, unless the Product Owner moves it or closes it. It needs no Part 4 block, it is not counted in section 3.3, and its presence in a milestone is not drift. When this check is run after bootstrap (for example by `scripts/spec-check.sh`), the first item above compares only the Part 4 blocks with their issues and passes over follow-up issues.
 
 ## 1.10 Step 8: report and stop
 
@@ -444,6 +446,12 @@ Starting | Running | AwaitingApproval | AwaitingInput -> Failed
 
 Rules: a session in `AwaitingApproval` has at least one pending approval. Stopping a session cancels its pending approvals. `Completed`, `Stopped` and `Failed` are terminal.
 
+**Stop during start** (WB-026 ruling S3, WB-024 S5, ADR-0004, #187, #48). A stop while the session is `Starting`, before the runtime process is claimed, cancels the start. The adapter cancels the first send, rejects the permission requests it holds and disposes the agent. It then waits up to 10 s for the first turn to settle, and only then sweeps: every new process that runs the verified runtime path and has this process as its parent is killed with its tree and confirmed gone, within 5 s.
+
+- If the turn settled, the sweep succeeded and no process survived, the session ends `Starting -> Failed` with exit reason `StoppedBeforeStart`.
+- If the turn has not settled within 10 s, a sweep fails, or a process survives the kill, the stop cannot be confirmed. The session ends `Starting -> Failed` with exit reason `StartFailed`, and its message says that the stop cannot be confirmed and why. It never ends `Stopped`.
+- In that case a late clean-up keeps the adapter-wide start lock and keeps sweeping until the turn has settled and a sweep finds no process left. Until then **every new session start in the app is refused**, and the refusal names the reason: the earlier turn has not ended, the check for its processes failed, or which process survived. Separately, a start that cannot take the start lock within 5 s is refused and says so. This fails closed across sessions on purpose: while the clean-up runs, a new runtime child could not be told apart from the stopped start's. Quit during this window is tracked by #203.
+
 ### Approval
 
 Fields: id, session id, tool call id, tool kind, title, literal command or target, paths, URLs, payload, sandbox bypass request and reason, MCP server display name, requested time, decision, decided time.
@@ -456,6 +464,13 @@ Pending -> Denied
 Pending -> Expired     (only when the optional deny-after timeout is set; treated as Denied)
 Pending -> Cancelled   (session stopped or failed)
 ```
+
+**Journal outcomes** (WB-044, FR-23, #180, #48). Every request the broker registered for a session is journaled with an outcome before the session's journal is completed, however a decision or a stop raced the runtime's events:
+
+- When the session closes, the app disposes the runtime and waits up to 30 s for the session's event pump to apply what is left in the runtime's event stream. It then journals every approval that is still open. A request the adapter never announced is journaled from what was put to the broker.
+- An outcome the runtime never reported is journaled from the broker's result: Denied, Expired or Cancelled as that outcome, and no result yet as Cancelled.
+- An Allowed decision with no runtime report is journaled as **unconfirmed**: the user allowed it, and the runtime's outcome was not recorded. It is never journaled as Cancelled or Denied. "Unconfirmed" is journal text on an Allowed decision, not a new state; the state machine above is unchanged.
+- A request made after the session's journal has closed is refused before it reaches the broker, so no approval is ever pending without a journal to record it (SEC-01 fails closed).
 
 ### Transcript entry
 
@@ -517,6 +532,7 @@ The card title is text from the model or the MCP server. It is labelled "Agent s
 Approval payload rules. "Allow once" is enabled only when the whole action is on the card, so these extend the rule that the command is never truncated:
 
 - The payload of a `write` request is the runtime's diff when it is non-empty, otherwise the new file contents when sent, otherwise the file edits when sent (for each edit, the content to be written; a deletion says so). An empty diff counts as not sent: the runtime's schema requires the diff field on every `write` request, so a conforming request always carries one, possibly empty (5.2). The payload of an `mcp` request is its arguments as JSON text: the raw JSON as received, or a lossless serialization of it, never rebuilt through a dictionary (duplicate keys would collapse) or through floating-point numbers (large integers would change). The card shows one source and names it. The payload is shown in monospace, wrapped, and escaped under SEC-10.
+- **Line feeds in a diff** (Product Owner decision, 2026-12-21, #62). When the payload shown is the runtime's diff, each line feed (U+000A) is a real line break: the text is split at every line feed and each line is its own row, so n line feeds give n + 1 rows, the last of which can be empty. Empty rows are shown, never collapsed. The line feed itself is not shown as `\n`. Every other character keeps its SEC-10 escape: a carriage return stays `\r` (a CRLF diff shows `\r` at the end of each row), and U+2028, U+2029, U+0085, the vertical tab, the form feed and every other line or paragraph separator stay escaped. A line too long for its row wraps, and when a long line is split into chunks so that the card can render it (T-A8), a continuation is never shown as a new line. Lengths, the 2,000-character preview and its cut still count the raw text, with each line feed as one character. The rule applies on both card surfaces. New file contents, file edits and MCP arguments are not changed by it.
 - When a `write` request carries file edits, the card shows every path in them, whichever source is shown as the payload: for each edit, its before path and its after path. A move shows both, labelled as source and destination. An edit with no before side is labelled as a creation, and an edit with no after side as a deletion. These paths are part of the card's paths and follow the rules for paths, including the 2,000-character refusal.
 - A payload of at most 2,000 characters is shown whole. A longer payload shows its first 2,000 characters, a cut marker that says how many characters are not shown, and a "Show all" control. "Allow once" stays disabled until "Show all" has put the whole payload on the card, and its accessible name says why. "Deny" is always enabled. The gate is enforced in the allow command itself, keyed by the approval id, not only by the button's enabled state, so a recycled card or an automation peer cannot get around it. It applies on both card surfaces: Needs you and the inline cards in session detail.
 - Payload lengths count characters of the raw text before SEC-10 escaping, in UTF-16 code units, as the 2,000-character command refusal counts them.
@@ -628,7 +644,11 @@ Squad generates a Team Capabilities block in `.github/agents/squad.agent.md`, in
 
 ### Linked and external teams
 
-A project can point at a team elsewhere through `teamRoot` or keep state outside the repository. In Squad 2.0 a linked project has no local roster or charters. With the user's "follow external Squad state" setting off, the app shows the roster it can get from the capabilities block and explains that the team is linked. With the setting on, it reads from the resolved paths, still under SEC-07.
+A project can point at a team elsewhere through `teamRoot` or keep state outside the repository. In Squad 2.0 a linked project has no local roster or charters.
+
+- **Setting off (not followed).** With the user's "follow external Squad state" setting off, the app explains that the team is linked from a folder outside the project and names the setting that would show it. Nothing about the team is read: no roster (not even the project's own capabilities block, which in a linked project describes no members), no documents, no config notices, and `squad health` is not run. The roster, the config notices and the health line each say "Nothing is read", and each document tab shows the linked explanation (#250 ruling, WB-055, SEC-08).
+- **Setting on (followed).** The app reads the roster, the documents and the configuration from the resolved paths, still under SEC-07.
+- **Hosts.** The hosts line and the New session hosts warning (FR-18, WB-057) always read `clients` from the project's own `.squad/config.json`, never from the linked team's, whether the team is followed or not: `clients` says which hosts this project was set up for (#57 ruling). So a linked project that is not followed still shows its hosts.
 
 ## 2.15 Testing strategy
 
@@ -796,7 +816,7 @@ Eight milestones. Each ends with an exit review issue owned by the Product Owner
 | M7 Optional | backlog | 8 | 0 | 0 |
 | Total | | 113 | 10 | 7 |
 
-The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap: WB-012b and WB-024b in M1 (the Product Owner's rulings of 2026-12-13), WB-012c and WB-022b in M1 (the Product Owner's decisions of 2026-12-13), and WB-015b in M0, the checklist fix opened as #119 during M0. WB-017 is counted in M1, where the Product Owner moved it on 2026-12-13. The check in section 1.9 compares it with every issue in each milestone, whenever it was created, with no exclusions.
+The table counts the issue blocks in Part 4, so it includes issues added after the bootstrap: WB-012b and WB-024b in M1 (the Product Owner's rulings of 2026-12-13), WB-012c and WB-022b in M1 (the Product Owner's decisions of 2026-12-13), and WB-015b in M0, the checklist fix opened as #119 during M0. WB-017 is counted in M1, where the Product Owner moved it on 2026-12-13. The check in section 1.9 compares it with the Part 4 blocks and their issues, whenever they were created. Follow-up issues (section 1.9) are milestone scope but are not counted here.
 
 ## 3.4 Dependency rules
 
