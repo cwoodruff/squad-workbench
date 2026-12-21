@@ -131,4 +131,77 @@ public sealed class TranscriptMemberMarkingTests : IDisposable
         Assert.DoesNotContain(secret, entry.Dispatch!.MemberName, StringComparison.Ordinal);
         Assert.True(entry.Dispatch.Task!.Length <= options.MaxEntryCharacters + " [truncated]".Length);
     }
+
+    private const string Secret = "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    private SessionJournal Journal() => _root.Journal.Read(_session.Id);
+
+    [Fact]
+    public void ASecretInTheMembersNameIsNotInTheMarkOrTheJournal()
+    {
+        One(Started("a1", "ash " + Secret));
+
+        var fromDispatch = One(Bash("t1", new RuntimeMember("a1", null)));
+        var fromEvent = One(Bash("t2", new RuntimeMember("a2", "dallas " + Secret)));
+
+        Assert.StartsWith("ash ", fromDispatch.MemberName, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, fromDispatch.MemberName, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, fromEvent.MemberName, StringComparison.Ordinal);
+        var journaled = Journal().Entries.Where(entry => entry.ToolCallId is "t1" or "t2").ToList();
+        Assert.Equal(2, journaled.Count);
+        Assert.All(journaled, entry => Assert.DoesNotContain(Secret, entry.MemberName, StringComparison.Ordinal));
+        Assert.DoesNotContain(Secret, File.ReadAllText(_writer.Path), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheMembersNameIsBoundedLikeEntryText()
+    {
+        var limit = new TranscriptRecorderOptions().MaxEntryCharacters + " [truncated]".Length;
+        One(Started("a1", "ash" + new string('x', limit * 2)));
+
+        var entry = One(Bash("t1", new RuntimeMember("a1", null)));
+
+        Assert.StartsWith("ash", entry.MemberName, StringComparison.Ordinal);
+        Assert.True(entry.MemberName!.Length <= limit);
+        Assert.True(Assert.Single(Journal().Entries, journaled => journaled.ToolCallId == "t1").MemberName!.Length <= limit);
+    }
+
+    [Fact]
+    public async Task ANameLargerThanAJournalRecordDoesNotFailTheSession()
+    {
+        var name = new string('x', JournalFormat.MaxRecordBytes + 100_000);
+
+        await _recorder.PumpAsync(Events(Started("a1", name), Bash("t1", new RuntimeMember("a1", null))), TestContext.Current.CancellationToken);
+
+        Assert.Equal(SessionStatus.Running, _session.Status);
+        Assert.StartsWith("xxx", Assert.Single(Journal().Entries, entry => entry.ToolCallId == "t1").MemberName, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ANameThatStillOverflowsAJournalRecordIsCutThere()
+    {
+        // A cap above the record limit, so only the journal's own fallback stands between the name and a throw.
+        var id = SessionId.New();
+        using var writer = _root.Journal.Create(JournalTestRoot.Header(id));
+        var session = new Session(id, "/work/project", "Fix the build", new ManualTimeProvider());
+        session.TransitionTo(SessionStatus.Running);
+        var recorder = new TranscriptRecorder(session, writer, new TranscriptRecorderOptions { MaxEntryCharacters = 2 * JournalFormat.MaxRecordBytes });
+        recorder.Apply(Started("a1", "ash") with { Sequence = 1, Timestamp = JournalTestRoot.T0 });
+
+        var entry = Assert.Single(recorder.Apply(Bash("t1", new RuntimeMember("a1", new string('x', JournalFormat.MaxRecordBytes + 100_000))) with { Sequence = 2, Timestamp = JournalTestRoot.T0 }));
+
+        Assert.Equal(JournalFormat.MaxRecordBytes + 100_000, entry.MemberName!.Length);
+        var journaled = Assert.Single(_root.Journal.Read(id).Entries, e => e.ToolCallId == "t1");
+        Assert.EndsWith(" [truncated]", journaled.MemberName, StringComparison.Ordinal);
+        Assert.True(journaled.MemberName!.Length < JournalFormat.MaxRecordBytes / 2);
+    }
+
+    private async IAsyncEnumerable<RuntimeEvent> Events(params RuntimeEvent[] events)
+    {
+        foreach (var runtimeEvent in events)
+        {
+            await Task.Yield();
+            yield return runtimeEvent with { Sequence = ++_sequence, Timestamp = JournalTestRoot.T0.AddSeconds(_sequence) };
+        }
+    }
 }
