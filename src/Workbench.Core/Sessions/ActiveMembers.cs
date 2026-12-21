@@ -10,7 +10,9 @@ public sealed record ActiveMember(string ToolCallId, string? MemberName, string?
 /// <summary>
 /// Which team members are working, built from a session's transcript entries in sequence order
 /// (WB-058, FR-19). A dispatch entry that starts a member adds it; the entry that ends the same
-/// dispatch (same tool call id) removes it. Every other entry is ignored.
+/// dispatch (same tool call id) removes it, and so does the result of the tool call that made the
+/// dispatch (same tool call id), in case the dispatch's own end never arrives. Every other entry is
+/// ignored.
 /// </summary>
 /// <remarks>
 /// Fail closed: a dispatch entry without a tool call id cannot be paired with its end, so it is never
@@ -36,21 +38,27 @@ public sealed class ActiveMembers
     {
         ArgumentNullException.ThrowIfNull(entry);
 
-        if (entry is not { Kind: TranscriptEntryKind.MemberDispatch, Dispatch: { } dispatch, ToolCallId: { } toolCallId })
+        if (entry.ToolCallId is not { } toolCallId)
         {
             return false;
         }
 
         var index = _working.FindIndex(member => string.Equals(member.ToolCallId, toolCallId, StringComparison.Ordinal));
+        if (entry.Kind == TranscriptEntryKind.ToolResult)
+        {
+            // The dispatching call's own result (Spike B: the task call's tool.execution_complete)
+            // also ends the dispatch, so a lost dispatch end cannot leave the member working.
+            return index >= 0 && RemoveAt(index);
+        }
+
+        if (entry is not { Kind: TranscriptEntryKind.MemberDispatch, Dispatch: { } dispatch })
+        {
+            return false;
+        }
+
         if (dispatch.Phase != TranscriptDispatchPhase.Started)
         {
-            if (index < 0)
-            {
-                return false;
-            }
-
-            _working.RemoveAt(index);
-            return true;
+            return index >= 0 && RemoveAt(index);
         }
 
         var member = new ActiveMember(toolCallId, dispatch.MemberName, dispatch.Task, entry.Time);
@@ -68,6 +76,12 @@ public sealed class ActiveMembers
         }
 
         _working.Add(member);
+        return true;
+    }
+
+    private bool RemoveAt(int index)
+    {
+        _working.RemoveAt(index);
         return true;
     }
 

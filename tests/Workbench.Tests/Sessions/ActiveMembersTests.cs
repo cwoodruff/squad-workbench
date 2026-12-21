@@ -27,6 +27,32 @@ public sealed class ActiveMembersTests
         Assert.Empty(active.Working);
     }
 
+    private static TranscriptEntry Result(long sequence, string? toolCallId, string? memberName = null) =>
+        new(sequence, T0.AddSeconds(sequence), TranscriptEntryKind.ToolResult, "Succeeded", memberName, toolCallId);
+
+    [Fact]
+    public void TheResultOfTheCallThatMadeTheDispatchEndsTheMember()
+    {
+        var active = new ActiveMembers();
+        active.Apply(Dispatch(0, "d1", TranscriptDispatchPhase.Started));
+
+        Assert.True(active.Apply(Result(1, "d1")));
+        Assert.Empty(active.Working);
+        Assert.False(active.Apply(Dispatch(2, "d1", TranscriptDispatchPhase.Finished)));
+    }
+
+    [Fact]
+    public void AToolResultOnlyEndsItsOwnDispatch()
+    {
+        var active = new ActiveMembers();
+        active.Apply(Dispatch(0, "d1", TranscriptDispatchPhase.Started));
+
+        Assert.False(active.Apply(Result(1, "t9", "ash")));
+        Assert.False(active.Apply(Result(2, null)));
+        Assert.False(active.Apply(new TranscriptEntry(3, T0, TranscriptEntryKind.ToolCall, "task", toolCallId: "d1")));
+        Assert.Equal("d1", Assert.Single(active.Working).ToolCallId);
+    }
+
     [Fact]
     public void AFailedEndRemovesTheMemberToo()
     {

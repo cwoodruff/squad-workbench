@@ -1,3 +1,4 @@
+using GitHub.Copilot;
 using Microsoft.Extensions.Logging.Abstractions;
 using Workbench.Core.Journal;
 using Workbench.Core.Runtime.Copilot;
@@ -41,7 +42,10 @@ public sealed class MemberActivityFixtureTests
         }
     }
 
-    private static List<TranscriptEntry> Record()
+    private static readonly DateTimeOffset AshTaskFinished = DateTimeOffset.Parse("2026-12-13T04:38:15.3700000+00:00", System.Globalization.CultureInfo.InvariantCulture);
+    private static readonly DateTimeOffset DallasTaskFinished = DateTimeOffset.Parse("2026-12-13T04:38:16.1000000+00:00", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static List<TranscriptEntry> Record(Func<SessionEvent, bool>? keep = null)
     {
         var session = new Session(SessionId.New(), "/work/project", "Dispatch Ash and Dallas", TimeProvider.System);
         session.TransitionTo(SessionStatus.Running);
@@ -49,7 +53,7 @@ public sealed class MemberActivityFixtureTests
         var translator = new CopilotEventTranslator(NullLogger.Instance);
         var entries = new List<TranscriptEntry>();
         long sequence = 0;
-        foreach (var sdkEvent in TranslatorTests.RecordedEvents())
+        foreach (var sdkEvent in TranslatorTests.RecordedEvents().Where(keep ?? (_ => true)))
         {
             if (translator.Translate(sdkEvent) is { } runtimeEvent)
             {
@@ -60,12 +64,11 @@ public sealed class MemberActivityFixtureTests
         return entries;
     }
 
-    [Fact]
-    public void TheRightMembersLightUpAtTheRightTimes()
+    private static List<(DateTimeOffset At, string Working)> Timeline(List<TranscriptEntry> entries, out ActiveMembers active)
     {
-        var active = new ActiveMembers();
+        active = new ActiveMembers();
         var timeline = new List<(DateTimeOffset At, string Working)>();
-        foreach (var entry in Record())
+        foreach (var entry in entries)
         {
             if (active.Apply(entry))
             {
@@ -73,10 +76,29 @@ public sealed class MemberActivityFixtureTests
             }
         }
 
+        return timeline;
+    }
+
+    [Fact]
+    public void TheRightMembersLightUpAtTheRightTimes()
+    {
+        var timeline = Timeline(Record(), out var active);
+
         Assert.Equal(
             [(AshStarted, "ash"), (DallasStarted, "ash,dallas"), (AshFinished, "dallas"), (DallasFinished, "")],
             timeline);
         Assert.False(active.Overflowed);
+    }
+
+    [Fact]
+    public void WithoutTheDispatchEndsTheTaskCallsResultsStillClearEachMember()
+    {
+        var timeline = Timeline(Record(sdkEvent => sdkEvent is not SubagentCompletedEvent), out var active);
+
+        Assert.Equal(
+            [(AshStarted, "ash"), (DallasStarted, "ash,dallas"), (AshTaskFinished, "dallas"), (DallasTaskFinished, "")],
+            timeline);
+        Assert.Empty(active.Working);
     }
 
     [Fact]
