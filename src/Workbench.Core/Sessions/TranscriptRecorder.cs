@@ -24,6 +24,9 @@ internal sealed class TranscriptRecorder
 {
     private const string Truncated = " [truncated]";
 
+    // What a journal record keeps of an entry's text and member name when the whole entry is too large.
+    private const int RecordCutCharacters = 100_000 / 4;
+
     private readonly Lock _gate = new();
 
     private readonly Session _session;
@@ -577,10 +580,31 @@ internal sealed class TranscriptRecorder
             PermissionRequested requested => requested.ToolCallId,
             _ => null,
         };
-        var member = runtimeEvent is MemberDispatchStarted or MemberDispatchFinished ? null : runtimeEvent.Member?.Name;
+        var member = runtimeEvent is MemberDispatchStarted or MemberDispatchFinished ? null : MemberNameOf(runtimeEvent.Member);
+        var dispatch = runtimeEvent switch
+        {
+            MemberDispatchStarted started => new TranscriptDispatch(TranscriptDispatchPhase.Started, Bounded(started.Dispatched.Name), Bounded(started.Description)),
+            MemberDispatchFinished finished => new TranscriptDispatch(
+                finished.Outcome == MemberDispatchOutcome.Failed ? TranscriptDispatchPhase.Failed : TranscriptDispatchPhase.Finished,
+                Bounded(finished.Dispatched.Name),
+                null),
+            _ => null,
+        };
 
-        return new TranscriptEntry(_next++, runtimeEvent.Timestamp, kind, text, member, toolCallId);
+        return new TranscriptEntry(_next++, runtimeEvent.Timestamp, kind, text, member, toolCallId) { Dispatch = dispatch };
     }
+
+    /// <summary>
+    /// The name of the member whose dispatch produced an event: the name the event carries, or else the
+    /// name the dispatch's start gave its agent id (WB-058). Null for the coordinator and while the
+    /// dispatch's name is not known, so an entry is never marked with a guess. The model writes the
+    /// name and the journal stores it on every entry of that member, so it is redacted and bounded
+    /// like entry text (NFR-10).
+    /// </summary>
+    private string? MemberNameOf(RuntimeMember? member) =>
+        member is null ? null : Bounded(member.Name ?? Members.NameOf(member.AgentId));
+
+    private string? Bounded(string? text) => text is null ? null : Prepare(text);
 
     private string Prepare(string text)
     {
@@ -608,10 +632,15 @@ internal sealed class TranscriptRecorder
         }
         catch (JournalRecordTooLargeException)
         {
-            // Redaction escapes can grow a capped text past the record limit; the entry is kept, cut.
-            _journal.AppendEntry(entry with { Text = entry.Text[..Math.Min(entry.Text.Length, 100_000 / 4)] + Truncated });
+            // Redaction escapes can grow a capped text or member name past the record limit; the
+            // entry is kept, with both cut.
+            _journal.AppendEntry(new TranscriptEntry(entry.Sequence, entry.Time, entry.Kind, CutForRecord(entry.Text), CutForRecord(entry.MemberName), entry.ToolCallId));
         }
     }
+
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(text))]
+    private static string? CutForRecord(string? text) =>
+        text is null || text.Length <= RecordCutCharacters ? text : text[..RecordCutCharacters] + Truncated;
 
     private void Move(SessionStatus next, RuntimeEvent? runtimeEvent)
     {

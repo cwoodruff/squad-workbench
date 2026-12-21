@@ -181,7 +181,9 @@ public sealed class SquadReadIsolationTests
     /// </summary>
     private static readonly string[] PinnedTabUses =
     [
+        "Workbench.App.ViewModels.SessionDetailViewModel -> " + Tab + "SquadTabViewModel.add_RosterChanged",
         "Workbench.App.ViewModels.SessionDetailViewModel -> " + Tab + "SquadTabViewModel.Dispose",
+        "Workbench.App.ViewModels.SessionDetailViewModel -> " + Tab + "SquadTabViewModel.remove_RosterChanged",
         "Workbench.App.ViewModels.SessionDetailViewModel -> " + Tab + "SquadTabViewModel.Update",
         "Workbench.App.ViewModels.SessionDetailViewModelFactory -> " + Tab + "SquadTabViewModelFactory.Create",
     ];
@@ -194,6 +196,17 @@ public sealed class SquadReadIsolationTests
     private static readonly string[] PinnedResolverCallers =
     [
         Tab + "SquadTabViewModel.LoadAsync",
+    ];
+
+    /// <summary>
+    /// The Squad tab's methods that raise <c>RosterChanged</c> (read its backing field to invoke it),
+    /// by the method that wrote them. Only the roster load, which runs once the tab is opened (WB-058,
+    /// Ripley's ruling on #268). The compiler's own <c>add_</c> and <c>remove_</c> accessors also touch
+    /// the field and are not raisers.
+    /// </summary>
+    private static readonly string[] PinnedRosterRaisers =
+    [
+        Tab + "SquadTabViewModel.LoadRosterAsync",
     ];
 
     private static readonly Lazy<SquadReadReach.Result> Product = new(Analyze);
@@ -260,6 +273,30 @@ public sealed class SquadReadIsolationTests
             .ToList();
 
         AssertPinned(PinnedResolverCallers, callers, "Squad tab methods that use the root resolver");
+    }
+
+    /// <summary>
+    /// WB-058, risk 13: session detail learns the roster only through the tab's <c>RosterChanged</c>
+    /// event, so the event must fire only once the tab has read the roster, never from detection,
+    /// <c>Update</c>, the constructor or <c>Dispose</c>. This pins which of the tab's methods raise it.
+    /// </summary>
+    [Fact]
+    public void TheSquadTabRaisesRosterChangedOnlyFromItsRosterLoad()
+    {
+        var app = Assembly.Load("Workbench.App");
+        var tab = app.GetType(Tab + "SquadTabViewModel") ?? throw new InvalidOperationException("SquadTabViewModel was not found.");
+        var field = tab.GetField("RosterChanged", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("The RosterChanged backing field was not found; update this pin.");
+        var raisers = SquadReadReach.TypesOf(app)
+            .Where(type => Gated().Contains(IlReferences.Owner(type)))
+            .SelectMany(type => IlReferences.Referenced(type)
+                .Where(reference => reference.Member == field)
+                .Select(reference => SquadReadReach.Name(IlReferences.Owner(type)) + "." + WrittenIn(type, reference.Caller)))
+            .Where(raiser => !raiser.EndsWith(".add_RosterChanged", StringComparison.Ordinal) && !raiser.EndsWith(".remove_RosterChanged", StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        AssertPinned(PinnedRosterRaisers, raisers, "Squad tab methods that raise RosterChanged");
     }
 
     /// <summary>

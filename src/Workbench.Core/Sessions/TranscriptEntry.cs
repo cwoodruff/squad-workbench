@@ -14,8 +14,9 @@ public sealed record TranscriptEntry
     /// <param name="text">The entry's text. It may be empty, never null.</param>
     /// <param name="memberName">
     /// The Squad member the entry belongs to, or null for the coordinator. The model supplies the
-    /// name (ADR-0004), so it is kept as given and is untrusted text: a view shows it only with the
-    /// "reported by the agent" label and escaped (<c>ApprovalText.ReportedName</c>, SEC-10).
+    /// name (ADR-0004), so it is untrusted text: the recorder redacts and bounds it like entry text
+    /// before it is stored or journaled, and a view shows it only with the "reported by the agent"
+    /// label and escaped (<c>ApprovalText.ReportedName</c>, SEC-10).
     /// </param>
     /// <param name="toolCallId">The tool call the entry belongs to, or null.</param>
     public TranscriptEntry(
@@ -59,4 +60,36 @@ public sealed record TranscriptEntry
     public string? MemberName { get; }
 
     public string? ToolCallId { get; }
+
+    /// <summary>
+    /// For a <see cref="TranscriptEntryKind.MemberDispatch"/> entry, the dispatch it starts or ends, as
+    /// the runtime reported it; null for every other entry and for a runtime with no member
+    /// attribution. It is not journaled: it drives the live "who is working" strip only (WB-058).
+    /// </summary>
+    public TranscriptDispatch? Dispatch { get; init; }
 }
+
+/// <summary>Whether a dispatch entry starts a member's work or ends it (WB-058).</summary>
+public enum TranscriptDispatchPhase
+{
+    /// <summary>The member started working.</summary>
+    Started = 0,
+
+    /// <summary>The member stopped working. Says nothing about whether its work succeeded.</summary>
+    Finished = 1,
+
+    /// <summary>The runtime reports that the member failed.</summary>
+    Failed = 2,
+}
+
+/// <summary>
+/// The structured side of a dispatch entry (WB-058). The dispatch is identified by the entry's
+/// <see cref="TranscriptEntry.ToolCallId"/>, which the runtime reports on both the start and the end.
+/// </summary>
+/// <param name="Phase">Start or end.</param>
+/// <param name="MemberName">
+/// The dispatched member's name, or null when the runtime gave none. Model-supplied, untrusted text
+/// (SEC-10): show it only labelled and escaped.
+/// </param>
+/// <param name="Task">What the member was asked to do, or null. Untrusted text (SEC-10).</param>
+public sealed record TranscriptDispatch(TranscriptDispatchPhase Phase, string? MemberName, string? Task);

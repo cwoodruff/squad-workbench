@@ -104,6 +104,23 @@ public sealed class MemberAttributor
         }
     }
 
+    /// <summary>
+    /// The name a <see cref="MemberDispatchStarted"/> gave a dispatch's agent id, or null when that start
+    /// has not been seen, gave no name, or was dropped from the bounded table (WB-058). Untrusted text.
+    /// </summary>
+    public string? NameOf(string? agentId)
+    {
+        if (agentId is null)
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            return _names.GetValueOrDefault(agentId);
+        }
+    }
+
     private static void Remember(Dictionary<string, string?> table, Queue<string> order, string key, string? value)
     {
         if (!table.ContainsKey(key))

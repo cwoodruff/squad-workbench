@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Workbench.App.Threading;
@@ -100,6 +101,14 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
     /// <summary>True when the session's folder is in a Squad project. The tab is hidden otherwise.</summary>
     [ObservableProperty]
     public partial bool IsSquadProject { get; private set; }
+
+    /// <summary>
+    /// The roster's member Ids, raised once the roster has been read (WB-058, Ripley's ruling on #268).
+    /// Raised only on the UI thread, inside the post in <c>LoadRosterAsync</c> that sets
+    /// <see cref="Members"/>, so it never fires before the tab is opened (risk 13). The set is frozen and
+    /// compares case-insensitively; a failed roster or one without Ids gives an empty set.
+    /// </summary>
+    public event Action<IReadOnlySet<string>>? RosterChanged;
 
     /// <summary>Bound to the tab: true while the user has it open. The first time it is set, the team is read.</summary>
     public bool IsOpen
@@ -384,11 +393,14 @@ internal sealed partial class SquadTabViewModel : ObservableObject, IDisposable
         }
 
         var members = roster is null ? [] : roster.Members.Select(member => new SquadMemberViewModel(member, OpenMemberDocument)).ToList();
+        var ids = (roster is null ? [] : roster.Members.Select(member => member.Id).OfType<string>())
+            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         await PostAsync(() =>
         {
             RosterSource = roster is null ? RosterFailedText : SourceText(roster.Source);
             Members = members;
             RosterWarnings = roster is null ? [] : [.. roster.Warnings.Select(warning => ApprovalText.MakeVisible(warning.Message))];
+            RosterChanged?.Invoke(ids);
         }).ConfigureAwait(false);
     }
 
