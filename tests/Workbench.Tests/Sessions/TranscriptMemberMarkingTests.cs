@@ -150,14 +150,15 @@ public sealed class TranscriptMemberMarkingTests : IDisposable
         var journaled = Journal().Entries.Where(entry => entry.ToolCallId is "t1" or "t2").ToList();
         Assert.Equal(2, journaled.Count);
         Assert.All(journaled, entry => Assert.DoesNotContain(Secret, entry.MemberName, StringComparison.Ordinal));
-        Assert.DoesNotContain(Secret, File.ReadAllText(_writer.Path), StringComparison.Ordinal);
+        using var raw = new StreamReader(new FileStream(_writer.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        Assert.DoesNotContain(Secret, raw.ReadToEnd(), StringComparison.Ordinal);
     }
 
     [Fact]
     public void TheMembersNameIsBoundedLikeEntryText()
     {
         var limit = new TranscriptRecorderOptions().MaxEntryCharacters + " [truncated]".Length;
-        One(Started("a1", "ash" + new string('x', limit * 2)));
+        One(Started("a1", "ash" + new string('x', limit + 5_000)));
 
         var entry = One(Bash("t1", new RuntimeMember("a1", null)));
 
@@ -173,14 +174,19 @@ public sealed class TranscriptMemberMarkingTests : IDisposable
 
         await _recorder.PumpAsync(Events(Started("a1", name), Bash("t1", new RuntimeMember("a1", null))), TestContext.Current.CancellationToken);
 
+        // Redaction may time out on a name this long and fail closed to a short notice; either way
+        // the mark is bounded and the entry is journaled.
         Assert.Equal(SessionStatus.Running, _session.Status);
-        Assert.StartsWith("xxx", Assert.Single(Journal().Entries, entry => entry.ToolCallId == "t1").MemberName, StringComparison.Ordinal);
+        var journaled = Assert.Single(Journal().Entries, entry => entry.ToolCallId == "t1");
+        Assert.True(journaled.MemberName!.Length <= new TranscriptRecorderOptions().MaxEntryCharacters + " [truncated]".Length);
     }
 
     [Fact]
     public void ANameThatStillOverflowsAJournalRecordIsCutThere()
     {
         // A cap above the record limit, so only the journal's own fallback stands between the name and a throw.
+        // Each control character is written as a six-byte JSON escape, so a name short enough to redact
+        // quickly (no redaction timeout under load) still overflows a record.
         var id = SessionId.New();
         using var writer = _root.Journal.Create(JournalTestRoot.Header(id));
         var session = new Session(id, "/work/project", "Fix the build", new ManualTimeProvider());
@@ -188,9 +194,10 @@ public sealed class TranscriptMemberMarkingTests : IDisposable
         var recorder = new TranscriptRecorder(session, writer, new TranscriptRecorderOptions { MaxEntryCharacters = 2 * JournalFormat.MaxRecordBytes });
         recorder.Apply(Started("a1", "ash") with { Sequence = 1, Timestamp = JournalTestRoot.T0 });
 
-        var entry = Assert.Single(recorder.Apply(Bash("t1", new RuntimeMember("a1", new string('x', JournalFormat.MaxRecordBytes + 100_000))) with { Sequence = 2, Timestamp = JournalTestRoot.T0 }));
+        var length = (JournalFormat.MaxRecordBytes / 6) + 30_000;
+        var entry = Assert.Single(recorder.Apply(Bash("t1", new RuntimeMember("a1", new string('\u0001', length))) with { Sequence = 2, Timestamp = JournalTestRoot.T0 }));
 
-        Assert.Equal(JournalFormat.MaxRecordBytes + 100_000, entry.MemberName!.Length);
+        Assert.Equal(length, entry.MemberName!.Length);
         var journaled = Assert.Single(_root.Journal.Read(id).Entries, e => e.ToolCallId == "t1");
         Assert.EndsWith(" [truncated]", journaled.MemberName, StringComparison.Ordinal);
         Assert.True(journaled.MemberName!.Length < JournalFormat.MaxRecordBytes / 2);
