@@ -323,3 +323,285 @@
 - Lesson: run the probe file against the previous revision too (swap in that src file with `git show <old>:<file>`, rebuild, rerun). It tells you whether a leak is new or pre-existing in seconds.
 - Method: the stub must print to stderr. Stdout goes back to git as the protocol stream ("bad line length character"). `ssh -G '<arg>'` shows how OpenSSH splits user and host, with no network.
 - Fail-first (non-constant mutants): IsHost 2, colon-follows 1, @[ search 7, close<0 1. The class passed 106/106.
+
+### 2026-12-19: PR #218 fifth review (#59 Info tab, Kane's allow-list rewrite under PO override): REJECT at ab86e80 (code 6c14cd4)
+- The sanitizer is sound and no leak was found. The REJECT is only a test gap: rule 1's two clauses (no second '[' and no second ']') each fail 0 tests when removed alone, and 9 when removed together. Kane mutated them as a pair. Isolating rows: `[::1]:a@[git:SECRET` (git's host is '[') for '[', and `[::1]:o/x]` or `https://[::1]/x]` for ']'.
+- Lesson: when an author's fail-first table lists "X/Y search off" as one row, mutate X and Y separately. Paired clauses often cover each other on every tested input.
+- Method that worked: run a git oracle over every displayed row. Use a stub GIT_SSH_COMMAND that prints argv to stderr, then compare git's host (after the last '@') and path with the displayed host and path. URL-decode the host for URL forms, and don't parse a port in scp forms. 787 rows took well under a minute. That is stronger than grepping for SECRET.
+- Fullwidth brackets aren't brackets to git: `［a@git:SECRET］/x:r` sends user ［a, host git and path SECRET］/x:r, so displaying host plus path is correct.
+- Zone text such as `%SECRET` is shown as part of the host. It is allowed by design and is not user information.
+
+### 2026-12-19: PR #218 confirm (#59 Info tab, Kane's isolating rows plus Ripley's two main merges): REJECT at 2f02b8c
+- Code confirmed: GitContextReader.cs is unchanged since 6c14cd4, the second-'[' mutant fails 1 row and the second-']' mutant fails 2, and the registration merges kept both sides. The REJECT is only CI: repeat-run (macos-latest) hit the 30-minute job limit in the concurrency-test step on all 4 PR heads and on main since fd74d24 (#214). Branches in other areas with #214 pass.
+- Lesson: a "pending" check can end as cancelled. Wait for the terminal state, then read the job's annotations ("exceeded the maximum execution time"). The log blob of a cancelled job returns 404.
+- Lesson: before calling a red check a flake, list that workflow's history (`gh run list --workflow <id>`) and look at each run's jobs. Every head of this PR plus main failing, while unrelated branches pass, shows a repeatable failure that depends on which tests run.
+- Method: to check that a merge kept the PR unchanged, compare each file's +/- lines in `git diff <old-mb> <old-head>` with `git diff origin/main <new-head>`. Only the files you expect should differ.
+
+### 2026-12-19: PR #234 security review (#53 Squad documents, Parker): REJECT at 6104f1a
+- Security is clean. The only blocker is contract drift from decision 1d: StoredOnBackend and LinkedTeam are not defined, so #54/#55 must change #53's closed public type. Clear it with an additive change or a recorded amendment from Ripley. The roster-read-internally deviation is a security improvement, and I endorsed it.
+- Lesson: before reviewing a security PR, diff its public signatures against the design decision that fixed them (decisions.md 1x sections). The PR body's AC map doesn't show drift from a decision, and the standard treats a drift that isn't amended as a REJECT.
+- On the ../../.ssh AC: the refusal is lexical (IsPlainSegment, then ConfinedFile.EnsurePlainSegment) and doesn't depend on the root. Under a ProjectLocal root the target `<project>/.ssh` is inside the accepted root, so realpath alone would never refuse it. The special squad-directory root only satisfies the AC's precondition. To show a guard doesn't depend on the root, probe the same id under both roots.
+- Tooling pitfall: a Python mutation script that runs `dotnet build <path>` from the scratchpad ignores the repo's global.json (pinned 10.0.405), because the SDK is chosen from the cwd. The newer SDK raised CA2027 in BoundedProcessRunner and every mutant showed BUILD FAILED. Pass cwd=<worktree> to subprocess.
+- Fail-first: all 22 of Parker's rows matched. My extra mutants: OrdinalIgnoreCase failed 2/5 rows and Trim failed 1/5. Probe outcomes for wildcard, trailing-dot, CON and fullwidth ids were Absent, with no leak and no throw.
+- CI check: on a junction test, confirm it was not skipped on Windows. Grep the windows job log for "skipped .*Junction": none should match, while macOS and Ubuntu list them.
+
+### 2026-12-19: PR #236 security review (#181 approval card payload, Lambert; implements #224): REJECT at 382e853
+- R1: `FileEditsOf` drops every file edit when any after side has `"content": null`, and treats `"path": null` as a Move with an empty destination. The SDK rejects a *missing* required key, but an explicit JSON null passes `SessionEvent.FromJson`. With a non-empty diff as the payload, a move into `~/.ssh/authorized_keys` was allowed with the path off the card. Lesson: for "required" SDK fields, probe explicit `null`, not just an absent key. STJ `required` checks presence, not non-null.
+- R2: refusals reuse the `ApprovalRequest` with Payload null, so a derived flag (`IsDenyOnly`) fires and the journal says "not sent, only Deny offered" for a payload refused over the ceiling. Lesson: when a PR adds a derived property, trace every constructor of that record (refusal paths too) through every consumer (journal).
+- Rulings: malformed edit refused unseen is OK. Escaping `\n` vs real line breaks is a spec-silent product question for PO/Ripley (a CR must never become a real line break). The journal keeps the app's bypass line, not the reason. A1, A3 and A4 are not required.
+- Fail-first re-run with Lambert's script, ROOT pointed at my scratchpad worktree: all 8 selected mutants matched, each in 6 s or less. The gate, ceiling, cut-before-escape and journal-no-text checks all hold.
+
+### 2026-12-19: PR #234 re-review (#53 Squad documents, Ripley successor to Parker): APPROVE at d1d086a
+- R1 is cleared. `SquadDocumentStatus` defines all five outcomes, and the closed result type gains public `StoredOnBackend` and `LinkedTeam` cases. Ripley's 1d amendment in the inbox covers the internal roster read and the name/shape mapping. The provider is byte-identical to 6104f1a.
+- Mutants that made the new tests fail: plain-segment guard off made the A3 test fail 2/2; Absent changed to StoredOnBackend, OutsideRoot to LinkedTeam, and NotOnRoster to LinkedTeam each made the local-provider-never test fail; a wrong Status override on LinkedTeam and on Absent each made the status-naming test fail. CI is green on all 11 checks.
+- Tooling pitfall: replacing a guard with `if (false)` fails the build under warnings-as-errors (CS0162 unreachable code). Use a non-constant mutant such as `&& id.Length < 0`.
+- Method: when a mutant fails many tests, rerun it filtered to the new test alone, to prove that test catches it.
+
+### 2026-12-19: PR #236 re-review (#181 approval card payload, Parker successor to Lambert): APPROVE at f9142df
+- R1 is cleared: a null-side check (`HasNullSideField`) runs before the payload is chosen and refuses the request unseen. My probes covered the authorized_keys `content:null` move, a null after path, a creation with a null path, and a deletion with null before content; all were rejected without asking the broker. The `content:""` control is still allowed and shown.
+- R2 is cleared: the `RefusedUnseen` flag is set only in `PublishRefusal`, and the recorder checks it before the payload and deny-only lines. A genuine deny-only mcp request still journals "not sent". K1 now has `ThePermissionRecommendationNeverDecides`.
+- Fail-first: Parker's 6 mutants each made their named tests fail in 0.4 s or less. CI passed all 11 checks.
+- Tooling pitfall: run mutation scripts with `cwd` set to the worktree. From the scratchpad, `dotnet` misses the repo's `global.json` pin and builds with a newer SDK, which fails on CA2027 in unrelated code.
+
+### 2026-12-19: PR #238 security review (#233 macOS tree kill without SIGSTOP, Kane): REJECT at 668a146
+- R1: the new macOS `ProcessTree.Kill` refuses only the caller's own pid. .NET's tree kill refuses any tree that contains the caller, ancestors included. A probe (a copy of ProcessTree.cs, child tree-kills its parent `sh`) showed .NET throws while the new code SIGKILLs the parent. Lesson: when code replaces a framework API, list the framework's refusals (here `KillEntireProcessTree_DisallowedBecauseTreeContainsCallingProcess`) and check that each one carried over.
+- R2: the `pid <= 0` guard has no test, and its mutant is unsafe to run, because `Process.GetProcessById(0)` succeeds on macOS (Id 0, HasExited false) and the walk would begin at kernel_task and launchd. Lesson: when a guard's mutant would be catastrophic, require a seam (injected lister and signaller). Never run it for real.
+- R3: decisions.md 1a and the threat-model/spec 2.12 assumption name `Kill(entireProcessTree: true)`. An amendment is required, as in the #234 precedent.
+- Ruling: the Copilot SDK dispose SIGHUP hazard is a follow-up issue, not a #238 gap.
+- Fail-first: self guard off failed ThisProcessIsRefused in 0.16 s. Walk off failed the agent+child test at its 30 s bound, so it fails rather than hangs. Unmutated: Processes 128, Sessions 281, all passing.
+- Tooling: the test exe is `tests/Workbench.Tests/bin/Debug/net10.0/osx-arm64/Workbench.Tests`. It takes xunit v3 filters: `-class`, `-namespace`, `-method` (not `--filter-class`).
+
+### 2026-12-19: PR #238 re-review (#233 macOS tree kill, Parker successor to Kane): APPROVE at f6e78d8, merge only after #241
+- R1 cleared: the f6e78d8 ProcessTree.cs, run in probe238, refuses the parent sh, the grandparent and launchd ("contains this process"), and all of them survive. R2 cleared: the ISystem seam is internal, the production path hard-wires the private MacSystem, and only test assemblies can see internals.
+- R3 ruling: a decision amendment plus an open spec-change PR clears R3 only as a merge-order condition. The implementation must not merge before the PO merges the spec-change (CONTRIBUTING rule 2, #224/#181 precedent). If the spec PR is rejected or diverges, the APPROVE lapses.
+- Lesson: for an ancestor walk, mutate the order of the "parent == root" and "parent == launchd" checks. Checking the stop first silently un-refuses launchd itself, and only an InlineData(1) row catches it.
+- Method: probe pid 1 as a root against the real system. "contains this process", rather than "cannot be read past", proves the real libproc chain reaches launchd.
+- Fail-first: Parker's 18 mutants plus my 3 (X1-X3) each made their named test fail in 0.35 s or less. The pid <= 0 and self mutants ran only through the fake. Reused Parker's script by repointing ROOT at my own worktree.
+
+### 2026-12-20: PR #244 security review (#54 backend-aware decisions and history, Parker): REJECT at fa5a08f
+- R1: `IsMutableState` accepts any non-empty history MemberId. Under a non-local backend, `HistoryOf("../../.ssh")` and an id not on the roster get `StoredOnBackend` and never reach #53's roster and plain-segment checks (decision 1d as amended, risk 8). Under local the same requests are `Refused(NotOnRoster)`. No file is opened, but each request also starts a `squad health` run. Lesson: when a decorator short-circuits before the inner provider, list every refusal the inner provider makes and check that each one still happens before the short-circuit.
+- Rulings: the "no signal means local" fallback is safe. It is decision 1f and also Squad 2.0's behavior: `health.js` reports `local` when no backend is configured and `unknown` when resolution fails. The installed CLI source is at /opt/homebrew/lib/node_modules/@bradygaster/squad-cli/dist/cli/commands/health.js and is worth reading to settle "what can Squad emit" questions. Squad canonicalizes `trim().toLowerCase()` and has aliases (worktree, git-notes, external).
+- Fail-first: I reused Parker's script with ROOT repointed at my worktree. All 12 mutants made their named tests fail in 0.28 s or less.
+- Tooling pitfall: the mutation script restores the source but does not rebuild, so the binaries left behind are the last mutant's. That produced two false "baseline" failures. Rebuild before running the unmutated baseline.
+
+### 2026-12-20: PR #244 re-review (#54 backend-aware decisions and history, Ripley successor to Parker): APPROVE at beee6ce
+- R1 is cleared. #53's `SquadDocumentProvider` exposes its pre-open checks as an internal `ISquadDocumentRequestCheck`. That check and `ReadAsync` share one private `ResolveAsync`. The wrapper calls the check before `BackendOfAsync`, and the tests assert that the backend source and the CLI are not called, so no backend can affect the outcome. `BackendOfAsync` and `StoredOn` are unchanged, so an unknown backend still fails closed.
+- Fail-first: I ran my own mutants X1-X7 with ../bishop244rr-mutate.py in b244. Each made its named tests fail in 1.0 s or less. They covered skipping the check, `CheckAsync` returning null (the drift probe: #53 tests stayed green), asking the backend first, a case-insensitive roster match, the plain-segment guard turned off, and a Diagnostics reference in the wrapper and in the injected config reader (`ProcessReach` caught both). CI passed all 11 checks.
+- Method: to show that a shared check cannot drift, mutate only the new entry point (`CheckAsync`). The old path's tests must stay green and the new path's tests must fail.
+- Advisory: the never-reads test counts calls to the provider, not file opens.
+
+### 2026-12-20: PR #243 security review (#235 integrity harness server start and retry, Brett): REJECT at ba33694
+- R1: the readiness token check in probe_server has no named test. With the token check turned off, a wrong-token listener is accepted in 0 s, and the PR's negative control still passes.
+- R2: the start deadline has no named test. With it turned off, a server that reports no port, or answers with the wrong token, hangs the harness. The negative control still passes.
+- R3: the unreadable-port branch survives its mutant. It needs a test, or a justification in the self-check table (the #215 precedent).
+- Sound: WBRT020, the control and the stall case each still `fail` with the reason; the retry cannot skip a case; the kill -0 mutant is caught in 8 s; kills go by PID only; the EXIT trap covers the loop; one file changed, with no workflow changes; CI is green.
+- Lesson: a negative control that covers one failure mode (the process exits) can make a harness change look tested. Mutate every exit of the readiness loop (exit, deadline, probe mismatch, parse) one at a time, and run each against fixtures for the modes the control does not cover.
+- Method: put the shell helpers in a bed (sed out the range from the heredoc to the next function), add fixture modes to the server (wrongtoken, noport), set SERVER_START_TIMEOUT=4, and wrap each run in an outer `timeout 40` so that a hang shows as a hang. The sandbox blocks local binding (PermissionError at bind), so run the bind cases outside it.
+- Note: Kane was running his own k243 mutation bed at the same time. Its serve-archive.py processes were his, so I left them alone.
+
+### 2026-12-20: PR #245 security review (#55 linked and external teams, Parker): REJECT at 71d51ac
+- R1: the risk 9 home and ancestor check compares strings. On macOS, `/System/Volumes/Data/Users` is a firmlink alias of `/Users` (same inode), and `RealPath` (lstat/readlink) does not resolve firmlinks. A probe test with the real home and the Data-volume hints was followed in all 3 cases (ancestor, volume root, home). A repository can steer it through an absolute config `teamRoot`: Squad's `path.resolve` passes it through, and `resolveTeamSquadDir` falls back to `<teamDir>/.squad` even when that is missing. Windows has the same weakness (`\\?\`, admin shares, 8.3 names, trailing dots), latent in M3. Lesson: for "is X home or an ancestor of home", compare file identity (dev+ino, or volume serial + file ID), never realpath strings. Probe the OS aliases: macOS firmlinks, Windows device paths.
+- Rulings: the 1f amendment (no HealthResult parameter) is SEC-13-sound. Ripley's conditions 1 (risk 13) and 3 (SEC-12) hold; condition 2 fails because of R1. Advisory: with the setting off, the resolver lstats the hint path, and on Windows `LinkTarget` opens a handle (UNC means SMB). Not reachable until M5.
+- Fail-first: home clause off made TheHomeFolderOrAnAncestorIsNeverFollowed fail 2/2 in 0.2 s; the restored file passes 34/34.
+- Tooling: a probe test added to the PR's test class, using its `Hints()` helper, is the fastest way to drive the real resolver. Analyzers reject an `if` without braces (IDE0011). `git checkout` in the scratchpad worktree needs to run outside the sandbox (index.lock).
+
+### 2026-12-20: PR #246 security review (#240 kill the claimed runtime tree before the SDK dispose, Parker): REJECT at 3e09ff6
+- R1: on the pre-claim path (a stop by cancellation, or any failed claim), `AbandonAsync` -> `ShutDownAsync` runs with `_claimed` empty, so the SDK dispose (`Kill(entireProcessTree: true)`) runs while the spawned runtime is alive, and the #187 sweep only follows. A probe in the fake world (the turn spawns two owned runtimes) logged `dispose` before `kill 10`. The PR disclosed this as residual risk; by the standard it is a known gap against #240, because `StartAndClaimAsync` itself calls cancellation "how Stop works before the claim". Lesson: when a fix is scoped to one state (post-claim), list every path that reaches the same hazardous call (here `agent.DisposeAsync`), the failure paths included, not just the user's Stop.
+- Sound: identity captured at the claim, start time checked in `KillTree` before signalling; ProcessTree refusals unchanged; TreeKillTests unchanged, 11/11; ordering and fail-closed on the post-claim path; no kill by name.
+- Fail-first: reused Parker's script, ROOT repointed at scratchpad/b246. K1 failed 4 tests in 17.2 s, K2 3 in 17.2 s, K3 1 in 12.2 s, K4 1 in 12.1 s. Baseline: 30 total, 0 failed, 1 skip (off-macOS).
+- Tooling: `git worktree add` to `$TMPDIR` outside the sandbox lands in /var/folders, which the sandbox can't write. Put the worktree under the scratchpad path explicitly.
+
+### 2026-12-20: PR #245 re-review (#55 linked teams, Ripley successor to Parker): REJECT at 1d310c6
+- The previous R1 is cleared. FileIdentity uses inode plus statfs f_fsid on macOS, because all APFS volumes in a group share st_dev. All 3 firmlink hints are refused. On this machine `/Users` and `/System/Volumes/Data/Users` have the same identity, and `/System/Volumes` and `/System/Volumes/Data` have different fsids. The string-only mutant fails 10 PR tests.
+- R1 (new, missed at 71d51ac): time-of-check-to-time-of-use. The followed root is checked once in ResolveAsync, but readers re-resolve it: `ConfinedFile.ReadAsync` calls `RealPath.Resolve(acceptedRoot)`, and LinkedTeamDocumentProvider passes LinkedFollowed through unchanged. My probe swapped the team folder for a link to home after resolution and got home's .squad/decisions.md through the product decorator, while a fresh resolve refused it. Lesson: when a check produces a token (a SquadRoot) that is used later, ask whether the check still holds when the token is used. Confinement measured against a root that is re-resolved proves nothing about the root itself.
+- R2: untested fail-closed branches: parent unreadable (the "parent" row is masked because the parent is also an ancestor of the test home), parent equal to the candidate, and FileIdentity.Of returning null on failure (the resolver tests use the seam, so the real reader is untested). Lesson: a "blind X" test row proves nothing when X is also reachable through another refusing branch. Mutate each branch alone.
+- Rulings: the untested Windows trailing space, UNC and 8.3 forms are acceptable for M3 (Squad is Unavailable on Windows) and are an M5 condition. The Windows identity read happens after the setting check, so it is not worse. FileIdentity opens nothing beyond stat and statfs, or CreateFileW with FILE_READ_ATTRIBUTES. CI is green on 11/11 checks.
+- Method: ../bishop245rr-mutate.py in bishop245, with the probe file tests/Workbench.Tests/SquadContext/BishopProbe245.cs (untracked, not pushed). ProbeSwapAfterResolve fails at baseline; that failure is the R1 finding, not noise. Write a mutant that substitutes a different identity, not `? false :`, because a pattern variable used later gives CS0165.
+
+### 2026-12-20: PR #243 security re-review (#235 integrity harness server start, Kane revision): APPROVE at bde9a49
+- R1 to R3 closed. Each has a named control run under run_server_control with its own limit. My mutant results: R1 fails in 0 s, R2 at 30/20/30 s (the control's limit, not a hang), R3 at 8 s (the reason changes to a probe timeout). Kane's 7 mutants plus 2 of mine (the deadline and bad-port branches skip stop_server) all failed a named check, and no server was left.
+- Inherited WB_SERVER_CONTROL=1, SERVER_CONTROL=1, SERVER_START_ATTEMPTS and SERVER_START_TIMEOUT are all ignored, because the script sets them unconditionally and passes WB_SERVER_CONTROL explicitly. The fault modes are refused by both the Python gate and serve_download.
+- The TERM path of the control timeout runs the subshell's EXIT trap, so its server is stopped. The KILL fallback would orphan the server, but it can't be reached: the longest blocking call is the 5 s probe, and the grace period is 10 s.
+- Method: Kane's bed.sh, with my own mut.py and an env.sh probe for inherited variables, all in my scratchpad and run outside the sandbox. Add "leaks server" mutants on each early-return branch to check the "no server left" assertion.
+
+### 2026-12-20: PR #247 security review (#56 Squad tab, Lambert): REJECT at 5a2ccae
+- R1: the `_load is null` clause in `OpenMemberDocument` (a risk 13 guard) survives its mutant (K3, 0 failed) and has no justification. It appears unreachable, because members exist only after the roster load. A test, a self-check row or deleting the clause clears it.
+- Sound: SEC-10 escaping and caps everywhere; the virtualized document list (a probe with 131,072 lines at the cap rendered in about 0.1 s); detection-only before open (K2 caught); the isolation scan (K4 caught; static only); roster-id-only member requests; no path in the notices; dispose cancels (K1 caught by the PR test and my after-load probe). CI is green.
+- Ruling: making `SquadRoot.ForLocalProject` public widens nothing, because the positional record constructor is already public. It is not a #55 gap, because #245's `LinkedTeamDocumentProvider` returns LinkedTeam for any ProjectLocal root whose team is linked.
+- Lesson: in a view model, check every early-return guard for reachability. A guard that is unreachable by invariant still survives its mutant, and needs a justification or deletion under the security-path rule.
+- Method: add probe tests in the PR's test class (using its `Ready`/`Show` helpers); one script applies the sed mutants, runs build + filter-class, and restores with git checkout. Each run takes about 4 s.
+
+### 2026-12-20: PR #244 revision as author (#54, PO decision "narrow the claim"): pushed 6454f01
+- Parker, Ripley and Brett were locked out. I changed comments and the test name only: `TheGitReadIsNotImplementedSoNoCoreCodeTheProviderReachesStartsAProcessButHealth` became `NoReachedCoreTypeReferencesAProcessApiExceptThePinnedHealthEdge`. The summary and the `ProcessReach` remarks now state exactly what the walk proves (reached types; interface and abstract-class implementations; the start type's Core-interface pin; the declared-delegate scan; the single pinned `RunAsync` health edge). They name Kane's N1 (`Lazy<T>`), N2 (non-sealed Core subclass), N3 (`object` delegate) and N5 (`IServiceProvider`) as an accepted residual gap. I rewrote the PR body's AC3 row, table claims and "Remaining limit", and added "Revision by Bishop".
+- Lesson: an under-approximating static walk should say how it under-approximates. Here it checks declared types only and follows implementations only for interfaces and abstract classes. Phrase N1, N3 and N5 as "given to a reached type other than the start type", because the start type's pin does catch them there.
+- My beee6ce product-code approval stands, and I don't review this change. Kane re-reviews it. Local run: 2695 total, 0 failed, 38 skipped. Format is clean.
+
+### 2026-12-20: PR #246 security re-review (#240 narrowed to post-claim, Brett test revision): APPROVE at 5619d3e
+- My R1 (pre-claim and failed-claim paths) moved to #249 by PO decision, so it is out of scope. The narrowed path is sound. EndClaimedTree runs synchronously before agent.DisposeAsync on both Stop and Dispose, and the session is only exposed after OpenAsync, so a caller's stop always sees _claimed.
+- Fail-first in scratchpad/b246r2 with ../bishop246r2-mutate.py (Kane's script plus B1 to B5). K1 to K4 and P1 to P3 all failed named tests. P1 (root-only kill on the real table) now fails the real-process test in 22 s (the 10 s WaitGone bound), with no hang. B1 (no try/catch) and B2 (the stop path skips) were caught. B3 and B4 survived but are equivalent mutants: the claim returns exactly one pid, and EndClaimedTree is inside the _host exchange, so it runs once.
+- Lesson: a real-process test that waits inside the fake dispose (here WaitGone, 10 s) proves "gone by the end of the dispose", not "gone before it". The order needs a separate log-order test in the fake world. Check that both exist rather than reading one as both.
+- Lesson: a surviving mutant is not a gap until it is shown to be non-equivalent. Check what the code upstream guarantees (single claim) and what guards the call site (an Interlocked exchange) before you call it one.
+
+### 2026-12-20: #208 closing PR #254 (author): self-check first use and guard-removal guidance
+- #213 (template + routing.md protocol) had already merged; #208 stayed open only for "#49, #51, #53 fill it in". All three merged with fail-first tables: #223 (17 rows), #215 (22 rows, Windows rows via throwaway #227), #234 (17 rows, first four-column use). #223/#215 predate #213, so two-column tables; safe outcomes live in their ACs.
+- PR #254 changes only docs/security/fail-closed-self-check.md (new "Removing a guard so the result means something" subsection plus a "First use" table) and one sentence in the template comment. No .squad/ files. Labels copied from #208.
+- Gap seen: PRs written with `gh pr create --body` skip the template. #243, #246 and #247 used a hand-named "Security self-check". #246 (process tree kill) had no fail-first row for its failed-kill branch and merged anyway. The doc now says a renamed section, or a check-only section, counts as missing. Reviewers should enforce that.
+- Lesson: when an issue's "Done when" depends on later PRs, check those PRs' bodies directly before claiming the closing keyword is true. Grep the bodies for the heading and count the rows.
+
+### 2026-12-20: PR #245 security re-review (#55, Lambert revision rebased on #244): APPROVE at c6b0b08
+- R1 cleared. The swap-to-home probe and a new parent-folder swap probe are refused by every reader: the decorator, the roster, the config and raw ConfinedFile. Mutants P1 to P5 (pin, identity, too-broad, not handed out, decorator) were all killed.
+- Gap rulings:
+  - (a) Roster and config readers have only the real-path pin. Accepted: a folder replaced at the same path holds attacker content, not home.
+  - (b) A short window inside a single read (rootAsOpened is derived again after the open). Moved outside M3. Follow-up to file: handle-relative opens (openat with O_NOFOLLOW; NtCreateFile with RootDirectory).
+  - (c) The macOS stat-only and statfs-only mutants are equivalent. On Linux, stat is the only guard, and the missing-path test catches it on ubuntu-latest.
+- R2 cleared: M1 to M6 and F3 were killed in about 1 s each, with no hang.
+- Rebase:
+  - X1 and X3 (malformed-request skip removed or narrowed) were killed by #244's traversal test. X1b (every request treated as malformed) was killed by AC1.
+  - X4 (`!= LinkedFollowed`) is equivalent for the enum's two values.
+  - A well-formed request that is not on the roster now starts a cached health run. This is not a risk 13 regression.
+- CI is 11/11 green. Locally: 2760 total, 0 failed, 40 skipped. Comment 7890200718.
+- Lesson: a mutant that substitutes a dummy value can be masked by a later guard. Here (1,2,3) as the team identity tripped the volume check. Build the stand-in so it passes every other guard (same volume as the parent) before calling the guard untested.
+- Method: scratchpad/b245r3 (detached worktree) with ../bishop245r3-mutate.py. It runs 10 classes (582 tests) in about 1 s. The probe file was added and then removed.
+
+### 2026-12-20: PR #247 security re-review (#56 Squad tab, Brett revision rebased on #244): APPROVE at a2dead3
+- R1 cleared: the clause was deleted, the invariant is commented, and `Assert.Empty(vm.Members)` runs before open. Mutants B1 (async roster read on detection) and B1b (synchronous Members fill) failed 6 and 7 tests in about 1.3 s, with no hang. A member can't exist without a roster read, so the empty-Members assertion and the read log together pin the invariant.
+- Risk 13 after #244: BackendAwareDocumentProvider starts health only for Decisions and History, and both are gated behind open. B7 (health on detection), B8 (eager Decisions read) and B4 (no `_load` gate) were all killed. `git range-diff` showed the feature commit identical to the reviewed 5a2ccae, so the earlier SEC-10 and path findings carry over without a re-read.
+- Gaps G1 to G6 ruled not security gaps. I checked each by hand at head: grep for reflection, the readers' supertypes, the IHostedService list, the constructor bodies, and the src/ assembly list. Lesson: a static scan's stated gaps are acceptable when each is verified empty in the current code and behaviour tests cover "when". Check the instances; don't take the list on trust.
+- B9 (`_root.TrySetResult(null)` removed from Dispose) survived, but it is equivalent: document reads wait on `_root` with the tab token, which Dispose cancels.
+- Method: scratchpad/b247r2 (detached), ../bin247/mut.py. The test binary takes `-class`, not `--filter-class`. Each run takes about 1.5 s. Comment 7890372674.
+
+### 2026-12-20 — PR #245 (#55) revising author: narrowed the file-open scan claim
+- Locked out: Parker, Ripley, Lambert. Pushed 5eb77cc to `squad/55-linked-teams` (on top of c6b0b08). Comments and the test name only. No product code, scan behaviour, assertion or guard changed.
+- Renamed `WithTheSettingOffNoTeamFileCanBeOpenedByAnyApiOutsideConfinedFile` to `NoReachedCoreTypeOpensAFileExceptThroughThePinnedEdges`. The summary and the `FileOpenReach` remarks now say what the scan proves: reached types, interface and abstract-class implementations, the start types' interface pin, the declared-delegate scan, and the 14 pinned edges. They list the accepted residual gap by kind: N1 Lazy<T>, N2 a non-sealed Core subclass, N3 an object-typed delegate, N5 IServiceProvider, and P1 a pinned caller's own body (covered by the ConfinedFile and reader behaviour tests). The wording follows #244's ProcessReach.
+- PR body: rewrote the AC 1 bullet and fixed the stale "three types allowed by name and not walked" line. Also updated the fail-first rows and the criterion map ("Kane (a)" is now marked narrowed), and added a "Revision by Bishop" section that cites the PO decision "PO decision: PR #245 narrows its file-open scan claim" and follow-up #258 (in-read swap window).
+- Local: dotnet test 2760 total, 0 failed, 40 skipped. dotnet format clean. My security approval at c6b0b08 stands. Kane re-reviews the wording.
+- Learning: when a static guard has residual gaps the PO accepted, put the "what it proves / accepted gap by kind" text in three places: the test summary, the walker remarks, and the PR's AC row and criterion map. Also find every place in the body that names the old test.
+
+### 2026-12-20: PR #257 security review (#202 ADR-0004 addendum + pin-bump item 7, Ripley): REJECT at d3b30de
+- All four of Ripley's claims hold on the pins (hashes match #187). The only spawn is cliProcess.Start in StartCliServerAsync. _connectionTask is nulled only by CleanupConnectionAsync(List,bool), which only StopAsync and ForceStopAsync call. No reconnect after exit. The agent layers only dispose, never stop. Item 7 is specific enough. CI is 11/11 green.
+- R1: the Residual paragraph says the stray child from the turn-vs-Stop race (#256) "would be orphaned". In fact every stop path cancels _lifetime first, so the turn's token is already cancelled. The SDK still spawns (no pre-spawn cancellation check), then the connect RPC cancels, and the failed-start catch kills the child with Process.Kill(entireProcessTree: true). That is the call decision 1a (amended) bars on macOS, the same one #249 carries. Lesson: when a residual names a consequence, follow the racing call's own cancellation token through the SDK's failure path. The failure path can be the hazard.
+- #256 ruling: not M3-blocking. Milestone it with #249 (M4). Fix option 1 (re-check under _gate) doesn't close the race, and AC1's wording excludes the scenario it describes.
+- Method: ilspycmd installed with --tool-path scratchpad/b257/tools. `-p` on the SDK takes about 10 min. For the small assemblies, decompile to a single file with -r reference dirs, which takes seconds.
+
+### 2026-12-20: PR #257 security re-review (#202, Parker revision): REJECT at 6765ee1
+- R1 substance fixed: the stop paths cancel _lifetime first, the SDK spawns anyway, and the failed-start clean-up kills with Kill(entireProcessTree: true). The diff touches only the Residual bullet. CI is 11/11. Parker's claim that every transport (stdio connect RPC; TCP port read; TCP socket connect) ends in the same kill is TRUE. #256's option 1 vs option 2 ruling, the widened AC1 and the "implementer proposes the past-bound report" sentence are fine. I re-ran spec-check in a detached worktree (scratchpad/b257r) and the output is byte-identical to the body.
+- New R1: step 4 credits StartCoreAsync's catch for every path. For the TCP port read (inside StartCliServerAsync), the kill comes from StartCliServerAsync's own catch. StartCoreAsync's cliProcess is still null there. The same sentence is in #256.
+- R2: Closes #209 is false at merge until #255 (CONTRIBUTING section) merges. The body must state the merge order.
+- Lesson: when a trace lists several failure points under one handler, check where each one throws. A failure inside a callee that never returns its result leaves the caller's locals null, so the caller's catch is not the one that cleans up.
+- Lesson: before approving a closing keyword, re-read every "Done when" item against main, not only the item the PR itself delivers.
+- Comment 7891998057.
+
+### 2026-12-20: PR #257 security re-review (#202 + #209, Brett revision): APPROVE at e58f53c
+- R1 cleared. Step 4 now names the right catch for each path. stdio connect: StartCoreAsync's catch runs CleanupConnectionAsync. TCP port read: StartCliServerAsync's trailing catch runs CleanupCliProcessAsync. The port-timeout `when` filter is false once the caller's token is cancelled. TCP socket connect: ConnectToServerAsync's catch only disposes rpc and stream, so StartCoreAsync's catch runs CleanupCliProcessAsync. #256's bullet matches. Checked in the pinned SDK decompile in scratchpad/b257/src (hash f788257d).
+- R2 cleared: the merge-order line is at the top of the body. #255 is open and closes nothing.
+- spec-check at e58f53c (temporary worktree b257r3, now removed) differs from the paste by one token, `#259` on the M3 drift line. #259 was milestoned 28 s after the body's last edit, so I ruled the paste verbatim. Lesson: spec-check reads live GitHub milestones, so a diff can come from GitHub changing after the paste. Before calling the paste wrong, compare the body's lastEditedAt (GraphQL userContentEdits) with the issue's MilestonedEvent time.
+- CI 11/11 green (one macOS re-run; the flake is filed as #259). Advisory: the revision note still says "no issue tracks this flake". Comment 7892329066.
+
+### 2026-12-20: PR #247 security re-review (#56 Squad tab, Ripley test revision rebased on #245): APPROVE at 7329c71
+- Product code is unchanged. The range-diff shows both earlier commits `=`. The src/ patch against its base (05300b5 then, f35ba44 now) is byte-identical except for the SquadRoot.cs hunk offset and index line. The new commits touch only four test files.
+- Risk 13 after #245 holds. Only LinkedTeamDocumentProvider.ReadAsync reaches the resolver and its health run, and only the tab's document VMs call that, after open. TeamRootSourceFor is `new TeamRootSource(runner)`.
+- My mutants on the factory-as-root rule were all killed in about 2 s: A (Task.Run closure calling health), B (a transitive non-reader helper), C (tab.Team.EnsureLoaded in Create) and D (a resolver call in the root's registration lambda).
+- Linked teams: for a linked team, the roster and model summary come from the local .squad/, and every document returns LinkedTeam. This is accepted word for word by Ripley's interim ruling. #250 must close before M3 closes.
+- Lesson (harness): `cp F F.orig; edit; build; mv F.orig F` restores a file whose mtime is older than the built dll, so the next incremental build skips that project and the run uses a stale mutant. Touch restored files, or rebuild with --no-incremental, before trusting the next row.
+- Method: scratchpad/b247r3 (detached), ../b247r3-mut.sh. Comment 7892333997.
+
+### 2026-12-20: PR #260 security review (#60 Squad 2.0 fixture suite, Kane): REJECT at eca2671
+- R1: row `.github/agents/squad.agent.md` of the SEC-07 link test survives with both ConfinedFile IsInside checks removed. The sentinel is not a capabilities block, so the roster drops it and nothing shows. Kane's "6 cases failed" was really 6 of 7. Lesson: in a "sentinel never appears" test, each row's sentinel must be parseable by the reader of that file, or the row asserts nothing. Count the cases that fail against the theory size.
+- R2: no history.md link row. R3: in the SEC-08 hostile test the open log is empty (an injected Assert.NotEmpty fails 7 of 7), so Assert.All runs over nothing. Lesson: any open-log assertion needs NotEmpty and a read that opens something.
+- R4: the broken-bytes test is a no-throw check. The summary helpers are never empty. Both MaxDepth mutants (health and config) survive all 289 tests, and the config one also survives SquadConfigReaderTests. R5: REFRESHING says to scan but not to scrub. R6: README line 91 contradicts 1f (not a security issue). R7: the paths differ from 1h.
+- Killed: C1 to C4 (config name check, warning echo, health check id, githubToken read as projectKey). The linked layout test observes for real (NotEmpty). The fixtures are clean on a broader grep. CI 11/11.
+- Method: scratchpad/b260 (detached), ../b260-mut.sh (perl subst, build, `-class`/`-method`/`-namespace`, restore and touch). Comment 7892680449.
+
+- PR #260 (#60) re-review at 08d8ab8 (Brett revised it while Kane was locked out): APPROVE. R1 to R7 are closed. My own mutants:
+  - path-walk IsInside: 7 failed
+  - both IsInside checks: 8 failed
+  - handle-only IsInside: survives the suite but is killed by ConfinedFileTests.AFolderSwappedForALinkBetweenTheCheckAndTheOpenIsRefused
+  - !Follow(): 8 failed
+  - health MaxDepth: 34 failed
+  - config MaxDepth: 34 failed
+  - ValidId: 6 failed
+- Ruled that a NUL or U+FFFD in a roster DisplayName is not a defect. SEC-11 covers ids only. WB-052 says to keep names as written. SEC-10 is applied at render: SquadMemberViewModel calls SquadText.Show, which goes through ApprovalText.Shorten and MakeVisiblePart (#247). No issue filed.
+- Lesson: before ruling on core-layer "bad bytes kept", trace the display consumer on main. The SEC-10 obligation sits at render.
+
+### 2026-12-20: #61 (WB-061) M3 security review, author: PR #265, PASS with one tracked blocker
+- Deliverable per decision 1h: `docs/security/m3-file-access-and-spawning-review.md` plus the SEC-04 to SEC-08 and SEC-12 checklist rows (all Passing, 100 cited test names checked against tests/). Base main 97732f2. Local run: 2765 passed, 0 failed, 30 skipped.
+- Blocker: #250 (already filed). New deferred findings in M4: #261 (absolute PATH entries inside the project), #262 (descendants that outlive or escape the squad child), #263 (global follow setting, so a repo chooses the folder), #264 (squad health's git; hardening with GIT_CONFIG_COUNT).
+- The PR body states the merge condition: "Closes #61" holds only after #250 merges and the PO accepts the M4 deferrals.
+- Method: traced Squad 2.0.0's own health path in /opt/homebrew/lib/node_modules/@bradygaster/squad-cli. resolveTeamSquadDir returns the team folder itself when it holds team.md. stateLocation external gives ~/.squad/projects/<key>. orphan and two-layer backends run git via execFileSync. Probed git 2.56.1 with core.fsmonitor, pager, sshCommand, diff.external, askpass, gpg.program and hooksPath hooks: rev-parse, ls-tree, cat-file and notes show ran none of them.
+- Lesson: "hostile PATH entry" has an absolute form. Check whether the locator and the env reducer even know the project; here neither signature takes it.
+- Lesson: when rewriting markdown table rows by ID prefix, a gaps table with the same IDs also matches. Match on the full row label, and diff the deletions before committing.
+
+### 2026-12-20: PR #266 security review (#57 WB-057 configured hosts, Parker Core + Lambert App): APPROVE at ef8552a
+- Core: SquadClientsReader(ISquadConfigReader) uses ForLocalProject, then the confined config read. It opens one file, does not follow teamRoot, runs no health and starts no process. SquadClients carries only Status and Clients. The implementation is internal and pinned.
+- New session: the read starts only after a Found Squad detection, runs in Task.Run on a linked CTS, is cancelled by a new folder and by Dispose, and a stale result is dropped. It is not part of IsChecking, CanStart or StartAsync. Fail-closed on an exception or a non-Read status. SEC-10: fixed text only.
+- The extra pins (Gated, Roots, 6 namers, 2 uses) tighten the check and open no read path.
+- My mutants: 12 killed, none hung. The R2/R3 bounds were 10 s. M8 (the cancel catch) is equivalent, because the stale drop covers it. M4 (TeamRoot added to SquadClients) survives the full suite. Advisory only: nothing asks for a member-set pin.
+- CI is 11/11. Local run: 2861/0/40. The tab's move to ISquadClientsReader after #250 is still to be reviewed from the range-diff. Comment 7894431235.
+- Lesson (harness): this repo runs on Microsoft.Testing.Platform. Failed lines look like `failed Name (Ns)` and the summary has `total:` and `failed:`. Grepping for VSTest's `Failed X` finds nothing, so a red run reads as an empty list.
+- Lesson: a "type exposes only X" property that a decision states but no test pins is worth one mutant (add a member). If it survives, it is an advisory unless the ruling asks for the pin.
+- Method: scratchpad/b266/wt (detached), b266-mut.sh, b266-run.sh, b266-run2.sh.
+
+### 2026-12-20: PR #267 security review (#250 Squad tab via ISquadRootResolver, Lambert App + Parker Core): APPROVE at 2e562a7
+- Risk 13: ResolveAsync is called only in LoadAsync, reached through StartLoad when IsOpen is set. Followed root = (teamReal, teamReal, ...), so ProjectDirectory is the team folder and the roster, config, documents and health all stay under it. With Linked(null), the explanation is escaped (status and document notice) and nothing is read. Fail closed: a throw, a null answer or a mismatched Source each give ReadableRoot null. ForLocalProject is internal, with no App or Cli caller.
+- Mutants: 17 that compiled were killed, none hung (1.6 to 1.9 s). The method pin `TheSquadTabResolvesTheRootOnlyOnItsLoadPath` matches Owner.MethodName only. A same-named overload `LoadAsync(ProjectInfo)` or a nested type's `Pre.LoadAsync` called from DetectAsync gets past it, but 12 behaviour tests kill both. That is advisory A1.
+- CI 11/11. Local run: 3109/1/40. The failure was SessionFeedTests.TheUiStaysResponsiveWhileAStreamRuns, which the PR does not touch and which passes 3/3 alone (A2, no issue). Comment 7894843799.
+- Lesson: a pin that maps compiled bodies back to the source method by name can be evaded by name collisions (overloads, nested types). Pair it with a behaviour test, or match on the MethodBase.
+- Lesson (harness): run `dotnet build` from inside the worktree. From outside, global.json is not picked up, a newer SDK is used, and new analyzers (CA2027) break the build in files the PR does not touch.
+- Method: scratchpad/b267/wt (detached), scratchpad/b267/mut.py.
+
+### 2026-12-20: PR #267 security re-review (delta 2e562a7..af2a226, Brett): APPROVE at af2a226
+- Product change: `internal Task<SquadRootResolution?> RootForDocuments => _root.Task`. It is a read-only view of the readonly TCS, with no setter and no TCS exposed. Only tests call it, and the only InternalsVisibleTo is Workbench.Tests. Risk 13, SEC-07 and fail-closed are unchanged.
+- Test-only: FakeSquad.ResolveWith and DisposingTheTabCancelsAnInFlightResolve (SEC-08: the resolve gets the load's token, Dispose cancels it, and nothing is read). No assertion was weakened.
+- CI 11/11. Local run: 2888/0/28. Comment 7895918443.
+- Lesson: a test hook that exposes `TaskCompletionSource.Task` and not the TCS is a read-only observation. Check that the field is readonly and that src has no caller.
+
+### 2026-12-20: PR #266 security re-review (rebase onto 4d437bd after #250; commit 6 by Ripley): APPROVE at b4a8d57
+- Range-diff run locally: commits 1 and 3 changed in context lines only, and 2, 4 and 5 are identical. 4 and 5 still touch only HeadlessUiTurns.cs and NewSessionHostsTests.cs.
+- Commit 6: the tab calls `_clients.ReadAsync(project, ct)` only in LoadAsync, after ResolveAsync, and always for the detected project, never `root`, so teamRoot is never followed.
+  - Resolver failure: no read, shows Unknown, no warning.
+  - Linked(null): reads the project's own config, which ruling section 2 allows.
+  - Only Read can warn. A cancellation posts nothing.
+- Pins: +2 boundary names, + `PinnedHostsCallers=[LoadAsync]`. I diffed every `-` line in tests/ against main; nothing from #250 is weaker.
+- Mutants: 9 of 9 killed (B1 followed root, B2 read after a resolver failure, B3 exception fails open, B4 Unreadable warns, B5 read in detect, B6 a LoadAsync overload called from detect, B7 read in Dispose, B8 no escape, B9 cancel shows unknown). B6 gets past the name pin but is killed by behaviour tests (A1 carried).
+- A2: the detail-screen read-nothing test does not see FakeSquad.Hosts, because it is a separate fake.
+- CI 11/11. Local run: 3182/0/40 (the PR says 3183; the difference is in discovery only). Comment 7896987650.
+- Lesson: when a fake is split out (FakeSquad.Hosts), the older "Calls is exactly X" behaviour tests stop seeing that path. Check which test now covers it.
+- Lesson (harness): with MTP and xUnit v3, filter by class with repeated `--filter-class "*.Name"`. My `--filter-query` path form matched 0 tests and still exited cleanly.
+- Method: scratchpad/b266r/wt (detached), scratchpad/b266r/mut.py.
+
+### 2026-12-20: PR #268 security review (#58 WB-058 "Working now" strip + roster matching, Lambert): REJECT at a0dd96e
+- B1, check 4: `TranscriptRecorder.MemberNameOf` puts `MemberAttributor.NameOf(agentId)` (the raw AgentDisplayName) into `TranscriptEntry.MemberName`, with no Prepare or bound. `JournalRecord.Entry` journals it as memberName. On main this path is dead, because the translator always sets `RuntimeMember(agentId, null)`.
+- Probe results: a ghp_ token is kept unredacted. A 200k-character name stays 200k. A name over 1.1 MB makes `JournalRecordTooLargeException` escape `Journal()`, because its catch only shortens Text, and that fails the session.
+- Required: Bounded() on the marked name, plus fail-first tests for redaction, the bound, and no session failure.
+- Passing: SEC-10 (label and name in one string, fixed MatchedText, raw ordinal-ignore-case match), risk 13 (event raised only in LoadRosterAsync's post, exactly the two add_/remove_ pins), and attribution hiding. My mutants: 11 killed, none hung (about 2 s). X8, the match note always visible, is equivalent. CI 11/11. Comment 7897198685.
+- Lesson: when a PR starts filling a field that was always null on main, trace every sink of that field (journal, UI) and check that each one redacts and bounds it. A test that covers the sibling field (Dispatch.MemberName) does not cover the new one.
+- Lesson (harness): this test exe ran the xUnit v3 native runner (`-class Full.Name`), not MTP's `--filter-class`. Check `--help` first.
+- Method: scratchpad/b268/wt (detached), b268/run.sh, b268/mut.py.
+
+### 2026-12-20: PR #268 security re-review (delta a0dd96e..89dde65, Ripley): APPROVE at 89dde65
+- B1 is fixed. `MemberNameOf` now returns `Bounded(member.Name ?? Members.NameOf(id))`. Every entry is built in `Make`. The `Journal()` record-too-large fallback builds a new entry with both Text and MemberName cut to 25,000 chars. Dispatch is not journaled, so dropping it in the fallback loses nothing.
+- Probes (temporary tests, reverted):
+  - ghp_ in a dispatch name, an event name and on streamed and final text: absent from the mark, Dispatch.MemberName, ActiveMember, TranscriptStyle.Attribution/AccessibleName and the raw journal.
+  - 200k name: 100,012 chars.
+  - 1.2M-char name through PumpAsync: the session stays Running.
+  - 100k control-char text plus a 200k control-char name: the fallback cuts the name to 25,012.
+  - Withheld path, 30M-char name: only the notice reaches the strip, the mark, the label and the 694-byte journal.
+- The ToolResult end rule uses an ordinal FindIndex on ToolCallId. A null id, another id, or a non-result kind ends nobody, so no one can clear or spoof another member.
+- Mutants: Y1-Y5 and Y8 killed. Y6 (OrdinalIgnoreCase) and Y7 (prefix) survive. The code is correct and the line predates this delta (A1).
+- A2: the name is re-redacted on every entry from the raw name stored in MemberAttributor. That costs about 1.6 s per entry for a 30M-char name.
+- CI 11/11. Local run: 90/0 over the 5 classes. Comment 7897852814.
+- Lesson: to reach the redactor's withheld path without a hook, feed it about 30M chars. 1M is not enough to hit the 1 s timeout.
+- Method: scratchpad/b268/mut2.py, comment2.md.
+
+### 2026-12-20: M3 exit security, #62 step 2/4: PASS-WITH-PO-ITEMS at 6b9c4ac
+- Merged equals reviewed for #247, #260, #265, #266 and #267. For #247, Parker's Core approval at 5a2ccae still holds: the Core patch interdiff against 7329c71 is empty.
+- #218 confirmed: my REJECT was CI-only, #233 was fixed by #238, and the code is unchanged since the merge.
+- #268 confirmed (Parker and I approved 89dde65). Correction to Kane's evidence: his test approval is at a0dd96e, so the B1 delta had no test-role review.
+- Correction to "repeat-run green since #238": macOS failed on 05300b5 and 4d437bd, both in SessionStopperTests.StopDuringStarting... It is a test race and has no issue (A1).
+- F3 is live in the UI since #267. A followed team's health runs with the followed folder as its cwd, which #263 and #264 do not mention (A2).
+- Kane's B2 compares health against $L. The app runs it in $T.
+- Docs PR #270 (squad/62-checklist-sync, fa2c7b6) updates the SEC-08, SEC-09 and SEC-11 rows.
+- Local run of the SEC-04/07/08/09/11/12 traits: 649/0/16. Comment 7898940898.
+- Lesson: "green since X" needs a check of the run list on main, not only the head. A docs-only commit failing a session test is a flake signal.
+- Lesson: when a PR makes a dormant setting reachable from the UI, re-read the deferred findings tied to that setting. Also check what else that setting now steers, such as a process's cwd.
+- Method: scratchpad/m3 (wt for the PR, edit.py, comment.md).

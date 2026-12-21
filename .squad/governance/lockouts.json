@@ -715,10 +715,9 @@
     {
       "subject": "pr-218",
       "paths": [
-        "src/Workbench.Core/SquadContext/GitContextReader.cs",
         "tests/Workbench.Tests/SquadContext/**"
       ],
-      "state": "revision-assigned",
+      "state": "revision-submitted",
       "lockedAuthors": [
         "lambert",
         "parker",
@@ -727,16 +726,281 @@
         "kane"
       ],
       "reviewer": "bishop",
-      "reason": "Lookup order inverted vs git: leading [ checked before @[, so [::1]:a@[git:SECRET]/x:r and [::1]:SECRET@[::2]:r shown verbatim (regression vs 5e1d37a). Clear: search @[ first, fall back to leading [; named rows failing under current order",
+      "reason": "Rule 1 halves (no second [, no second ]) untested individually; each removable alone with 159/159 passing. Clear: rows [::1]:a@[git:SECRET -> (hidden) and [::1]:o/x] -> (hidden), each failing with only its own check removed. No leak found.",
       "overrides": [
         {
           "author": "kane",
           "by": "user",
-          "reason": "PO (Chris) authorized fail-closed rewrite of SanitizeRemoteUrl bracket handling after deadlock",
-          "at": "2026-12-19T18:56:10.730Z"
+          "reason": "PO (Chris) authorized Kane to add two rule-1 test rows after Bishop's tests-only reject",
+          "at": "2026-12-19T20:03:19.534Z"
         }
       ],
-      "updatedAt": "2026-12-19T18:56:13.712Z",
+      "updatedAt": "2026-12-19T21:26:35.294Z",
+      "successor": "kane"
+    },
+    {
+      "subject": "pr-234",
+      "paths": [
+        "src/Workbench.Core/SquadContext/SquadDocument*.cs",
+        "tests/Workbench.Tests/SquadContext/SquadDocumentProviderTests.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "bishop",
+      "reason": "Public result type omits StoredOnBackend and LinkedTeam required by team decision 1d; clear by adding both outcomes (unreturned by #53) or a recorded amendment to 1d",
+      "overrides": [],
+      "updatedAt": "2026-12-20T00:00:12.033Z",
+      "successor": "ripley"
+    },
+    {
+      "subject": "pr-236",
+      "paths": [
+        "src/Workbench.Core/Runtime/Copilot/CopilotPermissionHandler.cs",
+        "src/Workbench.Core/Approvals/*.cs",
+        "tests/Workbench.Copilot.Tests/PermissionPayloadTests.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "lambert"
+      ],
+      "reviewer": "bishop",
+      "reason": "R1: null path/content on a file-edit side drops or blanks paths while allowing; must refuse unseen and deny, named fail-first tests. R2: refused write/mcp journal entries falsely say payload not sent; fix and add journal tests for ceiling and field-length refusals",
+      "overrides": [],
+      "updatedAt": "2026-12-20T00:21:21.362Z",
+      "successor": "parker"
+    },
+    {
+      "subject": "pr-238",
+      "paths": [
+        "src/Workbench.Core/Processes/*.cs",
+        "tests/**/Architecture*.cs",
+        "tests/**/ProcessTreeTests.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "kane"
+      ],
+      "reviewer": "bishop",
+      "reason": "No regression guard: reverting ProcessTree to Kill(true) passes all tests; add architecture test that only ProcessTree calls Process.Kill(true) across product and test projects, shown red; file and link Copilot SDK dispose follow-up issue",
+      "overrides": [],
+      "updatedAt": "2026-12-20T01:08:06.533Z",
+      "successor": "parker"
+    },
+    {
+      "subject": "pr-243",
+      "paths": [
+        "scripts/test-copilot-runtime-integrity.sh"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "brett"
+      ],
+      "reviewer": "bishop",
+      "reason": "New fail-closed branches lack named tests shown failing with guard removed: R1 readiness token check, R2 30s start deadline (must fail not hang, bounded), R3 unreadable-port check (test or written justification)",
+      "overrides": [],
+      "updatedAt": "2026-12-20T15:21:44.326Z",
+      "successor": "kane"
+    },
+    {
+      "subject": "pr-244",
+      "paths": [
+        "tests/Workbench.Tests/Architecture/ProcessReach*.cs",
+        "tests/Workbench.Tests/SquadContext/BackendAwareDocumentProviderTests.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker",
+        "ripley",
+        "brett"
+      ],
+      "reviewer": "kane",
+      "reason": "ProcessReach still evadable (N2 virtual Core class subclass, N3 object-typed delegate, N1 Lazy, N5 IServiceProvider); close gaps or narrow claims + decision that residual gap is acceptable for AC3",
+      "overrides": [],
+      "updatedAt": "2026-12-20T15:41:58.909Z",
+      "successor": "bishop"
+    },
+    {
+      "subject": "pr-246",
+      "paths": [
+        "tests/Workbench.Copilot.Tests/FirstTurnClaimTests.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker"
+      ],
+      "reviewer": "bishop",
+      "reason": "Real-process test never checks the child (_child=0 at stop); gate the claim on the child report, assert child running before StopAsync, show root-only kill fails",
+      "overrides": [],
+      "updatedAt": "2026-12-20T15:59:51.980Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-245",
+      "paths": [
+        "tests/Workbench.Tests/Architecture/FileOpenReach*.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "parker",
+        "ripley",
+        "lambert"
+      ],
+      "reviewer": "kane",
+      "reason": "FileOpenReach evadable by N1 Lazy, N2 non-sealed subclass, N3 object, N5 IServiceProvider, P1 pinned-edge body misuse; claims say no other way to open a file; stale AC1 bullet. Close gaps or state them + PO acceptance",
+      "overrides": [],
+      "updatedAt": "2026-12-20T18:06:44.184Z",
+      "successor": "bishop"
+    },
+    {
+      "subject": "pr-257",
+      "paths": [
+        "docs/adr/0004-agent-runtime.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley",
+        "parker"
+      ],
+      "reviewer": "bishop",
+      "reason": "R1: step 4 names StartCoreAsync catch for TCP port-read; kill comes from StartCliServerAsync's own catch (also in #256). R2: body must state #257 merges after #255 for Closes #209 to hold",
+      "overrides": [],
+      "updatedAt": "2026-12-20T18:40:35.221Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-247",
+      "paths": [
+        "tests/Workbench.Tests/Architecture/SquadRead*.cs",
+        "tests/Workbench.Tests/App/Sessions/*.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "lambert",
+        "brett"
+      ],
+      "reviewer": "kane",
+      "reason": "R1: read inside SquadTabViewModelFactory.Create (called on every detail-screen build) caught by nothing; G4 overstates. Pin factory under no-reader-call rule or test via real factory with recording fake; reword G4",
+      "overrides": [],
+      "updatedAt": "2026-12-20T18:51:32.519Z",
+      "successor": "ripley"
+    },
+    {
+      "subject": "pr-260",
+      "paths": [
+        "tests/fixtures/squad/*.md",
+        "tests/Workbench.Tests/SquadFixtures/*"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "kane"
+      ],
+      "reviewer": "bishop",
+      "reason": "R1 README line 91 contradicts decision 1f; R2 layout departs from decision 1h without amendment",
+      "overrides": [],
+      "updatedAt": "2026-12-20T19:34:47.361Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-265",
+      "paths": [
+        "docs/security/m3-file-access-and-spawning-review.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "bishop",
+        "kane"
+      ],
+      "reviewer": "ripley",
+      "reason": "R1: attempts-table row and PR body F3 row say squad.agent.md is read from the followed Squad folder; code reads it from the followed team folder (parent of .squad when nested); match the doc's F3 row",
+      "overrides": [],
+      "updatedAt": "2026-12-20T20:20:15.900Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-267",
+      "paths": [
+        "src/Workbench.App/ViewModels/Squad/SquadTabViewModel.cs",
+        "tests/Workbench.Tests/App/Sessions/SquadTabTests.cs",
+        "tests/Workbench.Tests/App/Sessions/SquadTabFakes.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "lambert"
+      ],
+      "reviewer": "kane",
+      "reason": "R1: removing _root.TrySetResult(resolution) in linked-not-followed branch hangs both tests to 60s guard. R2: removing _root.TrySetResult(null) in fail-closed branch hangs 4 new tests (+1 pre-existing) to 60s guard. R3: ResolveAsync ct replaced with CancellationToken.None passes all tests; need a test that closing the tab cancels the resolve",
+      "overrides": [],
+      "updatedAt": "2026-12-20T22:48:14.251Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-266",
+      "paths": [
+        "tests/Workbench.Tests/App/Sessions/NewSessionHostsTests.cs",
+        "tests/Workbench.Tests/App/Sessions/HeadlessUiTurns.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "lambert",
+        "ripley"
+      ],
+      "reviewer": "kane",
+      "reason": "R3: ScheduledTaskTracker self-check only probes TaskScheduled; dropping TraceOperationBegin passes all tests and lets N3f/N3g survive. Add an async probe, count that event, assert >=1, show dropping it fails",
+      "overrides": [],
+      "updatedAt": "2026-12-21T00:49:21.466Z",
+      "successor": "parker"
+    },
+    {
+      "subject": "pr-266-tab-hosts",
+      "paths": [
+        "src/Workbench.App/ViewModels/Squad/SquadTabViewModel.cs",
+        "tests/Workbench.Tests/App/Sessions/SquadHostsTests.cs",
+        "tests/Workbench.Tests/App/Sessions/SquadTabFakes.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "ripley"
+      ],
+      "reviewer": "kane",
+      "reason": "R4: hosts-read ct covered only by 60s hang guard (main) and not at all (not-followed); R5: read from Dispose via delegate built in LoadAsync evades pin and tests. Clear when both fail fast.",
+      "overrides": [],
+      "updatedAt": "2026-12-21T00:49:21.568Z",
+      "successor": "brett"
+    },
+    {
+      "subject": "pr-268-core",
+      "paths": [
+        "src/Workbench.Core/Runtime/MemberAttributor.cs",
+        "src/Workbench.Core/Sessions/ActiveMembers.cs",
+        "src/Workbench.Core/Sessions/TranscriptEntry.cs",
+        "src/Workbench.Core/Sessions/TranscriptRecorder.cs"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "lambert"
+      ],
+      "reviewer": "parker",
+      "reason": "R1: member name journaled raw (unredacted, unbounded); R2: member stays working if subagent.completed/failed never arrives, must also end on task tool.execution_complete. Clear with fixes plus fail-first tests.",
+      "overrides": [],
+      "updatedAt": "2026-12-21T01:25:07.173Z",
+      "successor": "ripley"
+    },
+    {
+      "subject": "pr-270",
+      "paths": [
+        "docs/security/checklist.md"
+      ],
+      "state": "cleared",
+      "lockedAuthors": [
+        "bishop",
+        "brett"
+      ],
+      "reviewer": "ripley",
+      "reason": "Line 185 SEC-11 detail row still 'Proposed (see gaps)'; must be 'From AC' naming the WB-051 tests, plus a WB-052 row.",
+      "overrides": [],
+      "updatedAt": "2026-12-21T02:17:15.395Z",
       "successor": "kane"
     }
   ]

@@ -158,3 +158,199 @@
 - 2026-12-19 PR #230 (#50 Squad health) revision as Parker's successor. Kane and Bishop R1: FakeSquad `AppendCallAsync` used `File.AppendAllTextAsync`, which on POSIX takes a shared flock and no O_APPEND, so the concurrent `--version` and `health --json` calls lost or overwrote lines. Fix 827014c: `FileStream(FileMode.Append, FileAccess.Write, FileShare.None)` with the retry on every OS (FileShare.None is flock LOCK_EX|LOCK_NB on Unix). 6ea635d: the fake prints `--version` 2.0.1, unlike the fixtures' cliVersion 2.0.0 (Kane advisory). Direct concurrent-start loop: old 127/150 bad, new 0/150 idle and 0/300 loaded. Health namespace under 36-proc load: new 20/20, old 7/10. CI 50506498513 all green, and the macOS FirstTurnClaimTests flake did not recur. Base 6d75867 contains ba3ce92. Learnings: the squad/50 branch was held by another worktree, so work detached and push HEAD:branch. Sandbox and unsandboxed TMPDIR differ, so use the scratchpad path for files shared across both.
 
 - 2026-12-19 PR #218 (#59 Info tab) revision as successor (Lambert, Parker and Brett locked out). Kane's re-review at 61dc873: scp addresses where a '/' comes before the ':' after a bracket (`[git:SECRET]/x:r`, `git@[user:pa]/SECRET@h:r`, `x::[git:SECRET]/y:r`) fell through to "local path". Git treats them as SSH because the first ':' (inside the brackets) comes before the '/'. Fix 5e1d37a: a remainder starting with '[' that contains a ':' must hold IPv6 in the brackets, with only ':' after them; otherwise it is hidden. New SEC-13 test AnScpHostThatStartsWithABracketIsCheckedWhereverItsColonIs. Fail-first: guard off, 6/6 rows fail in about 2 s; follow-char check off, 1 row fails. Added two self-check rows to the PR body. CI 50507945738 all green. #231 (Bishop A1) left out of scope.
+
+- 2026-12-19 PR #238 (Kane, closes #233) review of correctness and tests: REJECT at 668a146. Comment https://github.com/cwoodruff/squad-workbench/pull/238#issuecomment-7877607407.
+  - Root cause and fix are sound: the macOS tree kill SIGSTOPs, and the orphaned root's exit SIGHUPs the whole group. The launchd loop went 4/15 to 0/15. CI was green.
+  - Rejected because nothing fails when the fix is reverted: ProcessTreeTests passed 2/2 and Architecture passed 174/174 with it reverted. Asked for an IL architecture guard against Process.Kill(true) outside ProcessTree, and for the promised SDK follow-up issue to be filed and linked.
+  - SDK 1.0.29 references Process.Kill(Boolean). SessionStopper calls runtime.StopAsync, and the client dispose runs before KillTree, so the app's main stop path is still exposed.
+  - Owed by me: a spec-change to the 2.12 note that says Process.Kill(entireProcessTree: true) is [Certain] on all three systems.
+  Learnings:
+  - For a fix whose hazard can't be reproduced in a test, mutate the fix away and run the suite. If it stays green, ask for an API-usage guard (IlReferences pattern) rather than accepting CI repeat-runs.
+  - Without ilspy, a one-file `dotnet run scan.cs` with System.Reflection.Metadata lists MemberRefs and their signature blobs. That is enough to prove which overload a third-party assembly calls.
+  - The sed `if (true)` mutation fails the build silently through warnings-as-errors (unreachable code). Use a runtime-false env-var condition instead.
+
+- 2026-12-19 PR #238 (closes #233) re-review of Parker's successor revision: APPROVE at f6e78d8. Comment https://github.com/cwoodruff/squad-workbench/pull/238#issuecomment-7877992111.
+  - R1 met. I put callers back in Core, Copilot.Tests, App and FakeAgent: a direct call, a closure with a variable argument, an async MoveNext, and a method group. Each turned its TreeKillTests row red and named the method.
+  - Reverting ProcessTree's own macOS branch stays green. That is by design (ProcessTree is allowlisted) and was accepted in R1.
+  - R2 met: #240 is linked.
+  - Blinding IsTreeKill turned the canary red. Discovery finds all 9 sln projects.
+  - Full suite without Live: 2467 passed, 19 skipped, 0 failed. CI and the repeat-run were 20/20 on all OSes. The spec note is in #241.
+  Learnings:
+  - When mutating to test an IL guard, check the build output: IDE0005 (an unused using) fails the build, and `--no-build` then runs the guard against stale assemblies, so it "passes". Remove the now-unused using too, and confirm 0 errors before reading the test result.
+  - A coordinator's restatement of my rejection can over-ask: here, "TreeKillTests must go red" for the ProcessTree revert. Check it against my original comment, and report the gap between the two explicitly instead of silently adopting the stricter version.
+
+- 2026-12-20 PR #242 (Kane, closes #237) review: APPROVE at d7227c2. Comment https://github.com/cwoodruff/squad-workbench/pull/242#issuecomment-7886869161.
+  - The fake's File.WriteAllText holds FileShare.Read (not None, as #237 said). The old File.ReadAllText conflicts with it on Windows. The shared read (ReadWrite|Delete) plus a loop until there is a whole line fixes it with no change to the bound. The assertion is stricter: a whole line, not just that the file exists.
+  - Evidence run 50625148517: the windows control log shows #237's exact IOException. Old code 1/30, fix 0/30. CI green.
+  Learnings:
+  - For a Windows sharing-violation flake, check the writer's FileShare and the reader's requested share against each other in both open orders. The deterministic semantics carry the proof. A 1/30 vs 0/30 loop only confirms it.
+  - A PR from the owner account can't get a formal approval, so post the verdict as a PR comment.
+
+- 2026-12-20 PR #244 (#54 state-backend-aware documents) revision as Parker's successor. Bishop R1: `IsMutableState` accepted any non-empty history id, so under a non-local backend `../../.ssh` and off-roster ids were labelled StoredOnBackend (and started `squad health`) before #53's roster/segment checks. Fix beee6ce: `SquadDocumentProvider` exposes its pre-open checks via internal `ISquadDocumentRequestCheck` (same `ResolveAsync` its ReadAsync uses); the wrapper runs it before asking for the backend; `IsMutableState` removed. Kane: AC 3 guard rewritten as a sound reachability walk (`tests/.../Architecture/ProcessReach.cs`): every Core type reachable via IL/signatures plus every Core implementation of a reached interface/abstract type; health exempted by name (`SquadHealthRunner.StateBackendSource`). Fail-first: check skipped -> 13 failed in 1.0 s; Kane's sibling probe and an injected git reader each fail only the walk test. Local: 2693 total, 0 failed, 38 skipped; format clean. Learnings: when a wrapper must keep an inner provider's refusals, expose the inner's validation as an interface the inner also uses, rather than duplicating it. IL guards must follow interfaces to implementations or injected dependencies escape them; liveness asserts (expected types reached) keep the walk from silently going empty.
+
+- 2026-12-20 Ruled on Parker's request to amend decision 1f for #55 (PR #245): ACCEPTED. `ISquadRootResolver.ResolveAsync(ProjectInfo, CancellationToken)` has no HealthResult, because SEC-13 forbids a public SquadContext interface from naming health types. Team-root paths come through internal `ISquadTeamRootSource` / `SquadHealthRunner.TeamRootSourceFor`, the same pattern as #244. Conditions: risk 13 (no resolver or document-provider calls on the start path; the scan should cover both when #56 lands), risk 9 refusals on the health-supplied paths, SEC-12 (paths not logged unredacted), and the merge-order rebase of the composition root with #244. Recorded via squad_decide; comment posted on #245. Learning: when a decision sketch conflicts with a security architecture test, the test wins. Amend the sketch to the existing boundary pattern and carry the side effects forward as conditions (here, a hidden health run).
+
+- 2026-12-20 PR #245 (#55 linked teams) revision as Parker's successor, pushed 1d310c6. Bishop R1: the string-based IsTooBroad let the macOS Data-volume firmlinks through (/System/Volumes/Data/Users, /System/Volumes/Data, data-volume home). The fix is `FileIdentity` (P/Invoke stat; on macOS the volume is the statfs f_fsid, because APFS group volumes share st_dev, which I verified with stat: / and /System/Volumes/Data both 16777234; Windows uses FILE_ID_INFO). It compares against home, each folder above home, and the volume root (parent on another volume), and fails closed. Kane K1: added a FileOpenReach scan (resolver plus decorator reach no file-open API outside ConfinedFile; FileIdentity and TeamRootSource allowed by name). Fail-first: identity off gives 10 failures (all 3 firmlinks); Kane's K1 and K2 probes each fail the scan while the runtime recorder test still passes. Learnings: on macOS, st_dev does not tell APFS volumes in a group apart; use statfs fsid. Prefer a reach scan to a FIFO trap for "no open by any API", because a trap misses swallowed exceptions and needs a hang bound.
+
+- 2026-12-20 PR #243 (#235) test re-review at bde9a49 (Kane's revision after Bishop's R1 to R3 REJECT): APPROVE. I ran fail-first in my own detached worktree and bed: the six committed controls, plus a real serve start, without dotnet. M1 (token), M2 (deadline), M3 (port regex) and M5 (Python mode gate) each failed their named control. M2 failed at the outer limit, not as a hang. No servers were left. The real cases are unchanged apart from the serve_download wrapper, and a failed start still calls fail. The fault modes are gated twice (SERVER_CONTROL set only in the control subshell, and serve_download's allowlist). CI run 50631306817 is green; on Windows, 241 passed with all 6 controls. Advisory: the KILL fallback skips the EXIT trap. Learning: build my own bed from the committed script by line range rather than reusing the author's bed, so the evidence is independent; make each mutant with a one-line substitution and check that it applied.
+
+- 2026-12-20 Ruled on PR #247 (#56 Squad tab) against decisions 1b and 1g: ACCEPTED Parker's amendment. `SquadRoot.ForLocalProject` is public as an interim contract (narrower than the public record constructor; confinement stays in the readers; LinkedTeamDocumentProvider covers stale callers after #245). The tab uses it until #55 merges. Filed follow-up #250 (M3, squad:lambert, blocked by #55): the tab resolves via ISquadRootResolver in LoadAsync only (risk 13), handles Local / Linked-followed / Linked-null, and Parker makes ForLocalProject internal again with a pin test. It must close before M3 closes; I check at the milestone review. Recorded via squad_decide; comment posted on #247. Learning: when a downstream PR needs an upstream contract that isn't merged yet, accept a narrow interim public surface only with a tracked, milestone-bound revert issue, and name who owns each half.
+
+- 2026-12-20 #209 second pass, PR #255 (branch squad/209-restore-spec-check-docs, docs only). The script and tests were already merged in #216 (28a1464), but the squash had no CONTRIBUTING change: merge commit 65c2795 on the #216 branch resolved a CONTRIBUTING conflict by taking main's side, which dropped the "Specification drift check" section. #255 restores it byte for byte from c3ef07f (cmp identical), +18 lines. spec-check on f2716fd exits 1 with the same 7 pre-existing findings, filed as #251 (non-block follow-ups in M2/M3/M4, needs a PO ruling on 1.9), #252 (#43 milestone and body), and #253 (#24/#26 bodies vs S5). Last done-when item: #241 summarized the script output rather than pasting it. I flagged that as a PO call in the PR (Closes vs Refs). Learnings:
+  - After a squash merge, check `git show --stat <squash>` against the PR's intended file list. A main-side conflict resolution in a "Merge main" commit can silently drop a file from the PR, while the commit messages still say it was changed.
+  - Filing drift follow-ups into a milestone grows the very drift #251 reports. Note this in the PR so nobody reads it as new drift.
+
+- 2026-12-20 #202 (ADR-0004 pin-bump list: no restart or reconnect path starts a runtime outside the first turn). PR #257 (branch squad/202-pin-bump-no-restart-spawn, head d3b30de, spec-change) adds the #202 addendum and pin-bump item 7. It is docs only. Bishop reviews it, and the PO's merge approves it.
+  Finding on SDK 1.0.29, Squad.Agents.AI 2.0.0 and MAF 1.28.0: no restart, reconnect or recovery path starts a runtime. The assembly hashes match the #187 addendum.
+  - The only spawn is `cliProcess.Start()` in `StartCliServerAsync`, reached through `StartAsync` when `_connectionTask` is null.
+  - Only `StopAsync`, `ForceStopAsync` and `Dispose` clear `_connectionTask`. A faulted start stays cached.
+  - When the runtime exits, only the JSON-RPC connection is disposed (ConnectionLostException), so later calls get IOException.
+  - The MCP restart is a runtime-side RPC.
+  - The agent layers never call Stop or ForceStop.
+  Residual filed as #256 (p2, go:needs-research): every turn calls StartAsync. A queued later turn that reads `_host` before Stop's Exchange and is preempted past the client clean-up could start an orphan child.
+  Learnings:
+  - ilspycmd `-p` (project mode) on GitHub.Copilot.SDK is very slow (more than 10 min, 3300 files). Single-file `ilspycmd X.dll > X.cs` takes seconds for the MAF and Squad assemblies. Install with `dotnet tool install ilspycmd --version '11.3.*' --tool-path <scratch>` (quote the glob in zsh).
+  - "Only the first turn spawns" is really "every turn calls StartAsync, and only a null `_connectionTask` spawns". So the invariant to check on each bump is the set of writes to `_connectionTask`, not the call chain alone.
+  - spec-check needs the sandbox disabled (gh TLS). Before blaming a change, compare its drift count with main.
+
+- 2026-12-20 PR #254 (Bishop, closes #208) review: APPROVE at a27d6ba. Comment https://github.com/cwoodruff/squad-workbench/pull/254#issuecomment-7890229904. The PR is docs only (the guidance doc plus one template sentence), and CI is green.
+  - Done-when evidence checked against the PR bodies: #223 has 17 rows, #215 has 22 (with #227 for CI), and #234 has 17 in the four-column form. #215 R2 had already applied #208.
+  - The #244 and #245 filtered-catch rows cover both directions. The AddressFamily equivalent-mutant example is correct against GitContextReader.cs:418.
+  - The survivor outcomes match the #215 R2 and #243 R3 "justify in table" precedent.
+  - Advisories:
+    - A1: the #247 M12 citation is an a11y setter, not a guard, on an open PR.
+    - A2: the "item 2" wording for renamed sections.
+    - A3: unmerged #245 and #247 are cited.
+    - A4: an N/A hand-written body.
+  - Learnings:
+    - Routing.md item 2 literally makes any survivor a REJECT. The recorded decisions (#215 R2, #243 R3, the #247 R1 ruling) allow a table justification. Check guidance against the decision log, not only the protocol's literal text, before you call a deviation a contradiction.
+    - A citation can describe its source accurately and still be the wrong precedent, here a non-guard cited for a guard rule. Treat that as advisory unless it changes what a reader would do.
+
+- 2026-12-20 PR #255: body `Closes #209` changed to `Refs #209` (PO decision; #257 carries the pasted spec-check output and closes it). The table row "this PR closes #209" still made GitHub auto-close, so I reworded it to "PO decided: #209 stays open; #257 carries the pasted output and closes it." closingIssuesReferences is now []. Learning: GitHub reads a closing keyword anywhere in the body, so check `gh pr view --json closingIssuesReferences` after the edit, not just the first line. It can lag a few seconds.
+
+- 2026-12-20 PR #247 (#56 Squad tab) revision as successor (Lambert and Brett locked out). Kane R1 at a2dead3: a read in SquadTabViewModelFactory.Create (F1 health, F2 team.md), which SessionDetailViewModelFactory.Create calls on every detail build, passed everything, and G4 overstated coverage. a4ecc26 adds two guards. (1) The SquadReadReach root rule now reports any non-constructor member of a reader or a gated type that a root uses (except the root's own members). The tab factory is analyzed as a root too (TheSquadTabFactoryConstructsTheTabButCallsNoReaderOrTabMember, plus fixture tests AGatedFactoryAnalyzedAsARoot...). (2) DetailRig builds the screen through the real SessionDetailViewModelFactory and SquadTabViewModelFactory over FakeSquad. G4 is reworded to claim only the paths the tests drive. Fail-first: F1, F2 and the new F3 (IsOpen set in Create) each fail 3 tests in about 1.5 s. Each guard alone kills F1 and F2; with both removed they survive. Then I rebased onto #245 (f35ba44) in 7329c71. The AppHost test asserts LinkedTeam(_inner=BackendAware(_local=SquadDocumentProvider)) with _resolver=SquadRootResolver. I pinned the 5 new readers and the TeamRootSourceFor root call, and the ISquadRootResolver by-name seed now throws if missing. All of Kane's rows reproduce on 7329c71. Full suite: 2,794 total, 0 failed. Format clean.
+  Learnings:
+  - A "boundary" type exempt from reader propagation still needs its own body checked when an unguarded caller invokes it on a hot path. Treat such factories as roots (may construct, may not call).
+  - When a test rig switches to a real factory, mutants that change that factory's constructor signature need a matching test-side edit in the harness. Note it in the PR so reviewers don't read it as weakening.
+  - Rebasing onto a PR that adds readers: re-derive each new pin (seed, implementation, supertype) and read the body of each new root call before pinning it.
+
+- 2026-12-20 PR #260 (#60 Squad fixture suite, Brett revising, Kane locked out): ruled on decision 1h after Parker R2 and Bishop R7. AMENDED to match the PR. The suite is `tests/Workbench.Tests/SquadFixtures/`, the expected rows are inline in `SquadFixtureParserMatrixTests.Rows`, and the guide is `tests/fixtures/squad/REFRESHING.md`. Still in force: suite driven by fixtures.json, the meta-test, and the covered range 2.0.0. Safe because `git grep` on origin/main found nothing outside the decision log that refers to the old paths: not the spec, #60/#61/#62, ci.yml, the csproj or the convention tests. The PR's own manifest test pins REFRESHING.md. Conditions: (1) REFRESHING.md apply step 5 must name `SquadFixtureParserMatrixTests.Rows`; (2) the PR body must note the amendment. Recorded via squad_decide (inbox ripley-decision-1h-amended-for-60-pr-260-...). Comment "Ripley: decision 1h" posted on #260. Bishop R1 to R6 and Parker R1 (README vs 1f) still stand.
+  Learning: file paths in a design review written before the code exists are plans, not contracts. Before amending one, grep main for anyone that consumes the path. If nothing does, amend it and require only the PR-body note that the review's last line already asks for. When the amendment moves expected data out of the fixture folder, make the refresh guide say where it went.
+
+- 2026-12-20 PR #265 (Bishop, #61 M3 security review) review: REJECT at d37c866. Comment https://github.com/cwoodruff/squad-workbench/pull/265#issuecomment-7893378944. Docs only, CI green on all three systems.
+  - R1: the doc and PR body bound F3 as "anything below home except home itself". `SquadRootResolver.FollowableIdentity` refuses only disk and volume roots, home, and folders above home, so folders outside home are followed too. The resolver tests' team folder is itself outside the fake home. #263 has the boundary right; the doc must match it and name what is shown from the followed folder.
+  - Sound: all 61 cited test names exist on cf3fd07 with the row's SEC trait (one untagged scan, which the doc flags). The 38 SEC-07 tests are correct at 97732f2 (#260 added 2). B1 blocks M3 under 1g. Deferring F1 and F3 is defensible against SEC-04, SEC-08, T-P2, WB-049 and risk 9.
+  - Advisory A1: the doc gives no roster cap.
+  - Learnings:
+    - For a "the PO accepts this deferral" finding, check the stated scope against the guard code itself, not just against the filed issue. Here the issue was right and the review doc was narrower.
+    - Check counts against the review's base commit, not current main. Later merges add tagged tests.
+    - Use a script to check that cited test names exist and carry their trait: regex for `(void|Task) Name(`, then look for the trait in the attributes just above or on the class.
+
+- 2026-12-20 Ruled on #57 (WB-057) New session config source (Lambert blocked): B, narrowed. Not a spec change: C would drop WB-057 task 2. A is rejected (a second App caller of ForLocalProject, against #250). Parker adds a public, health-free `ISquadClientsReader.ReadAsync(ProjectInfo, ct)` returning `SquadClients(Status, Clients)`, reading the project's own config.json only, as the first commit on PR #266. Lambert uses it in New session (after detection reports Squad, not part of IsChecking, never awaited by Start) and in the tab's hosts line. Pins: exact additions to PinnedReaders, PinnedBoundaryNames and the surface pin, plus new guards: NewSessionViewModelFactory analyzed as a root; a reach pin that SquadClientsReader reaches no health, resolver, team-root, document provider or process; a Start-completes-while-the-read-hangs test. #250 merges first, and #266 stacks on it. Amends 1b and 1g. Recorded via squad_decide; comment https://github.com/cwoodruff/squad-workbench/issues/57#issuecomment-7893490647.
+  Learnings:
+  - Before deciding where data must come from, check the captured fixture for where Squad writes it. Here `clients` lives in a linked project's own config, so no resolver (and no health) is needed at all.
+  - When a pinned isolation scan must gain an edge, admit one narrow contract and land a stronger, fail-first property test with it (health-free reach), so the pin change is a reviewed edge and not a loosened check.
+  - Prefer a narrow return type over an overload of a broad reader when the broad result carries fields a decision restricts (1b's TeamRoot hints).
+
+- 2026-12-20 PR #265 re-review (Kane revising, Bishop locked out): REJECT at 2fae73c. Comment https://github.com/cwoodruff/squad-workbench/pull/265#issuecomment-7893660557. The boundary, the file list, the caps (64, 256 and 256 KiB, and 512 KiB for squad.agent.md), the PO-acceptance wording, the 3-line scope and CI (11/11 green) all check out. Kane's two additions are correct. (1) squad.agent.md is read under the followed root's ProjectDirectory, which is teamReal. (2) Squad 2.0.0's `resolveTeamSquadDir` (squad-sdk/dist/resolution.js:418) returns teamDir when it holds team.md, so the app gets zero segments and the Squad folder is teamReal. R1: the attempts row and the PR body's F3 row say squad.agent.md is read "there", meaning the Squad folder. It is read from the team folder, which is the parent of a nested `.squad`. The doc's F3 row has it right.
+  - Learnings:
+    - A followed SquadRoot has two directories: the project/team directory, which holds squad.agent.md, and the Squad directory, which holds team.md and the documents. When a review names "where" a file is read from, check which of the two it is. When they differ, "there" is wrong in one of them.
+    - Squad's own source is installed at /opt/homebrew/lib/node_modules/@bradygaster/squad-cli/node_modules/@bradygaster/squad-sdk/dist/. Use it to verify "traced through Squad's resolver" claims directly.
+- 2026-12-20 PR #265 re-review 2 (Brett revising; Bishop and Kane locked out): APPROVE at 8572d73. Comment https://github.com/cwoodruff/squad-workbench/pull/265#issuecomment-7893847717. R1 closed: the attempts row and the body's F3 row both put squad.agent.md in the followed team folder, the parent of a nested .squad. The body records the PO's 2026-12-20 confirmation that F3 stays in M4, which matches the coordinator's inbox record. The merge-order text is accurate (#250 still open, AC 2 unchecked). One line changed, CI 11/11 green. Closing #61 still waits on #250.
+
+- 2026-12-20 PR #266 (#57) App-part revision as Lambert's successor, after Kane's REJECT at ef8552a. Commit 57da16a, tests only, pushed on top of ef8552a. Kane R1: a read in `NewSessionViewModel.Dispose` (N3a through Task.Run, N3b direct) passed everything. Fix: `ControlledClientsReader.Close()` fails any later call. New `ScheduledTaskTracker` is an EventListener on TplEventSource (TaskScheduled/TaskCompleted, plus TraceOperationBegin/End with keyword 0x8). It marks the opening code's ExecutionContext with an AsyncLocal, records every task or async op begun by code carrying the marker on any thread, and waits for each to end while draining the UI queue. Tests: ClosingTheScreenStartsNoRead (checking/reading/read) and TheMainWindowClosesTheScreenWithoutARead (start/cancel). N3a-N3g are all killed in about 1-2 s. 30/30 repeats are stable. Without the tracker wait, the delayed-read mutant N3f races the assert. Kane R2: `HeadlessUiTurns`, a SynchronizationContext installed on the headless UI thread, with RunUntil(Func<bool>). It wakes on posts or on fake wakes (reader ctor Action, WakingDetector wrapper) and has a 60 s failing hang guard. All 18 cases use it. Local run: 2866/0 failed/40 skipped, and format is clean. #267 (#250) has not merged, so the rebase and the move of the tab's hosts line to ISquadClientsReader are pending. Learnings:
+  - To prove that a synchronous call started no async work, without a timed wait: enable TplEventSource on an EventListener, set an AsyncLocal marker around the call, record TaskScheduled/TraceOperationBegin only where Marker.Value is set, and wait for TaskCompleted/TraceOperationEnd. TaskScheduled is raised before the task is queued, so no completion can be missed. Self-check with a Task.Run probe.
+  - While waiting for tracked work, keep running the UI context's queue. An async method that resumes on the UI thread otherwise deadlocks until the hang guard.
+  - Avalonia headless tests can use event-based waits: install your own SynchronizationContext inside the dispatched test action, so ConfigureAwait(true) resumptions queue to you, and still call Dispatcher.UIThread.RunJobs for Avalonia's own jobs.
+  - To show a wait is not polling, remove the fake's wake signal. The tests then fail at the hang guard instead of passing.
+
+- 2026-12-20 PR #266 rebased onto main 4d437bd (after #250/#267 and #265). Force-pushed: head b4a8d57. The rebase had no conflicts; commits 1 and 3 differ only in context lines. Range-diff: https://github.com/cwoodruff/squad-workbench/pull/266#issuecomment-7896673647. b4a8d57 moves the Squad tab's hosts line to ISquadClientsReader:
+  - The read runs in LoadAsync only, after the resolver answers, and not on resolver failure, so "nothing was read" holds.
+  - Linked(null) still shows the project's hosts.
+  - It fails closed on an exception, Refused or Unreadable; only Read warns; a cancel changes nothing.
+  - Pins: tab and factory -> ISquadClientsReader. New TheSquadTabReadsTheHostsOnlyOnItsLoadPath, scoped to the tab namespace because NewSessionViewModel is also gated.
+  - FakeSquad.Hosts is a separate FakeClients, so #250's exact Calls asserts stay unchanged.
+
+  Fail-first: T1 to T12 all killed. Local run: 3183/0/40, and format is clean. Learnings:
+  - When a new read joins a fake that tests assert exact call lists on, give it its own fake rather than editing other people's exact asserts.
+  - A method-level IL pin over "gated" types can catch other gated types (here, New session). Scope it by namespace.
+  - When a branch's status text says "nothing was read", a new read must also skip that branch, or the text becomes false.
+
+- 2026-12-20: ruled on roster matching for PR #268 (#58, Lambert, at 86248b8). Ruling (a): roster matching is required on #268. Item 5 is unchanged, and there is no spec change. Option (b) would drop WB-058 task 1 and so would need the PO. Comment: https://github.com/cwoodruff/squad-workbench/pull/268#issuecomment-7896885400. Recorded via squad_decide.
+  - The edge: the tab raises `RosterChanged(IReadOnlySet<string>)` (a frozen OrdinalIgnoreCase set of the non-null Ids) only in the UI post inside LoadRosterAsync. SessionDetailViewModel subscribes in its constructor, unsubscribes in Dispose, and calls Strip.UseRoster.
+  - Pins: PinnedTabUses gains only add_/remove_RosterChanged. A new fail-first method pin requires that only LoadRosterAsync raises the event. All other pins are unchanged.
+  - A match keeps the "Reported by the agent" label, drops "not verified", and adds app text saying the name matches a team member.
+  - Lambert implements it. Kane reviews the pins, Bishop SEC-10, Parker Core.
+  - Learnings:
+    - The strip is driven by events (entry CollectionChanged), not a timer, so a pull getter could not show a roster that loads later. Before choosing pull or push across a gated boundary, check how the consumer refreshes.
+    - Prefer a tab-owned event raised only from the load path over exposing a gated getter or the gated item type. The edge then carries data only, in one direction, and only after the user opens the tab, and a method-level pin can bound who raises it.
+    - A roster match proves that a model-supplied name is on the roster, not that this member ran. Keep the "reported by" label and change only the verification marker.
+
+- 2026-12-20 PR #268 (#58 active members) Core revision as successor (Lambert locked out) after Parker R1/R2 and Bishop B1 at a0dd96e. d7f38fc: `TranscriptRecorder.MemberNameOf` wraps the attributed name in `Bounded` (the Prepare path: redact, then cap). The `JournalRecordTooLargeException` fallback now cuts MemberName as well as Text (25k chars each), so no field can push a record over MaxRecordBytes. 8d5fbb1: `ActiveMembers` also ends a dispatch on a ToolResult entry with the same tool call id (the task call's tool.execution_complete, fixture seq 644/665). The fixture timeline is unchanged. New test: fixture with both subagent.completed removed clears at 15.370 and 16.100. Fail-first M1-M4 all fail by assertion in about 1 s. Full test 3164/0 failed/40 skipped, format clean. Learnings:
+  - Defence in depth can mask a fail-first. With the fallback cutting the name, the "over record limit doesn't fail the session" test passed with only the bound removed. Report the combined mutant row, and give each layer its own test that fails without it.
+  - To test a journal fallback, set TranscriptRecorderOptions.MaxEntryCharacters above JournalFormat.MaxRecordBytes, so only the fallback stands between the input and a throw.
+  - When a branch is held by another worktree, use `git checkout --detach FETCH_HEAD`, then `git push origin HEAD:branch`.
+  - Follow-up 89dde65: CI at 8d5fbb1 failed on two of my new tests (test bugs, not flakes).
+    - Windows: `File.ReadAllText` on the open journal is refused. Open it with FileShare.ReadWrite|Delete.
+    - Repeat-run: SecretRedactor's 1 s match timeout fires on 1.1M-char input under load and fails closed to a 45-char notice. To exceed a journal record, use six-byte JSON escapes (control chars) instead of huge input to the redactor.
+    - CI 50700983811 and repeat-run 50700983814 all green at 89dde65, no flake rerun used.
+
+- 2026-12-20 #62 (WB-062) M3 exit technical (step 3/4) at main 6b9c4ac: PASS-WITH-PO-ITEMS. Comment https://github.com/cwoodruff/squad-workbench/issues/62#issuecomment-7898898420. Recorded via squad_decide.
+  - Checked: all seven M3 PRs are consistent, and there is no regression. The 1b/1g interim is closed: ForLocalProject is internal and the App has no caller. 1b, 1g and 1h match main. One cosmetic 1g path note: the MemberStripViewModel location.
+  - A spec-change is needed (not opened): two 2.14 linked-team refinements. (1) hosts come from the project's own config; (2) Linked(null) shows no roster, against the spec's "shows the capabilities-block roster". Bundle it with the M2 drift I proposed on #48, which was never opened (stop sequence, journal outcome rules).
+  - Re-baseline: close #66 (ModelSelection is false), split the Windows half of #262 into M5, move #248 to M5, front-load the orphan class (#64, #203, #249, #256, #262), and start #76 after the quota returns. The PO's bulk go:yes collides with go:needs-research on 7 issues.
+  - Learnings:
+    - Re-read the spec sentence for every path a ruling of mine changed. My #250 ruling was stricter than 2.14, and nobody flagged the spec text until the exit review.
+    - Check whether proposals from the last exit review actually landed. The M2 spec-change had silently dropped.
+    - "Release" here is the PO's bulk go:yes script over every open issue in the milestone, so label hygiene and conditional closes must happen before it runs.
+
+- 2026-12-20 PR #270 (Bishop, checklist sync for SEC-08, SEC-09 and SEC-11, #62 exit step 2): REJECT at fa2c7b6. Comment https://github.com/cwoodruff/squad-workbench/pull/270#issuecomment-7898970404. Recorded via squad_decide.
+  - All 31 named tests exist on main 6b9c4ac, with the claimed traits. Citations are correct, and "Passing" is backed by green CI and repeat-run at 6b9c4ac.
+  - Required: (1) the SEC-11 Gaps entry (line 231) is stale. I decided that WB-051 and WB-052 apply the SEC-11 pattern; close the entry. (2) `TheCapIs256KiB` is in SquadDocumentProviderTests.cs, not ConfinedFileTests.cs.
+  - Filed flake A1 as #271 (SessionStopperTests.StopDuringStarting..., macOS repeat-run, runs 50645668935 and 50693009194). Labels squad, type:bug, area:runtime, go:needs-research, squad:kane; milestone M4.
+  - Learnings:
+    - When a checklist row is updated, grep the Gaps table for the same SEC id. A stale "Lead: decide" gap contradicts a row that now says Passing.
+    - Check the file attribution of each named test, not only that the test exists. Grouped "(file)" suffixes hide misplacements.
+    - Test races of the form "start, then cancel" in fakes can also leak the real child process when the start wins. Note it in the flake issue.
+
+- 2026-12-21 PO M3-exit decisions acted on (inbox coordinator-po-m3-exit-decisions-*).
+  - **Spec-change PR #272** (branch squad/spec-m3-exit-sync, 2db6345, `spec-change`, M4; the PO's merge is the approval). Spec only, +23/-3, all in Part 2 and section 1.9, with no block or count changes:
+    - 2.14 linked teams: an unfollowed team reads nothing ("Nothing is read", health not run). Hosts always come from the project's own `clients`.
+    - 2.9 Session "Stop during start": 10 s turn settle, 5 s sweep, StoppedBeforeStart vs StartFailed "cannot be confirmed", app-wide start refusal while the late clean-up holds the lock, 5 s lock wait.
+    - 2.9 Approval "Journal outcomes": broker result for unreported outcomes, unconfirmed Allowed, refused after the journal closes, 30 s drain.
+    - 2.11 diff line feeds, worded as a requirement and scoped to the diff only. The PR asks the PO whether to widen it to new file contents and edits.
+    - 1.9 and 3.3: follow-ups are milestone scope, not counted, not drift.
+    - spec-check at 2db6345 shows the same 7 drift findings as main, 0 broken links.
+  - **#273** filed: Lambert, M4, no go:. Show diff LFs as real line breaks. Named test `NeedsYouTests.ALineFeedInADiffIsARealLineBreakAndEveryOtherSeparatorStaysEscaped`.
+  - **#66** closed as not planned (ADR-0004, ModelSelection false, PO 2026-12-21).
+  - **#251** left open: the spec half is in #272, and `scripts/spec-check.sh` still needs the follow-up exemption. I suggested reassigning it from Lambert to Brett.
+  - **#252** commented as unblocked, not relabelled.
+  - Learnings:
+    - Put spec rules that sync behavior into Part 2, not into WB blocks. spec-check rebuilds issue bodies from blocks, so editing a block (even a closed one) creates body drift.
+    - A "split at LF" display rule must say what happens to a trailing LF and to chunk continuations. Otherwise `abc` and `abc\n` look the same, or a chunk boundary reads as a line break, and the SEC-10 round trip silently breaks.
+
+- 2026-12-21 PR #270 docs re-review (Brett's revision while Bishop is locked out, delta fa2c7b6..8e34d7b): REJECT at 8e34d7b. Comment https://github.com/cwoodruff/squad-workbench/pull/270#issuecomment-7899210461. Recorded via squad_decide.
+  - Fixed: the SEC-11 gap was moved to Closed gaps with my ruling, and all six WB-051/052 tests carry the SEC-11 trait on 6b9c4ac. `TheCapIs256KiB` is now under SquadDocumentProviderTests.cs. The SEC-08 file names are correct.
+  - Required: SEC-11 detail line 185 still says "Proposed (see gaps)". The gap is gone, and WB-051's AC (spec line 2405) requires the test, so it should be From AC with the SquadConfigReaderTests names, plus a WB-052 row (spec line 2440).
+  - Learnings:
+    - Closing a gap also means grepping for "(see gaps)" on the same SEC id. Detail rows that cite the gap go stale at the same moment.
+    - Before calling a detail row Proposed, check the owning issue's AC in the spec. The original SEC-11 gap was partly wrong, because WB-051 and WB-052 already had the AC.
+
+- 2026-12-21 PR #270 docs re-review 2 (Kane's revision while Bishop and Brett are locked out, delta 8e34d7b..a879177): APPROVE at a879177. Comment https://github.com/cwoodruff/squad-workbench/pull/270#issuecomment-7899429481. Recorded via squad_decide.
+  - The delta is one docs-only commit: checklist.md, +2/-1. CI is green.
+  - Line 185 (WB-051) is now From AC and names 3 SquadConfigReaderTests tests. Line 186 is a new WB-052 row, `Sec11_InvalidRosterId_ExcludedWithWarning`, From AC, and names 2 SquadRosterReaderTests tests. All 5 tests exist on 6b9c4ac with the SEC-11 trait, and the row wording matches spec lines 2405 and 2440.
+  - No SEC-11 "(see gaps)" is left.
+  - Follow-up, not blocking: line 130 (Sec07 roster traversal, WB-053) still cites the open SEC-07 gap, but spec line 2470 looks like a WB-053 AC for that case now. The gap and the row may be stale.
+  - Learnings:
+    - When a row claims "no other member is affected", check that the test asserts the other members' ids, not only that the count is unchanged.
+    - A grep for "see gaps" turns up rows for other SEC ids. Before calling one stale, tie it to its own gap entry.
+
+- 2026-12-21 PO M4 re-baseline applied (inbox coordinator-po-m4-re-baseline-*). Issue edits only: no go: label changes, no bulk go:yes, no code, no PRs.
+  - **#274** filed (M5): the Windows job-object half of #262. Labels squad, type:feature, area:core, area:security, squad:brett, go:needs-research. The research questions cover the start-to-assign gap (System.Diagnostics.Process cannot start inside a job), nested jobs, session-child coverage, and pipe behavior.
+  - **#262** body: added a Scope line (macOS stays in M4, Windows is in #274). Option 1 is now macOS (POSIX code serves Linux, verified in M5), and Done-when says "on macOS". Labels and milestone unchanged.
+  - **#248** moved to M5. Labels unchanged.
+  - **#164** folded into **#73**, not #76: the #73 benchmark already streams 50,000 entries and measures scroll smoothness. #73 got a marked "Folded in from #164" section above the spec footer. Both issues have comments. #164 is closed with state_reason duplicate.
+  - Side effect: the #73 body no longer matches the WB-073 block, so spec-check reports body drift on #73 until a spec-change adds the section or #251's follow-up exemption covers it. Noted on #73.
+  - Learnings:
+    - `gh issue close --reason` accepts only completed or not planned. To close as a duplicate, PATCH `state_reason=duplicate` through `gh api`.
+    - Folding work into a spec-generated WB issue body creates spec-check drift. Say so when you fold, or put the fold in the spec block.

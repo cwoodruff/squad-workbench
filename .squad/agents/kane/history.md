@@ -287,3 +287,270 @@
 - Fail-first via a python mutation script: replace each guard with a non-constant `value.Length < 0` form, build, run the class with a 120 s timeout, restore in `finally`. Removing `close < 0` now throws ArgumentOutOfRange (the span length goes negative), so an unclosed-bracket row is needed to kill it.
 - Sweep old vs new on the same ~120 probe inputs: put the old file in, build, run a temporary test that writes a TSV, then do the same for the new file and diff. A `| tail` after `dotnet build` hides a failed build (IDE0011 in the temp test). Check the Error(s) line.
 - ApprovalBrokerTests.ConcurrentApprovals... flakes under full-suite load (#204). It passed 10/10 alone and the rerun was green.
+
+
+### 2026-12-19: PR #218 (#59) bracket allow-list rewrite at 6c14cd4 (PO decision after Bishop REJECT at 4207f39)
+- Five parser revisions each leaked. The PO chose an allow-list: an address containing '[' is shown only as `scheme://[user@][IPv6(%zone)][:port]/path` or `[user@][IPv6(%zone)]:path`, with exactly one '[' and one ']' in the WHOLE address. Counting brackets only in the authority would still leak Bishop's `[::1]:SECRET@[::2]:r`, because git takes the first pair as user information. A local path keeps displaying only if it has no ':' and no '@'.
+- One named test per rule, plus 15 non-constant mutations. Each fails in under 1 s. `close > open` needed its own row (`]SECRET@[::1:r`). With a second ']' present, the pair-count rule already hides the input, so that row tests nothing about ordering.
+- Harness gotcha: a Python subprocess running `dotnet` from the scratchpad cwd skips the repo's global.json and picks SDK 11.0.101, whose new analyzers (CA1877, CA2026) break `-warnaserror`. Pass `cwd=<repo>`.
+- Sweep harness: a throwaway `ZzK218Sweep` test (K218_IN/K218_OUT environment variables) plus swapping in GitContextReader.cs from each revision with `git show`. Over 247 inputs, 62 outputs changed: 61 newly hidden, 1 equal to an older output.
+
+
+### 2026-12-19: PR #211 (#204) "get ready to merge": stood down, PO had already merged it as cfe9188
+- Before rebasing a PR, check `gh pr view N --json state,mergeCommit` and `git log origin/main`. #211 was squash-merged at 19:07:38Z, on top of ac75638 (#226), so the agreed order held. Its tests/ patch is byte-identical to a419128. Local main was stale at 464bbc2, so grepping the working tree showed the pre-fix test. Read merged code with `git show origin/main:<path>`.
+- Repeat-run on main: the push run at cfe9188 (50527744446) was cancelled. With `cancel-in-progress: false`, GitHub still keeps only one pending run per concurrency group, so a newer queued run cancels the pending one. The run that covers #211's fix is the push run at 687d7c5 (repeat 50527789285, CI 50527789307). Both were still queued behind ac75638's runs when I stood down, so I have no result.
+- #226 test-discipline check of the merged test: rule 1 passes (it is the rule's own #204 example). Rule 2 passes: the static `Quick` is an init-only record, and `Ct` reads TestContext for each test. Neighbour, not in #211: `AnApprovalMovesTheSessionToAwaitingApprovalAndBack` waits on Status and then asserts PendingApprovals == 1. With one request that is probably safe, but it is the rule-1 shape. Worth a look.
+- gh in the sandbox fails with x509 OSStatus -26276. Run gh outside the sandbox.
+
+
+### 2026-12-19: PR #218 (#59 Info tab) tests-only revision after Bishop's REJECT at ab86e80, head 58a4bde
+- A compound guard (A && B) whose rows all trip both A and B leaves each untested. For "exactly one '[' and one ']'", the row that pins the second-'[' check holds only one ']' (`[::1]:a@[git:SECRET`), and the rows for the second-']' check hold only one '[' (`[::1]:o/x]`, `https://[::1]/x]`). Mutated alone: 1 of 162 fails and 2 of 162 fail, each under 1 s.
+- MTP runner: `--logger console;verbosity=normal` is a VSTest argument. Under Microsoft.Testing.Platform it makes every run, the baseline included, report "Failed!" without running any tests. Failures appear as lowercase `failed <name>` lines, and the summary is in `total:/failed:` lines. Always check that the baseline is green before trusting a kill.
+- Before waiting on CI, check `gh pr view --json mergeable`. A CONFLICTING PR gets no `pull_request` workflow runs (only Sonar ran). Main moved to fd74d24 (#214), with conflicts in AppHost.cs and WorkbenchCoreServiceCollectionExtensions.cs, which is product code outside a tests-only override. I aborted the merge and escalated, and did not run lockout submit.
+- Harness: /private/tmp/claude-501/kane-218-r4/mut.py (python str.replace with an assert, non-constant `|| value.Length >= 0`, source restored in finally).
+
+
+### 2026-12-19: PR #234 (#53 Squad documents by name) test review: APPROVE at 6104f1a
+- To prove Windows-only tests really ran, download the CI test-results artifacts (`gh api .../actions/artifacts/<id>/zip`) and parse the TRX for outcome per test. Passed with a non-zero duration on windows-latest, NotExecuted on macOS and Ubuntu, is the pattern you want. A run can have two artifacts for the same OS when a job was re-run: check both attempts (`/actions/runs/<id>/attempts/1/jobs`).
+- The test binary is under `bin/Release/net10.0/osx-arm64/Workbench.Tests` (RID folder). The xunit v3 native runner takes `-namespace`, `-method`, and `-xml <file>`, and skip reasons are in the XML `<reason>`.
+- A `../../.ssh` id only resolves outside the root when the accepted root is the squad directory, because under a project-local root it lands inside the project. The test must assert that precondition (`ConfinedFile.IsInside` false, sentinel exists) before the read.
+- The HangBound (5 s) pattern for FIFO opens is the team's established deadlock guard, not a timing assertion. Observed durations were 7-39 ms.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k234/mut.py (6 mutants, all killed). The worktree was removed afterwards.
+
+
+### 2026-12-19: PR #236 (#181 approval card payload) test review: REJECT at 382e853
+- Check each row of the spec-point-to-test map against the test body, not its name. `ReadOnlyAndThePermissionRecommendationNeverDecide` never sends `permissionRecommendation`, and no test file mentions it, so the 2.11 "recommendation never decides" point is uncovered. SDK 1.0.29 has `PermissionRecommendation.Approve`. That gap was the only blocker.
+- Timing review method: force the timing assertion to fail (bound `TimeSpan.Zero`) so the message prints the timed part (0.44 s locally). Compare whole-test TRX durations from CI with the local whole-test time to estimate the runner slowdown. Then remove the timing assertion along with the mutation to see whether a structural assertion kills the mutant on its own. Here `realized < count` did ("132 of 132 lines were realized").
+- SDK 1.0.29 `FromJson` throws on a file-edit side without `content` (a required property), so the handler's `Content: null` branch is reachable only by direct construction. Probe through the wire before calling a gap reachable.
+- NeedsYouTests (App) is not in the concurrency repeat-run pattern, so CI has no repeat data for UI tests.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k236/mut.py (K1-K6 all killed, plus two probes). The worktree was removed afterwards.
+
+
+### 2026-12-19: PR #236 (#181) test re-review: APPROVE at f9142df (Parker as successor, after my K1 REJECT at 382e853)
+- K1 closed by `ThePermissionRecommendationNeverDecides`. It sends the field through `FromJson` and asserts the SDK parsed it before relying on it. Two legs: broker Deny, then no args with broker Allow (deny-only). Each leg kills a different mutant: "recommendation forces allow" fails the Deny leg, and "recommendation bypasses IsDenyOnly" (my probe) fails the no-args leg. When reviewing a "never decides" test, probe each branch where the field could leak in, not just the top-level allow.
+- R2 journal tests use the real handler, the real TranscriptRecorder and a capturing ISessionJournalWriter. That is the right seam: only the I/O is faked.
+- Reusing an author's mutation script: copy it, repoint `root=` at my own detached worktree (created and removed outside the sandbox), and run the class baseline first. All 6 were killed, 11 of 11 runs, each at most 0.3 s. Scratch: /private/tmp/claude-501/s/287953131582/scratchpad/k236r2/.
+
+## 2026-12-19: #233 macOS repeat-run "hang" (PR #238)
+- The job wasn't hanging: the macOS runner was being killed by SIGHUP. Process.Kill(entireProcessTree:true) SIGSTOPs the tree, then SIGKILLs root first. When an orphaned (ppid 1) process exits while a group member is stopped, XNU sends SIGHUP+SIGCONT to the whole process group (orphaned pgrp rule). Test processes share the runner's group, so Runner.Worker died, and the job timed out with no logs.
+- Captured with dtrace (syscall::kill:entry, proc:::signal-send) run in an early step under sudo in its own session with catchable signals ignored, plus a setsid'd check-run heartbeat that outlives the runner, plus a per-test BeforeAfterTest trace.
+- Plain local loops never reproduce it; run the repeat script as a one-shot `launchctl submit` job (runner topology). main: 4/15 jobs hung up; fix: 0/15. submit jobs are KeepAlive, so make the wrapper run once.
+- Fix: Core ProcessTree.Kill (macOS: libproc proc_listchildpids walk, SIGKILL deepest first, repeat, root last, never SIGSTOP; refuses pid<=0/self). Used by SystemProcessTable, BoundedProcessRunner, test helpers.
+- Follow-ups: #239 (SessionManager Completed->Stopping race, seen once); the Copilot SDK's dispose still uses Kill(entireProcessTree:true).
+
+
+### 2026-12-20: PR #244 (#54 backend-aware decisions/history) test review: REJECT at fa5a08f
+- An IL "references nothing in X" guard that scans only one type and the types nested in it proves only direct use. To test it, add a sibling helper in the same namespace that does the forbidden thing and call it from the type under test. Here a helper that ran `git show squad-state:...` passed all 38 tests, the guard included. Check the test name too: "starts no process" was false, because the injected health source runs `squad health` on every read.
+- CA1837 rejects `Process.GetCurrentProcess().Id` as a mutant (build error). Use `.ProcessName.Length` for a positive control that compiles.
+- An AC fixture test can pass with one input path disabled when its other fixture agrees: the orphan config backs up orphan health. Find the test that pins each path on its own (here, the product-path health-wins tests).
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k244/mut.py (Parker's script repointed, plus K1-K3). The worktree was removed.
+
+
+### 2026-12-20: PR #245 (#55 linked and external teams) test review: REJECT at 71d51ac
+- A "records every file opened" hook (`ConfinedFile.UseBeforeOpen`) only sees opens that go through that API. Probe it with a discarded direct `File.ReadAllText` of an outside file, placed before the guard. Here the AC 1 test passed with that read in place, because a marker-content check only catches content that comes back in a result. The positive control (the same read through `_configReader`, which uses ConfinedFile) was killed, so the recorder works. The gap is coverage. Suggested an OS-level open trap (FIFO on Unix, `FileShare.None` on Windows) or a structural scan.
+- A deleted guard that duplicates a callee's first check (`RealPath.Resolve` makes the same `IsPathFullyQualified` check and throws `ArgumentException`) is truly redundant. Confirm by reading the callee's line, not by trusting the PR text.
+- A cancellation test with a fake config reader that ignores cancellation is legitimate: only the catch filter can stop the call, and `Calls == 0` proves it.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k245/mut.py (Parker's script repointed: L1, L6, L11, L13 and L16 all killed) and probe.py (K1 survived the AC test; K3 and K4 were killed; K2 didn't compile because `RegularFile` isn't in scope there). The worktree was removed.
+
+
+### 2026-12-20: PR #244 (#54) test re-review: REJECT at beee6ce (Ripley revised, Parker locked out)
+- Reachability walkers (ProcessReach) miss two shapes. First, a delegate (`Func<>` or a Core delegate type) built in the composition root: the closure belongs to the DI extensions class, which the walk never starts from, even though the code is Core code reached at runtime. Second, a by-type exemption covers anything later added inside the exempt type. Probe both: inject a Func whose lambda runs git, and add git inside the exempt type. Both survived here (V4, V5).
+- Walk self-checks to mutate: skip `Reach(start)` (it must fail both the liveness and detection tests), disable interface following, and make detection never true. All were killed.
+- xunit v3 native runner: `-class` filters OR together, but `-class` combined with `-namespace` ANDs, so Total was 0. Always check that the baseline Total is non-zero.
+- IDE0011 makes a brace-less `if` mutant fail to build. Write mutants with braces.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k244r/mut.py (supports adding files). The worktree was removed.
+
+
+### 2026-12-20: PR #243 (#235 integrity harness server start) test review: APPROVE at ba33694
+- When reviewing a retry, ask what is inside the retried unit. Here it held only the harness's Python server, started before the build, and the product build ran once per case. A harness retry can't hide a product defect unless the product's behaviour feeds into the retried step.
+- Bash harness mutation method: extract the helper section by string index (from `PYTHON=$(command` to `restore_targets() {`), add a stub prelude (say/pass/fail/check/native_path), and run the mutants in `bash -c` with a subprocess timeout. Watch for orphaned servers: a mutant that makes start succeed overwrites SERVER_PID, and the orphan holds the stdout pipe open, so the driver hangs. Kill the orphan by the PID of its exact command line, never by name.
+- To time-check a cause claim, compare CI log timestamps between consecutive lines (13.56 s against the old 10 s loop). A fast failure would have meant a crash.
+- `gh api .../jobs/<id>/logs` writes nothing unless you pass `--allow-escape-sequences`.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k243/drv/mut.py (K1-K5 and K8 killed by the negative control; K6 and K7 survive it, left as advisories). The worktree was removed.
+
+
+### 2026-12-20: PR #243 (#235 integrity server readiness) revision as author after Bishop's REJECT at ba33694, head bde9a49
+- To test a fail-closed shell guard that could hang if removed, run the control in a `( trap stop_server EXIT; trap 'exit 124' TERM; ... ) &` subshell and poll it with `kill -0` against its own limit. Past the limit, send TERM, then KILL after 10 s, and fail the check. Bash runs the TERM trap once the current foreground `sleep 0.2` ends, so the subshell's EXIT trap stops only its own server. Variables set inside the subshell (SERVER_RUNS) don't come back, so give each control its own log tag.
+- Test-only fault modes in a harness need two gates. (1) The child refuses them unless an env var is set, and the harness always sets that var explicitly from a shell var, which only the control runner sets to 1, so a value inherited from the outer environment has no effect. (2) The entry point real cases use (serve_download) allowlists the real modes. One control proves both gates (mutants M5, M6, M7 are each killed).
+- For a probe that should never answer, write a port the process bound and then closed: the connection is refused at once, so the test doesn't wait out curl's --max-time.
+- An "unreadable port" guard backed by the deadline can still get a real test: assert the specific reason. Without the guard, the reason becomes "did not answer the probe" after the deadline, so the check fails rather than hangs.
+- Windows timing: the per-control deadlines are 8 s (2 s for no-port, whose reason doesn't depend on Python start speed), because the reason "port N did not answer" needs Python to write its port before the deadline.
+- Harness: bed at /private/tmp/claude-501/kane-243/bed.sh extracts the lines from `PYTHON=` to `restore_targets` and the `check "local server|server fault` lines and evals them without dotnet. mut.py swaps guards with python str.replace. The branch was checked out in another worktree, so I worked on a detached HEAD and pushed with `HEAD:branch`. gh needs to run outside the sandbox (x509 OSStatus error inside it).
+
+
+### 2026-12-20: PR #246 (#240 kill the claimed tree before the SDK dispose) test review: REJECT at 3e09ff6
+- A real-process test that sends the first turn without waiting for it can claim the runtime before the helper has read the agent's report line. Here `_child` was still 0 at the stop, so `ChildRunning()` was always false and the "and its child" assertion checked nothing (instrumented: 5 of 5 runs, child=0, 25 ms). Always print the helper's child pid at the assertion point before trusting a tree test.
+- Probe tree tests with a root-only kill on the real table only (`table is SystemProcessTable`), not on the fakes. Fake pids like 77 can be real system pids, so a fake-path `Process.GetProcessById(77).Kill()` is unsafe.
+- Off macOS the shipped Copilot runtime refuses every session (WB-036), so skipping a real-process Copilot test on Windows isn't a gap.
+- Flake triage: searched failed-job logs across the last 60 CI runs (attempts 1 and 2) for the test name. NewSessionTests.ANewerFolderCancels... failed only once, on this PR's run, so it's a new flake and needs an issue.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k246/mut.py (Parker's K1-K4 plus P1-P3) and review.md. The worktree was removed.
+
+
+### 2026-12-20: PR #245 (#55) test re-review: REJECT at 1d310c6 (Ripley revised, Parker locked out)
+- The static scan `FileOpenReach` kills K1 and K2. Guard probe reads with `File.Exists`, so a missing file can't throw and fail unrelated tests; with the guard, only the scan test fails.
+- A fix for a hole in one reach walker is not carried over to a sibling walker written later. When a new walker appears, diff it against the fixed one: here, 9541330's `NonInterfaceInputs`, `DelegateInputs` and the pinned `Exempted` edge. Both #244 holes were back: delegates built in the DI root (Va1, Va2) and whole-type `Allowed` exemptions (Vb1 FileIdentity, Vb2 TeamRootSource, Vb3 a new ConfinedFile member). All survived.
+- Check prose claims such as "X is called only after the setting is checked" with a probe that calls X before the check. Vb1 did this and nothing failed.
+- Fail-first spot-checks reproduced exactly: 10, 6, 2 and 1 failures. The firmlink tests run on macOS CI, which I confirmed from the job log's skip lines (`gh api .../jobs/<id>/logs --allow-escape-sequences`).
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k245r/mut.py (multi-file edits, `__CLASSOPEN__` insertion). The worktree was removed.
+
+
+### 2026-12-20: PR #244 (#54) test re-review: REJECT at 9541330 (Brett revised; Parker and Ripley locked out)
+- My V4 and V5 are now killed. Brett's guard mutants (W1-W7, V4b, V6) are each killed in my worktree, and CI is green.
+- When a reachability walker follows implementations only for interfaces and abstract types, probe it with a concrete unsealed Core class with a virtual member, overridden by a Core subclass that only the composition root builds (N2). It survived: Core-only, and outside the stated limit.
+- A delegate scan keyed on declared parameter types misses delegates hidden behind `object` (N3), `Lazy<T>` (N1) and `IServiceProvider` (N5). An interface pin that applies only to the start type leaves the other reached constructors open. A static delegate field (N4) was caught, because the stsfld references the field.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k244r2/mut.py (my old harness plus N1-N5) and brett_mut.py (Brett's, repointed). The worktree was removed.
+
+
+### 2026-12-20: PR #244 (#54) test re-review: APPROVE at 6454f01 (Bishop revised the claim only; PO narrowed AC 3)
+- If the PO narrows a claim, review the prose against the code clause by clause: reach rule, detection namespaces, pinned edge, start-type pin, delegate scan. Then confirm with `git diff` that only comments and the name changed.
+- Check a "none of these shapes exists today" claim with a grep. Here `src/Workbench.Core` has no unsealed concrete classes, and its only `Lazy<T>` is a local.
+- Spot-checks at 6454f01: V4 and V5 are still killed, and N2 survives as stated. Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k244r3h/mut.py (k244r2's harness, repointed). I removed the worktree.
+
+
+### 2026-12-20: PR #247 (#56 Squad tab) test review: REJECT at 5a2ccae
+- A "names" scan guarding several readers can be evaded through a reader that a sibling guard doesn't cover. Aim the probes at the readers only the new scan guards. The health-runner versions (V1, V2) were caught by the older HealthIsolationTests. The same shapes over ISquadDocumentProvider survived everything: V3, ProjectDetector, which is allowed by namespace and is the session-start detector, reads team.md. V4, a Func<..., SquadDocumentResult> registered in the Core composition root and called from SessionDetailViewModelFactory.
+- A namespace allow list exempts every type in that namespace. Check whether the session-start type itself (here ProjectDetector, in Core.SquadContext) is inside it.
+- To check that a scan isn't blind, mutate three things: drop the IL references (C1), allow everything (C2), guard nothing (C3). All were killed here.
+- A full-suite run (`-trait- Category=Live`) under a mutant took more than 30 min locally. Run the related classes plus `-namespace Workbench.Tests.Architecture` instead. TreeKillTests fails on the baseline from a /private/tmp worktree, which is environmental.
+- Timing: `SquadTabs.Settle` (Sleep(5) polling, 30 s deadline), a silent Sleep(1) rig loop and a `< 10 s` wall-clock assertion. Each one is a REJECT under the event-based-wait rule.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k247/mut.py (ARGS env overrides the runner filter). The worktree was removed.
+
+
+### 2026-12-20: PR #246 (#240) test re-review: APPROVE at 5619d3e (Brett revised; Parker locked out; PO narrowed #240 to post-claim stop/dispose)
+- Fix for R1: gate the fake's snapshot on "child reported and running" (`SnapshotOnceTheChildIsReported`), so the claim can't happen while `_child` is 0. Assert the child is running before the stop. No product change was needed, because the claim already polls the snapshot.
+- Mutants at 5619d3e: P1 (root-only kill) now fails the real-process test in about 22 s, bounded by the 10 s `WaitGone`. K1-K4, P2 and P3 are all killed. Baseline 30/1 skipped, about 12.1 s, 3 of 3 green. No fake agent left running.
+- A mutant that "survives" the real-process test but is killed by a fake-table test that pins the same guard is not a gap.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k246r2/mut.py (k246's, repointed) and review.md. The worktree was removed.
+
+
+### 2026-12-20: PR #245 (#55) test re-review: REJECT at c6b0b08 (Lambert revised; Parker and Ripley locked out)
+- Lambert closed (a) and (b) in my shapes. The walk now covers non-start reached types (Va3) and pins 14 member edges. But a delegate rule keyed on declared parameter types still misses Lazy<T> (N1), object (N3) and IServiceProvider (N5) on a reached non-start type (UserSquadFollowSetting). It also misses a concrete non-sealed Core class overridden by a subclass that only the root builds (N2). Aim these probes at a reached non-start type, because the start type takes only Core interfaces.
+- A member-grain pin trusts the pinned caller's body. P1: ConfinedFile.ReadAsync opening /etc/hosts through its own pinned RegularFile edge survives everything. That gap belongs to every pin, so it has to be stated.
+- A PO acceptance of residual kinds covers only the claim it narrowed (#244's process walk). A sibling walk that claims "proves there is no other way" with the same unstated kinds is a REJECT.
+- Look for stale prose after a revision. The AC 1 bullet still said three types were "allowed by name and not walked", which contradicted the new code.
+- A file read inside SquadHealthRunner.RunAsync (H1, the unfollowed pinned target) is killed by HealthIsolationTests.HealthCodeCallsOutOnlyToTheAllowList. Before calling a survivor a gap, check it against the wider namespaces with ARGS="-namespace ...".
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k245r2/mut.py (Lambert's, repointed, with NEWFILES support, an ARGS override and generic failure parsing) and comment.md. The worktree was removed.
+
+
+### 2026-12-20: PR #255 (#209 restores the CONTRIBUTING drift-check section) review: APPROVE at 9a4ef9b
+- To check a "byte-identical restore" claim, `cmp` the line ranges from both commits. Check that the blank lines around it match, and that the files it describes are unchanged since the approved head (`git diff --quiet c3ef07f HEAD -- <file>`).
+- A merge that takes main's side in a conflict can silently drop approved docs (65c2795 on #216). The squash then ships the code without the docs. Grep main for the section after the merge.
+- spec-check does not scan CONTRIBUTING, so check its anchors against the spec headings by hand, using GitHub slug rules.
+- "Next spec-change PR after X" is ambiguous: X can mean the first one opened after X (#241) or the first one merged after X (#224). List both and give the PO the facts. No spec-change PR since #216 has pasted verbatim output, only summaries.
+- Artifacts: /private/tmp/claude-501/s/287953131582/scratchpad/k255/comment.md
+
+
+### 2026-12-20: PR #247 (#56) test re-review: REJECT at a2dead3 (Brett revised; Lambert locked out)
+- A gated or boundary set in a reach scan exempts the bodies of its members. Probe each gated member that a non-gated caller runs at build time. Here, SquadTabViewModelFactory.Create runs on every detail-screen build, and a read in its body (F1 health, F2 team.md) survived everything. The "when" tests built the VM with `new` and never used the factory; the real-factory tests (AppHost, NewSessionTests) assert nothing about reads.
+- Before you accept "covered by test X" for a boundary, grep what X actually constructs. Fixtures that bypass the factory leave the factory unproven.
+- Killed at a2dead3: L1 (Lazy<object>), O1 (object, is-pattern), SP1 (IServiceProvider GetService(typeof)), SUB1 (Core subclass of an unsealed base; the supertype rule makes the base a reader), SUB2 (subclass nested in the root; the root-call rule), PB1 (pinned StateBackendSourceFor body runs health; caught by HealthIsolationTests). T2 and T3 fail at the 60 s guard.
+- xunit v3 runner: `-namespace` and `-class` filters of different kinds are ANDed, so mixing them ran 0 tests. Use one kind per run. A `-namespace Workbench.Tests.App` run under a mutant exceeded 30 min.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k247r/mut.py (Brett's, repointed, plus my mutants) and comment.md. The worktree was removed.
+
+
+### 2026-12-20: PR #245 (#55) test re-review: APPROVE at 5eb77cc (Bishop revised the claim only; PO narrowed the file-open scan claim)
+- I checked the narrowed claim clause by clause against `FileOpenReach.From`: Unit folding, abstract and interface-only implementation follow, the `IsFileOpen` set, `Exempted == Pinned`, `NonInterfaceInputs` and `DelegateInputs`. It matched. N1, N2, N3, N5 and P1 are stated by kind in the test summary, the remarks and the AC 1 bullet. The stale "allowed by name" bullet is gone.
+- `git diff c6b0b08 5eb77cc` changed only comments and the test name. K1, Va3 and Vb1 are killed. N1 (Lazy<bool> into UserSquadFollowSetting) survives as stated. Baseline 216/0 failed. CI is green on 11 of 11.
+- Advisory: when a summary lists APIs ("a File read") for a scan that flags more (every non-metadata File member), it understates rather than overclaims. I raised it as an advisory, not a REJECT.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k245r3/mut.py (k245r2's, repointed) and comment.md. The worktree was removed.
+
+
+### 2026-12-20: PR #247 (#56) test re-review: APPROVE at 7329c71 (Ripley revised; Lambert and Brett locked out)
+- R1 is closed by two guards, and each one is enough alone: the Squad tab factory analyzed as a root (`target != root && readers ∪ gated`), and DetailRig going through the real factories. New evasions, all killed:
+  - E1/E2: a read or health run in SessionDetailViewModelFactory.Create. The factory becomes a reader.
+  - E3: a health run in the factory's constructor (constructor IL is scanned).
+  - E4: a Task.Run lambda.
+  - E5: a static App helper.
+  - E6: a read in the tab constructor (behaviour, G4).
+  - E7: a read in Dispose.
+- To mutate a read, give SquadRoot.ForLocalProject an absolute path. With ".", it throws before ReadAsync runs, and the behaviour test then sees nothing. Health RunAsync(".") throws synchronously too, which gives an incidental kill. My PB1 kill at a2dead3 was also incidental (Environment.CurrentDirectory tripped HealthIsolationTests). The real guard for the pinned root-call bodies is #244's BackendAwareDocumentProviderTests.ThroughTheProduct…StartsNoHealthRun, in the SquadContext namespace. PB1E/PB2E survive the wide set and Architecture, so check the namespaces too.
+- A `null!` passed for a new constructor parameter can't mask anything in rows that are scored only on IL-scan classes. Cross-check one with the behaviour class included.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k247r2/mut.py (Ripley's, repointed, plus E1-E7 and PB1E/PB2E, with RAW=1 to dump the failure) and comment.md. The worktree was removed.
+
+
+### 2026-12-20: #60 (WB-060 fixture suite) authored, PR #260
+- Built one suite in tests/Workbench.Tests/SquadFixtures/. It contains a golden matrix (33 fixtures x 4 parsers: health, config, capabilities, team.md, plus a CRLF/BOM variant), layout tests (health runner with captured exit codes, documents, backends, linked layout through the product's services), hostile tests (SEC-07/08/09/10/11/14 applied to real fixtures) and manifest tests (manifest == disk, version range, privacy regex). 289 tests, all passing. No parsing bugs found.
+- Each parser gives a one-line summary string (`SquadFixtureSet.Health/Config/...`). This makes the matrix readable, and the cross-parser columns show that each parser rejects other formats cleanly. To build the rows, run a probe that writes the summaries to a file, then check every value against the README by hand.
+- The refresh guide (tests/fixtures/squad/REFRESHING.md) was proven by pulling its bash blocks out of the markdown with python and running them exactly as written. Squad 2.0.0 recaptures all 33 fixtures byte for byte, except the `- **Created:** <date>` line in the three team.md files. Exit codes match fixtures.json. npm latest is still 2.0.0 (`npm view ... --cache $TMPDIR/npmcache`; the default ~/.npm cache has root-owned files).
+- Harness: in the sandbox, `dotnet build` reports "Build FAILED, 0 errors" after 5 minutes. Run dotnet outside the sandbox. `git checkout -b` in a worktree fails to write upstream config and leaves the index on the new base while HEAD stays put. Fix it with `git symbolic-ref HEAD refs/heads/<branch>`. The test exe is at tests/Workbench.Tests/bin/Debug/net10.0/osx-arm64/Workbench.Tests (`-namespace`/`-class`). With MTP, `dotnet test --project tests/Workbench.Tests --filter-namespace X` works. Mutation script: scratchpad mut.py; all 6 product-guard mutants were killed.
+
+
+### 2026-12-20: PR #265 (#61, M3 security review) revised for Ripley R1 at 2fae73c (Bishop locked out)
+- R1: F3 said the follow could reach "anything below home except home itself". That was wrong. Checked against SquadRootResolver.FollowableIdentity: it refuses only a disk root, a volume root (the parent is the same folder or on another volume), home, and any ancestor of home, by spelling and then by identity; an identity that cannot be read is refused. Every other folder is followed, inside home or outside it. AnOrdinaryTeamFolderIsStillFollowedWithTheIdentityCheck proves the outside case: the team is _base/team and home is _base/home/me.
+- Files that can be shown from a followed folder: SquadDocumentProvider's closed switch gives team.md, decisions.md, routing.md, config.json, and agents/<id>/charter.md and history.md, for ids on the roster only. The roster reader also reads .github/agents/squad.agent.md under ProjectDirectory, which is the team folder for a followed root. Size caps: 256 KiB for team.md and 512 KiB for squad.agent.md. When there are no segments, the Squad folder is the team folder itself.
+- I fixed three places: the F3 row, the attempts-table row (and added test evidence to it), and the PR body. I added Ripley's A1 roster caps to the per-area note. The PR body records that the PO accepted #261 to #264 on 2026-12-20, against the old F3 wording, and that the coordinator is confirming it.
+- Harness: the PR branch was already checked out in .claude/worktrees/b61, so `git worktree add -B` failed. I worked there instead.
+
+
+### 2026-12-20: PR #266 (#57 configured hosts) test review: REJECT at ef8552a (Parker Core, Lambert App; draft until #250)
+- When a gated type gets a new pinned "uses" edge (here `MainWindowViewModel -> NewSessionViewModel.Dispose`), the scan doesn't look at that member's body. Probe it with a read. N3a/N3b (a read in the screen's Dispose) survived every related class and the Architecture namespace. Dispose runs on the session-start path, because navigation disposes the screen.
+- A new test file that copies an old helper can bring back a timing pattern I already rejected. NewSessionHostsTests.PumpUntil is NewSessionTests.PumpUntil (Sleep(5) with a 10 s deadline), the #247 R2 pattern.
+- Killed: constructor, closure, Task.Run, factory-constructor (field initializer), static helper, XAML-getter and folded-into-detection reads, plus every guard (b) evasion (B1-B7, B10, B11). A read in the screen's constructor dies incidentally, because the ControlledClientsReader call index shifts and PumpUntil times out.
+- Pins: I removed each of the 14 entries one at a time, and each failed its test. Ungating fails 5 tests. X3 (SquadClients internal) is compile-enforced.
+- Harness: a `-namespace Workbench.Tests.App` run under a mutant still takes more than 10 min. Use the NewSession classes plus `-namespace Workbench.Tests.Architecture` in separate runs. A harness prefix filter of "B" also matches BASE.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k266/mut.py and comment.md. The worktree was removed.
+
+
+### 2026-12-20: PR #267 (#250, the Squad tab resolves its root through ISquadRootResolver) test review: REJECT at 2e562a7 (Lambert App, Parker Core)
+- An async state machine's `TaskCompletionSource` that documents wait on is a terminal-state signal. Remove each `TrySetResult` on its own, not just the branch around it. A load that completes successfully but never sets the root makes every document tab wait until the 60 s hang guard. `Assert.True(Loading.IsCompletedSuccessfully)` cannot see it. R1 (the new Linked(null) branch) took 121.7 s and R2 (the fail-closed branch, the four new theory cases) took 301.5 s. AnUnresolvable already hung like this at cf3fd07.
+- A token mutant (`ct` → `CancellationToken.None`) survives for the resolver (R3, required because #250 writes `ResolveAsync(project, ct)`) and for health too (N10, a pre-existing gap with nothing asking for it). FakeSquad ignores tokens.
+- A by-method resolver pin that uses WrittenIn names kills lambdas, local functions, state machines, iterators, generic helpers, nested types, the ctor, Dispose and setters. Two kinds survive by design: an overload with the same name (the pin goes by name) and a call-graph route through the real LoadAsync. Behaviour tests kill both. App helper types outside Gated() are caught by the reader and boundary-name pins.
+- `protected internal` on a sealed record is CS0628, an error in this repo. To test a visibility pin, build with `-p:NoWarn=CS0628 -p:WarningsAsErrors=`.
+- Full-suite harness: the raw xunit exe hits a "[FATAL ERROR] real AppDomain failure" (from GlobalExceptionHandlerTests) and then hangs. Use `dotnet test --project tests/Workbench.Tests -c Release --no-build --filter-not-trait Category=Live` (about 110 s), and build the whole solution first, or TreeKillTests fails. The NeedsYou flake did not reproduce in 6 runs.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k267/mut.py (BARGS, TMO and TARGS env overrides), run1.log, n12.log and comment.md.
+
+
+### 2026-12-20: PR #266 (#57) test re-review: REJECT at 57da16a (Ripley revised; Lambert locked out)
+- R3 is new. A self-check probe proves only the event kinds it produces. Ripley's synchronous `Task.Run` probe proves TaskScheduled, but nothing proves TraceOperationBegin. Losing an end event hits the hang guard, so those fail closed. Losing a begin event fails open. To check a tracker like this, drop each event case one at a time (here NOBEGIN) and see which kills survive. Under NOBEGIN, N3f, N3g, K3, K4 and K6 survived, and BASE passed.
+- R1 is otherwise closed. N3a and N3b are killed and don't depend on Begin. K1 (QueueUserWorkItem), K2 (new Thread) and K3 (Delay.ContinueWith) are killed 20/20, even though the remarks list them as not seen. The list understates, which is fine. K5 (a raw Timer, 50 ms) survives 20/20; I accepted it as an inherent residual, because a timed wait is ruled out.
+- R2 is closed. W1 (the reader wake removed): 6 tests hit the 60 s guard (Ripley saw 5). Which tests pass depends on incidental posts.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k266r/mut.py (Ripley's r266, repointed, plus K1-K9, NOPROBE, NOEVENTS, NOBEGIN and the +NOBEGIN combinations) and comment.md. `gh pr comment` printed nothing on the first try and did not post. Check with `gh pr view --json comments`. The worktree was removed.
+
+
+### 2026-12-20: PR #267 (#250) test re-review: APPROVE at af2a226 (Brett revised; Lambert locked out)
+- R1 and R2 are closed by `LoadEndedAndDocumentsReleased`, which asserts `RootForDocuments.IsCompletedSuccessfully` right after `Loading`. N1 and N2 now fail with an assertion in about 1.5 s; before, they ran to the 60 s guard. S4, S5 and S9 (the root is settled with the wrong value) are killed. The hook is internal, getter-only and returns `_root.Task` (not the TCS), so a caller cannot settle it. Nothing in src/ uses it.
+- R3: `DisposingTheTabCancelsAnInFlightResolve` kills every token mutant that is never cancelled: None, default, a new CTS, a linked source over None or over fresh sources, and a timeout CTS. Its check pair is `CanBeCanceled` before Dispose and `IsCancellationRequested` after. That is what kills the "linked source that is never cancelled" family. A linked source over ct is equivalent.
+- Lesson: when a fix adds a "settled before the load ends" check, mutate every TrySetResult, not only the ones the fix names. The success-branch settle (S3, from #247) still fails only at the hang guard: 7 tests, 420 s. Nothing asks for it, so I raised it as an advisory. Run S3 with TMO=900, or it shows as a bare TIMEOUT.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k267r2/mut.py (k267's, repointed, plus S3-S9 and K1-K9), run1.log, run2.log and comment.md. The worktree was removed.
+
+
+### 2026-12-20: PR #266 (#57) test re-review 2: REJECT at b4a8d57 (Parker R3, Ripley rebase and tab hosts)
+- R3 closed. Drop each event case from `OnEventWritten`: NOSCHED and NOBEGIN fail fast; NOCOMPLETED and NOEND fail at the hang guard (300 s for 5). To prove that the per-kind keys matter, combine the old "either end closes either entry" rule with NOCOMPLETED (CROSS+NOCOMPLETED). It survives.
+- R4: when a read moves to a new fake, re-run the token mutant. The tab's `ReadAsync(project, ct)` with None fails only the cancel test, at the 60 s guard, and the second call site (Linked(null)) has no cover. Each call site gets its own token mutant.
+- R5: moving a read from a shared recording fake (`FakeSquad.Calls`) to a separate one (`FakeSquad.Hosts`) silently drops the old "nothing read after Dispose" coverage. E1 (a delegate built in LoadAsync and invoked in Dispose) beats a by-method pin and every test. Add E1 to the standard pin-evasion set.
+- Range-diff: in `git range-diff` output, check the inner marker (column 5). Outer `-`/`+` with an inner space is a context-only change.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k266r2/mut.py (r3a.log, r3b.log, tab.log, comment.md). The worktree was removed.
+
+
+### 2026-12-20: PR #268 (#58 "Working now" member strip, roster matching per Ripley's ruling (a)) test review: APPROVE at a0dd96e (Lambert)
+- Of 57 mutants, 50 were killed, each in about 2 s with no hang-guard runs. Raiser pin (TheSquadTabRaisesRosterChangedOnlyFromItsRosterLoad): it kills raises from the ctor, Update, DetectAsync, Dispose, StartLoad and the IsOpen setter, and through lambdas, local functions (async too), static or nested helpers, iterators and delegate properties. Same-name overloads (E1/E2) are killed in behaviour by TheTabRaisesAFrozen... E12/E13 survive and I accepted them: a delegate captured inside LoadRosterAsync (the field value or a lambda written there) and invoked from Update. They meet the ruling's definition of a raiser ("reads its backing field") and cannot fire before the load.
+- Lesson: "can't be shown through behaviour" was false. The tab's PostAsync does not check cancellation, so a read past its last token check still posts RosterChanged after Dispose. To show it, use a gated ISquadRosterReader that ignores ct: open the tab, RunUntil(Entered), dispose the detail screen, release, then Settle(Loading). Lambert's field-null check still killed the same mutants (R9, W1 unsubscribe a fresh lambda, W2 subscribe twice).
+- Equivalents: matching after escaping/shortening (Ids are SEC-11, at most 64 plain chars, and NameLimit is 120); no raise for a failed roster (the roster loads once). DetailRig uses RuntimeCapabilities.None, so the risk-13 test has the strip inert. The Partial path is covered by the strip's never-opened test.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k268/mut.py, run1.log, KaneLateRosterProbe.cs and comment.md. A generic constraint on a sealed type is CS0701, and an unused using is IDE0005 (an error); both break mutant builds. The worktree was removed.
+
+
+### 2026-12-20: PR #266 (#57) test re-review 3: APPROVE at 73b53f9 (Brett revised; Ripley locked out)
+- R4 closed. When a test checks `CanBeCanceled` before Dispose and `IsCancellationRequested` straight after, it kills the whole family of tokens that are never cancelled at both call sites (None, default, fresh CTS, linked over None or over fresh CTSs, timeout CTS), and it fails before any wait. A linked source over ct is equivalent.
+- R5 closed. A recording fake with `Close()` (calls after close are recorded and fail) kills stored-delegate evasions invoked from Dispose directly, via Task.Run, via ContinueWith on a completed task, and via PostAsync. Each is killed 20/20, not as a race.
+- Residual, advisory: timer-deferred evasions (a raw Timer, `Task.Delay(1).ContinueWith`) survive. They are the same class as K5. Add E8/E12 to the standard evasion set and expect them to survive unless a task tracker is in play.
+- Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k266r3/mut.py, with run1-3.log and comment.md. A sed in the tee pipe buffers output until the run ends, so wait for completion rather than reading the log mid-run. The worktree was removed.
+
+
+### 2026-12-20: PR #266 (#57) rebase check: APPROVE at aabf6b1 (Brett rebased onto 88ae726 after #268)
+- Only conflict resolution changed. The inner-marker lines in the range-diff are just the MemberStripTests:381 arity fix (`squad.Hosts`). Per-file check: for every touched file, the change from 73b53f9 to aabf6b1 equals #268's change from 4d437bd to 88ae726, except MemberStripTests. This proves no silent drift faster than reading every hunk.
+- Cross-pin mutants: M-RAISE (a raise in Dispose) and M-HOSTS (a hosts read in Dispose). Each is killed only by its own pin, and the other pin passes.
+- Gotchas: process substitution `<(...)` fails in the sandbox (/dev/fd not permitted), so use temp files. `$TMPDIR` differs between the sandbox and dangerouslyDisableSandbox runs, so a worktree created outside the sandbox under `$TMPDIR` lands in /private/var/folders/.... Use an absolute scratchpad path instead.
+
+
+### 2026-12-20: #62 M3 exit review, step 1/4 (evidence): GAPS (PO-CHECK only)
+- Comment: https://github.com/cwoodruff/squad-workbench/issues/62#issuecomment-7898801714. Main 6b9c4ac, CI/repeat-run/heartbeat green. Local Release: 3015 (0 failed, 28 skipped) and Copilot 216 (0 failed, 2 skipped), about 2 min after the solution build.
+- Checking reviewer gates: a script that takes the last APPROVE/REJECT per reviewer from PR comments (`gh pr view --json comments`) found #218 merged over Bishop's CI-only REJECT (a PO override, in the decision log). The coordinator had named only #268. Run this check on every PR in a milestone, not only the ones you were told about.
+- PO checklist facts: the app has no fake runtime, so the Squad tab needs a session (WA10: disposable repos only; copy this repo's .squad into a `plain` disposable). "Follow external Squad state" has no Settings UI: `followExternalSquadState` in `~/Library/Application Support/dev.squadworkbench.app/settings.json`. Linked-not-followed still shows the project's own hosts and does not run health. A local backend shows no backend label; non-local shows only in Decisions and history. This repo's decisions.md is 310 KB, so it exercises the 256 KB truncation notice. clients is ["claude"], so it triggers the hosts warning.
+- `scripts/disposable-repo.sh cleanup` takes the RUN_DIR (the parent of the printed project path) or --all, not the project path. My M2 checklist on #48 passed "$P", which is wrong.
+- Drift for Bishop: the checklist rows SEC-08 (#250 text), SEC-09 ("Not started") and SEC-11 lag the code.
+
+
+### 2026-12-20: PR #270 (#62 checklist sync) docs revision at a879177 (Bishop and Brett locked out)
+- Ripley's re-review at 8e34d7b: closing a gap must update every detail row that cites "see gaps". SEC-11 detail: `Sec11_InvalidModelNameFromSquadConfig_NotShown` moved to From AC (WB-051 AC, spec 2405) naming `AnInvalidDefaultModelIsDroppedWithAWarning`, `AnInvalidOverrideModelIsDroppedWithAWarning`, `AnInvalidAgentNameDropsItsOverrideWithAWarning`; added a WB-052 row (spec 2440) naming the two `SquadRosterReaderTests.cs` tests (lines 519 and 540). Precedent: #120 for SEC-07.
+- Lesson: when a doc PR closes a gap, grep the whole file for "see gaps" before pushing.
+- Gotchas: `gh pr edit` must run from inside a git repo (the scratchpad is not one). A stale `kane-270r` branch from a failed sandboxed `worktree add` blocked the retry: prune and delete the branch first.

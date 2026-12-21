@@ -1036,3 +1036,1957 @@ Note: Bishop's REJECT of PR #223 at cb0cebd (R1) requires NODE_OPTIONS to be dro
 #### Lambert: one helper for model-supplied names (#196, PR #222)
 **What:** `ApprovalText.ReportedName(name)` (Core) returns "Reported by the agent, not verified: " + MakeVisible(name). The approval card and the transcript (dispatch lines and entry attribution) use it. #52, #56 and #58 should use it for model-supplied member names (decisions item 14), not a copy of the string.
 **Also:** a templated Avalonia list of model data needs an explicit item `AutomationProperties.Name`. Without one, the screen-reader name is `Content.ToString()`, and for a record that includes every field, raw. The transcript rows now have one.
+
+
+### 2026-12-20: Inbox merge: PO decisions (M2 sign-off, milestones, #177/#192, #218), amendments to 1a and 1d, PR review verdicts (#214 to #238)
+**Merged by:** Scribe, from decisions/inbox. Verdicts are grouped per PR in time order (UTC timestamps from the inbox entries, as MM-DD HH:MM:SS); each verdict line keeps the SHA as the reviewer recorded it. PRs #214, #215, #218 and #223 continue their groups in the 2026-12-19 inbox merge above.
+
+#### PO decisions
+
+##### 12-19 18:56:19 PO override: PR #218 deadlock resolved by fail-closed rewrite (Kane authors, Bishop sole reviewer)
+**By:** Coordinator
+**References:** #218, #59, #231
+
+PR #218 (#59 Info tab) deadlocked after Bishop rejected 4207f39: lookup order checked a leading '[' before '@[', the reverse of git, so `[::1]:a@[git:SECRET]/x:r` and `[::1]:SECRET@[::2]:r` displayed verbatim. Lambert, Parker, Brett, Ripley and Kane were all locked out.
+
+Chris (PO) chose "Fail-closed rewrite" on 2026-12-19. Recorded via `squad lockout override pr-218 --author kane --by user`, then `squad lockout assign pr-218 --successor kane`.
+
+Scope: SanitizeRemoteUrl stops patching bracket parsing case by case. Any remote containing '[' is hidden unless the whole remote matches a strict allow-list of valid IPv6 forms (URL and scp). Bishop is the sole reviewer (correctness and security), since every other code reviewer has authored a revision. #231 stays deferred.
+
+##### 12-19 21:45:34 PO merged PR #218 over Bishop's CI-only REJECT (macOS repeat-run hang, #233)
+**By:** Coordinator
+**References:** #218, #59, #233
+
+Chris (PO) merged PR #218 (#59 Info tab) on 2026-12-19, while Bishop's confirm at 2f02b8c was REJECT.
+
+Bishop's reject was about CI only. He confirmed all three code points: the sanitizer was unchanged since his review, Kane's rule-1 rows failed under their own mutants, and Ripley's merges only kept registrations from both sides. The single unmet item was a green macOS repeat-run. That job times out on main itself since #214, and is tracked as #233 (Kane is fixing it).
+
+Merging is the PO's authority. This decision records that #218 went in without a green macOS repeat-run. The #233 fix must therefore show main's macOS repeat-run green with #218 included. The pr-218 lockout record is left as submitted.
+
+##### 12-19 22:05:29 PO: close spike PR #177 unmerged; approve spec-change PR #192 (macOS native notifications, option B) as-is
+**By:** Coordinator
+**References:** #177, #192, #43, #209
+
+On 2026-12-19 the PO asked for the quickest, cheapest resolution of PRs #177 and #192, and said he would follow the coordinator's recommendation.
+
+- **#177 (Spike C, Labs-only check):** closed without merging. Its body said "Do not merge". The result is recorded in the Spike C doc and in #192. The branch `squad/43-labs-only-check` is kept so the check can be reproduced.
+- **#192 (spec-change, option B for #43, M4):** recommended to merge as-is. It changes docs only. The branch was refreshed from main so CI runs the spec drift check, which also gives #209 the evidence it is waiting for.
+  - The three low-severity Copilot review comments are deferred to the #43 implementation in M4: reference WB-084 for Linux; don't infer from status 0 that authorization was never requested; keep post-authorization Labs delivery marked unproven.
+  - The PO merges.
+
+##### 12-19 22:47:57 PO sign-off: M2 exit review (#48) accepted; M2 complete
+**By:** Coordinator
+**References:** #48
+
+On 2026-12-19, Chris Woodruff (PO) stated in the session: "#48 accepted".
+- That is the explicit milestone-exit sign-off for M2 (WB-048).
+- The coordinator relayed it as a comment on #48 and closed the issue.
+- M2 (Approvals) is complete.
+
+##### 12-19 22:49:39 PO: #233 and #235 placed in M3; unplaced follow-ups placed in M4
+**By:** Coordinator
+**References:** #233, #235, #217, #220, #221, #225, #228, #231, #232, #158, #164
+
+On 2026-12-19 the PO said: "put #233 and #235 in M3 and the other unplaced follow-ups in M4".
+
+- **M3:** #233 (the macOS repeat-run hang) and #235 (the runtime-integrity local-server flake on Windows).
+- **M4:** #217, #220, #221, #225, #228, #231, #232, plus #158 and #164, which were also unplaced. No open issue is left without a milestone.
+
+#### Amendments to the M3 design review (2026-12-19)
+
+##### 12-19 23:34:45 Ripley: Amend decision 1d (#53): ReadAsync reads the roster itself; no roster parameter. Result type names as shipped in PR #234.
+**By:** Ripley
+**References:** #53, #54, #55, PR #234, Bishop, Parker
+
+Amendment to decision 1d (Parker, #53: documents), recorded for PR #234 after Bishop's R1.
+
+1. ReadAsync reads the roster itself; no roster parameter. The shipped signature is `Task<SquadDocumentResult> ReadAsync(SquadRoot root, SquadDocumentRequest request, CancellationToken ct)`. The provider reads the roster for the same root through `ISquadRosterReader` and accepts a member only when that roster lists exactly that `Id` (ordinal). Rationale (Bishop endorsed): a caller-supplied roster could widen membership; reading it inside the provider removes that.
+
+2. Names and shape as shipped (the 1d content is kept; only names and representation differ):
+- `DocumentStatus` ships as `SquadDocumentStatus { Found, Absent, Refused, StoredOnBackend, LinkedTeam }`, all five defined now. #53 returns only the first three, and a test pins that.
+- `DocumentResult` ships as a closed record hierarchy `SquadDocumentResult` with a `Status` property: `Found(Content, Truncated)`, `Absent`, `Refused(Reason, Message)`, `StoredOnBackend(BackendName, Explanation)`, `LinkedTeam(Explanation)`. The case-specific fields replace 1d's nullable Text/Truncated/Refusal/BackendName/Explanation columns, so no result can carry fields that contradict its status. #54 and #55 construct the existing nested cases and do not change the type.
+- `DocumentRefusal` ships as `SquadDocumentRefusal` with finer reasons (InvalidRequest, NotOnRoster, OutsideRoot, ChangedDuringOpen, NotRegularFile, Unverifiable, Unreadable). 1d's Confinement maps to OutsideRoot/ChangedDuringOpen/Unverifiable.
+- `SquadDocument(Kind, Member)` ships as `SquadDocumentRequest(Kind, MemberId)` with factories `For`, `CharterOf`, `HistoryOf`.
+
+Everything else in 1d stands: path only from a switch on Kind (SEC-06), ConfinedFile reads, 262144-byte cap (SEC-09), UTF-8 decode with replacement.
+
+##### 12-20 00:42:16 Ripley: Amend M3 design review 1a: on macOS, tree kill goes through ProcessTree.Kill, not Process.Kill(entireProcessTree: true)
+**By:** Ripley
+**References:** #233, #238, #240, Brett, Bishop, Parker
+
+Amends decision 1a (IBoundedProcessRunner contract, "on timeout/cap/cancel kills the whole tree (`Kill(entireProcessTree: true)`)"). Applies to every tree kill in Workbench code: BoundedProcessRunner, SystemProcessTable.KillTree (session stop) and the test helpers.
+
+New contract:
+- Every caller ends a process tree through `ProcessTree.Kill` (Workbench.Core.Processes, internal).
+- macOS: `ProcessTree.Kill` never sends SIGSTOP. It finds descendants with libproc `proc_listchildpids` while the root is alive, SIGKILLs the deepest processes first, and repeats until a pass finds no descendant (bounded passes). Then it SIGKILLs the root. It signals by pid only, never by name (SEC-04, T-P7). It refuses pid <= 0, Workbench's own pid and any ancestor of Workbench, so kill(0) / kill(-1) and signalling our own group or parents are impossible.
+- Linux and Windows: `ProcessTree.Kill` delegates to `Process.Kill(entireProcessTree: true)`, unchanged.
+- Waiting for exit before returning (1a) is unchanged.
+
+Why: on macOS `Process.Kill(entireProcessTree: true)` SIGSTOPs the whole tree, then SIGKILLs the root first. When an orphaned root (ppid 1) exits while its stopped children share our process group, XNU treats the group as orphaned with stopped members and sends SIGHUP + SIGCONT to every member. On CI that killed the runner (#233, dtrace evidence in PR #238). In the app it could hang up Workbench itself on session stop.
+
+Spec: 2.12 and the threat-model assumption row marked the old call [Certain] on all three systems; corrected by the spec-change PR for #233 (needs PO approval).
+
+Out of scope here: the Copilot SDK client dispose still calls Process.Kill(true) internally; tracked by #240.
+
+#### PR #214 (#163; Core by Parker, App by Lambert): model selection, recent folders, project detector (continued)
+
+##### 12-19 15:30:02 Kane (re-review): APPROVE at d19e87f
+**References:** #214, #163, Brett, Bishop
+
+Both required items from Kane's REJECT at 018a9d5 are cleared, and Brett's revision d19e87f is approved.
+
+1. The stuck DetectAsync is fixed. Kane restored the 018a9d5 logic as a mutation, and all 4 cases of the new theories failed fast with no hang. The stuck-state test fails with Assert.False on IsChecking, and the folder-change test fails with ObjectDisposedException. Reverting only the catch-all fails the 2 stuck-state cases. Removing only the finally clear is an equivalent mutant while the catch-all is in place (defence in depth).
+2. The catch-all does not swallow the check's own cancellation: the filtered catch on token.IsCancellationRequested still runs first, and the stale-check guard drops anything late. Only a foreign OCE becomes Unreadable. Nothing awaits this fire-and-forget task, so there is no caller to propagate to.
+3. FinishedChecks is internal with a private set, incremented only in the finally, and nothing in src reads it.
+4. The four RecentFoldersStore rows are in the table. The read-error filter mutations fail ARecentFoldersFileThatCannotBeReadIsAnEmptyList: the IOException half (FileShare.None) is not bypassed by privileges, and the UnauthorizedAccessException half (mode 000) is guarded by a probe for root. CI Ubuntu runs as the non-root user, and the TRX shows Passed on all three OSes.
+5. The full local non-Live suite passes with 0 failures, and the build has 0 warnings and 0 errors.
+
+Advisories:
+- The catch-all hides real detector bugs from logs, which previously reached UnobservedTaskException. Log them when the VM gets an ILogger.
+- The mode-000 half is skipped silently when run as root.
+- The test depends on .NET flock, so DOTNET_SYSTEM_IO_DISABLEFILELOCKING would make it fail falsely.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/214#issuecomment-7869686920
+
+##### 12-19 15:45:20 Bishop (security re-review): APPROVE at d19e87f
+**References:** PR #214, #163, #225, Kane, Brett
+
+APPROVE at d19e87f. My earlier APPROVE at 018a9d5 still holds.
+
+The diff touches only NewSessionViewModel.cs and NewSessionTests.cs. Nothing else on the security path changed. CI is 7/7 green.
+
+The DetectAsync catch-all fails closed:
+- Any exception, including a cancellation that is not the check's own, ends as Unreadable.
+- CanStart requires the Found state, so Start stays disabled.
+- The UI shows only a fixed string, and no exception text is shown or logged.
+- The finally block clears _detection only while it still points at this check, and only then disposes it.
+
+My own fail-first runs:
+- Catch-all narrowed back to IO and permission errors: 2 tests fail.
+- Catch-all removed: 3 tests fail. One of them fails at the 10 s PumpUntil deadline; that is a failure, not a hang.
+- Catch-all narrowed and the finally clear removed: 4 tests fail, the folder-change tests with ObjectDisposedException.
+- RecentFoldersStore.Read with IO and permission errors dropped: fails with IOException (the file is held with FileShare.None, which .NET implements with flock).
+- RecentFoldersStore.Read with only the permission error dropped: fails with UnauthorizedAccessException (mode 000, behind a probe read).
+
+The file-access test claims are accurate.
+
+Ruling: Kane's advisory, that an existing recent-folders.json keeps wider permissions because UnixCreateMode applies only when the file is created, belongs in #225 as A1c. It is the same TB5 class as A1, and the same fix covers it: a temp file created at 0600, then renamed. I added it to #225 with an acceptance line.
+
+#### PR #215 (Parker, closes #51): Squad config reader and ConfinedFile (continued)
+
+##### 12-19 15:20:54 Kane (re-review): APPROVE at d27adc1
+**References:** #215, #51, #227, Lambert, Bishop
+
+Both REJECT items from fa4ad59 are cleared.
+
+(1) The IsPathRooted refusal in TrySegments is covered by ASquadDirectoryOnAnotherDriveIsRefusedOnWindows. Throwaway PR #227 (70a5bab, one commit on d27adc1) removed exactly that block, plus IOException from the catch filter for a separate advisory. In run 50503097225 on windows-latest the test failed with Refused expected and Unreadable actual. Only the remaining ArgumentException catch can produce Unreadable, so the failure comes from the guard removal. The test passed and was not skipped at d27adc1 (run 50503061811).
+
+(2) ASpecialFileConfigIsRefused: local mutation on macOS arm64 Release (O_NONBLOCK 0x4 removed from RegularFile) fails in 5.08 s with 'still blocked'. It does not hang. The baseline passes in 0.087 s.
+
+No src file changed between fa4ad59 and d27adc1. CI is green on all 6 jobs and SonarCloud. Advisory: the overrides.Remove in the invalid-agent-name branch is dead code. Comment: https://github.com/cwoodruff/squad-workbench/pull/215#issuecomment-7869555649
+
+##### 12-19 15:31:53 Bishop (security re-review): APPROVE at d27adc1
+**References:** #215, #51, #227, Lambert, Kane
+
+APPROVE stands at d27adc1. Product code is identical to fa4ad59 (git diff -- src is empty). Tests only.
+- Cross-drive refusal: ASquadDirectoryOnAnotherDriveIsRefusedOnWindows asserts it reaches the IsPathRooted branch. With the guard removed (#227, based on d27adc1), the windows-latest log shows it fails in 7 ms (Expected Refused, Actual Unreadable), not a hang. The two removals in #227 do not mask each other: the cross-drive case returns Unreadable via ArgumentException, and the sharing-violation path is not rooted.
+- IsInside Windows: the 9 rows separate case folding (c:\A\b) and the separator-prefix rule (C:\ab against C:\a). They ran, were not skipped, and passed on windows-latest in run 50503061811.
+- Special-file test: bounded with Task.Run/WhenAny, so it fails within about 5 s instead of hanging. The guard table split matches the code.
+- Advisories: (1) pre-existing: OrdinalIgnoreCase on macOS lets a case-only sibling pass IsInside on case-sensitive APFS. Low risk; candidate follow-up is pathconf(_PC_CASE_SENSITIVE). (2) The macOS O_NONBLOCK mutation was not reproduced locally; it rests on Lambert's report. (3) The dead overrides.Remove in the invalid-name branch.
+Comment: https://github.com/cwoodruff/squad-workbench/pull/215#issuecomment-7869715342
+
+#### PR #218 (Lambert, closes #59): Info tab and GitContextReader (continued)
+
+##### 12-19 15:23:51 Kane (re-review): REJECT at c07294d
+
+My five items from a921c1d are closed. Each has a named test that fails, not hangs, with its guard removed. I spot-checked all five plus 12 URL mutations. The FIFO test fails at 30.1 s. The 3 Unix-only tests show as NotExecuted on windows-latest. CI run 50501874300 is green on all six jobs. Two local full runs gave 1637 passed, 2 skipped, 0 failed, and the earlier one-off failure did not recur.
+
+REJECT reasons:
+(1) `IsHost` accepts any bracketed text of `[A-Za-z0-9:.%-_~]` as an IP literal. So `https://[user:pa]/SECRET@host/r` and `ssh://[git:tok]/SECRET@host/r` are shown as written, against the method's own fail-closed contract, which hides the A1 form. Fix: validate it as a real IP literal and add named cases.
+(2) Three new fail-closed branches survive mutation, against the #213 security-path rule: the bracket-content character check (`https://[a b]/r`), empty host to hidden (`user@:path`), and the port must start with ':' (`https://[::1]x/r`). Each needs a named SEC-13 case with a fail-first record.
+
+Advisories: the 20,000-prefix test does not pin the prefix loop, because the cut drops the token; the scp form `user:pa/SECRET@host:r` is shown as written (Bishop to decide). PR comment: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7869598899
+
+##### 12-19 15:45:25 Kane (re-review): REJECT at 61dc873
+**References:** #218, #59, Brett, Bishop
+
+Both items from my REJECT at c07294d are cleared. The URL-form bracket leak (https/ssh `[user:pa]/SECRET@host`) is now hidden. Each of the three sub-checks (characters in brackets, empty host, port must start with ':') has a named test. I removed each guard myself and ran the tests: the IPv6 check (7 fail), zone characters (2), address family (1), port ':' (2), empty host (2), and helper loop changed to if (2). All fail fast, and none hangs. CI run 50505267079 is green on all three systems.
+
+New blocking bypass: an scp form with a '/' before the ':' is shown as written. Examples: `[git:SECRET]/x:r`, `[user:pa]/SECRET@host.example:r`, `git@[user:pa]/SECRET@h:r` (shown as `[user:pa]/SECRET@h:r`) and `x::[git:SECRET]/y:r`. The cause is that ScpHostLength only looks for the ':' before the first '/', so these fall through to "local path". Git's parse_connect_url treats them as SSH (host != url once the brackets are removed). Running `git ls-remote` on them makes git try to reach `git:SECRET:22` and `user:pa:22`, the same host as for the `[git:SECRET]:r` form this PR hides.
+
+Required: an scp-like address that starts with '[' (after any user@) must go through the bracket and host check wherever its ':' is. It needs a named test with those rows, shown to fail with the guard removed.
+
+Advisories: an empty zone `[fe80::1%]` and a zone that is only `%25` are accepted. `https://[abc::def]/SECRET@host` is shown, but that text is path, not user information. Comment: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7869918113
+
+##### 12-19 15:45:40 Bishop (security re-review): APPROVE at 61dc873
+**References:** #218, #59, #231, Brett, Kane, Ripley, risk 11
+
+APPROVE at 61dc873cb792b810006fa5ba7e9b4ffd49fcaed9 (Brett, successor after Kane's REJECT at c07294d). Comment: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7869921182
+
+- Kane's leak is closed. A bracketed host must parse as IPv6: TryParse runs only on the part before '%', the family must be InterNetworkV6, and the zone must use unreserved characters and '%'. 53 probes at the head showed no credential. They covered zone tricks (%user:pa, %25 with a space, NBSP and ZWSP, an empty zone), IPv4 and IPv4-mapped forms, IPvFuture, upper case, unbalanced and nested brackets, fullwidth and %5B brackets, scp bracket forms, and user information after a bracketed host.
+- Fail-first, repeated by Bishop: the IPv6 parse failed 6 tests, the zone check 2 and the family check 1. All were fast and none hung. Baseline 83/83. CI green on 3 operating systems plus SonarCloud.
+- Ruling 1, A1 (a host:port URL with '@' in its path): deferred and not required for #59. The authority is a well-formed host:port, so there is no user information under RFC 3986 or git. That is neither a gap against risk 11 nor against the method's fail-closed contract. Kane's case was not a host at all. Follow-up: #231.
+- Ruling 2, Kane's scp advisory (user:pa/SECRET@host.example:r): not hidden in #59. Git reads it as host `user`, so it is the scp form of A1. Folded into #231.
+- Advisory: [fe80::1%25user%3Apa]/SECRET@host and [::1%25]/SECRET@host are shown (valid host, '@' in the path). Covered by #231. The SEC-13 retag and the risk-11 row remain Ripley's.
+
+##### 12-19 16:15:49 Bishop (security re-review): REJECT at 5e1d37a
+**References:** #218, #59, #231, Ripley, Kane
+
+Kane's 4 inputs are hidden. The 6-row test fails first (6 fast failures). Valid IPv6 scp remotes still display. CI green.
+
+R1 (blocking): an '@' inside the brackets bypasses the new guard. The remainder is cut after head.LastIndexOf('@'), so it no longer starts with '[' and the guard is skipped. `[a@git:SECRET]/x:r` is shown as `git:SECRET]/x:r`, and git 2.56.1 runs ssh with `a@git:SECRET` (host git:SECRET). That is Kane's exact leak class, and it breaks the commit's own remarks contract. Also leaking: `[a@git:SECRET]:r` (no slash needed), `git@[a@git:SECRET]/x:r`, `[a:b@git:SECRET]/x:r`, `[a@b@git:SECRET]/x:r`, `[fe80::1%en0@git:SECRET]/x:r` and `x::[a@git:SECRET]/y:r`.
+
+Fix direction: find the bracket start the way git's host_end does (the first character if it is '[', otherwise the first "@["), require an IPv6 literal inside the brackets, and add a named SEC-13 test with fail-first. 40 other bracket shapes were sound. #231 stays deferred. Comment: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7870380826
+
+##### 12-19 16:17:56 Kane (re-review): REJECT at 5e1d37a
+**References:** #218, #59, Ripley, SEC-13
+
+REJECT of Ripley's revision after my REJECT at 61dc873.
+
+What holds:
+- Fail-first reproduced: 6/6 new rows fail with the block off, in 0.16 s with no hang.
+- The four earlier leaks are fixed.
+- Valid IPv6 scp and ssh remotes still display.
+- The no-colon [draft]/r.git forms are safe: git treats them as local paths.
+
+(1) Credential bypass: an '@' inside the brackets. user@ is removed with LastIndexOf('@') before the '[' check, so the '[' is removed with the user part and the bracket check is skipped:
+- [git@x:SECRET]/y:r gives x:SECRET]/y:r
+- [git@x:SECRET]:r gives x:SECRET]:r
+- [u@h:SECRET]/o/r.git gives h:SECRET]/o/r.git
+- x::[git@h:SECRET]/y:r gives x::h:SECRET]/y:r
+- a@[git@h:SECRET]/y:r gives h:SECRET]/y:r
+
+Git ls-remote in the sandbox shows SSH to x:SECRET:22, the same shape as the test's own [git:SECRET]/x:r row.
+
+(2) Security-path rule: the !IsHost clause of the new condition survives mutation and is not equivalent. Every test row has '/' after ']', so the "only ':' may follow" clause hides them alone. With IsHost removed, [git:SECRET] and git@[u:SECRET] come back as written. Needs named rows (expected (hidden)) shown to fail with the clause removed.
+
+Equivalent mutant noted, no test asked: close < 0 (IsHost of an empty span is already false).
+
+#231 is out of scope.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7870411603
+
+##### 12-19 16:47:29 Bishop (security): REJECT at 4207f39
+**References:** #218, #59, #231, Kane
+
+REJECT. R1: BracketedHostStart gives a leading '[' priority over a later "@[". Git's connect.c host_end does the opposite: strstr("@[") first, and a leading '[' only as the fallback. Verified on git 2.56.1 with a stub GIT_SSH_COMMAND: `[::1]:SECRET@[::2]:r` goes to ssh as `[::1]:SECRET@::2` (ssh -G gives user `[::1]:SECRET`), and 4207f39 shows it verbatim. `[::1]:a@[git:SECRET]/x:r`, `[::1]:a@[b:SECRET]:r`, `[::1]:@[x:SECRET]:r` and `x::[::1]:a@[b:SECRET]:r` are also shown verbatim, and git's host for them is `git:SECRET`, `b:SECRET` and so on. This is a regression: 5e1d37a hid or stripped all five. Required: search for "@[" first and fall back to a leading '[' (git's order), with named fail-first rows. Kane's earlier leak rows are closed, and four of his git claims re-verified. The 52-input sweep (multiple @[, nested brackets, deep [, helper plus @[, empty user, full-width look-alikes) leaks only on the R1 rows. End-of-string after ']' is accepted. IPv6 remotes and local paths display. No exceptions. Fail-first: IsHost 2, colon-follows 1, @[ search 7, close<0 1. The class passes 106/106. Advisory: `/srv/a@[b]/repo` now shows as `[b]/repo`. #231 stays deferred. Comment: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7870851697
+
+##### 12-19 19:53:37 Bishop (security, sole reviewer after the PO override): REJECT at ab86e80 (code 6c14cd4)
+**References:** #218, #59, #231, #229, Kane, Ripley
+
+REJECT, for a test gap only. No leak was found. Rule 1 ("exactly one '[' and one ']'") is two fail-closed clauses: IndexOf('[', open+1) < 0 and IndexOf(']', close+1) < 0. With each removed alone, 0 tests fail (159/159 pass). With both removed, 9 fail. Neither mutant is equivalent: `[::1]:a@[git:SECRET` displays without the second-'[' check, and git's ssh host for it is '[', not ::1. `[::1]:o/x]` and `https://[::1]/x]` display without the second-']' check. The security-path rule requires a named test per fail-closed branch, and the #229 precedent requires inputs that isolate each clause. Required: add those rows and show each fails with its own clause removed alone. Verified as sound: the merge brings in main only (the SquadContext diff is empty). All earlier leak rows are hidden. A 31,978-input sweep and 300,000 fuzz inputs threw no exceptions and broke no allow-list invariant. A git GIT_SSH_COMMAND oracle on 787 displayed rows found 0 host or path mismatches. Against 4207f39 nothing changed except newly hidden rows. Fullwidth `［a@git:SECRET］/x:r` is not a leak: git uses user ［a, host git, path SECRET］/x:r. The valid forms display. The removed branches are unreachable. #231 stays deferred. CI was partly pending (macOS, Windows runtime-integrity) when I reviewed. Comment: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7873680708
+
+##### 12-19 21:38:08 Bishop (confirm): REJECT at 2f02b8c
+**References:** PR #218, #59, #214, Kane, Ripley
+
+Items 1 to 3 are confirmed:
+- GitContextReader.cs is unchanged since 6c14cd4.
+- Fail-first on each check separately gave 1 failure for the second '[' and 2 for the second ']'. The baseline passed 162 of 162.
+- The merge resolutions kept every registration from both sides.
+
+Item 4 failed. repeat-run (macos-latest) was cancelled at the 30-minute job limit in the "Repeat-run concurrency tests" step (run 50539218108). It has done this on all 4 PR heads (ab86e80, 22cf246, 3d680e0, 2f02b8c) and on main's last 3 commits (fd74d24, faaef4b, 1fdc375). It passes on other branches that contain fd74d24. It repeats every time and has never passed for this PR, so the green-CI gate is not met.
+
+To clear it, a green macOS repeat-run is needed at the merge head. That likely means fixing on main the macOS hang that appeared with #214, then merging main in. On the next confirm, only item 4 needs re-checking, plus confirming GitContextReader.cs is still unchanged. Verdict: https://github.com/cwoodruff/squad-workbench/pull/218#issuecomment-7875151122
+
+(Outcome: the PO merged #218 over this CI-only REJECT; see the PO decision of 12-19 21:45:34 above.)
+
+#### PR #223 (Brett, closes #49): bounded process runner and squad CLI locator (continued)
+
+##### 12-19 15:19:29 Bishop (security re-review): APPROVE at 6d75867
+**References:** #223, #49, Parker, Kane, #61
+
+R1 cleared. NODE_OPTIONS, NODE_PATH, NODE_EXTRA_CA_CERTS, LD_PRELOAD and DYLD_* are dropped, ignoring case. The runner clears the environment and copies only the reduced set. Real node v26 does not read variants of the name (trailing or leading space, other case), so they are not bypasses. I accept copy plus a one-direction drift test (every LaunchGuard name is dropped) instead of referencing LaunchGuard. R2 cleared. CI is 7/7 green at 6d75867, and the Windows job ran 1679 tests with 0 failed; the new node, escaped-grandchild and PE-named-.com tests ran there. The production fix (the windows flag picks the qualification rule) matches .NET PathInternal on Windows and the leading '/' rule on Unix, and it does not change production behaviour on any host. My fail-first: removing the DYLD_ prefix gave 3 fails, removing NODE_OPTIONS alone 6, removing the Windows non-.exe clause 3, and removing the reader grace 1, at its 30 s bound with no hang. Scope is limited to Processes, FakeSquad and the tests. Advisories for the M5 list: OPENSSL_CONF (node dlopens a relative provider module at startup, demonstrated), and an empty entry in LD_LIBRARY_PATH (already listed; rank it first). Comment: https://github.com/cwoodruff/squad-workbench/pull/223#issuecomment-7869535845
+
+##### 12-19 15:26:44 Kane (re-review): APPROVE at 6d75867
+**References:** #223, #49, Parker, Bishop
+
+All three of Kane's items from the cb0cebd REJECT are closed.
+
+1. Windows CI: it was a production bug, fixed by having the windows flag pick the PATH qualification rule. CI run 50502712365 is green on all three systems. Putting the host rule back fails 6 tests.
+2. Bounded stop-reading: replacing the grace with a plain WhenAll fails only Sec04EscapedGrandchildHoldingPipeRunAsyncReturnsWithinGrace, at its 30 s bound (34.8 s run), with no hang. The escape is real on all three CI systems: the control asserts the holder is alive, and the run takes about 7 s, which is the 2 s timeout plus the 5 s grace. The finally kills the holder. 0 squad processes were left after the loops and after the mutated (failing) run.
+3. Windows non-.exe: disabling the clause fails Sec05RunnerOnWindowsRefusesAnythingButExe for .com, .ps1 and extensionless. The end-to-end .com test ran and passed on windows-latest.
+
+Loader list plus drift test: sound. The drift test checks the safe direction (every name the guard refuses is dropped, through IsDropped, which Reduce uses). Disabling the loader drop fails 14 tests, including the real-node end-to-end test. Putting ex.Message back in the StartFailed reason fails its test.
+
+Flakiness: Processes 20/20 green, plus 5/5 under full CPU load.
+
+Regressions: Release -warnaserror 0/0. Full non-Live suite: 1685 total, 1682 passed, 3 skipped, 0 failed. The branch contains the latest main.
+
+PR comment: issuecomment-7869639807.
+
+#### PR #229 (Parker, closes #52, stacked on #215): Squad roster reader
+
+##### 12-19 15:28:01 Kane (correctness and tests): REJECT at 3775efd
+**References:** #229, #52, #215, Parker, Bishop, Ripley, SEC-07, SEC-11, FR-13
+
+PR #229 (#52 roster reader, Parker, stacked on #215 at d27adc1) is a REJECT at 3775efd under the security-path rule (the PR touches file access). Four new fail-closed guards in SquadRosterReader.cs have no named test that fails when the guard is removed. I removed each one, rebuilt, and ran SquadRosterReaderTests and SquadConfigReaderTests: all 291 tests still passed every time.
+1. Hints row cell count must match the header (line 178). Without it, a short hints row makes ParseCapabilities throw IndexOutOfRangeException, which escapes ReadAsync. The interface says the reader never throws on file content. Confirmed with a probe test.
+2. Hints table needs Domain and Route to columns (line 176). Without it, the reader indexes [-1] and throws the same exception. Also confirmed with the probe.
+3. Capabilities comment must end with "-->" (line 466). The existing "unclosed capabilities comment" case still passes because cutting hints=3 to hints breaks the attribute parse, not because of this guard.
+4. A team.md roster table needs a Role column (line 232).
+Required: a named failing case for each of the four, with ReadAsync asserted to return rather than throw for 1 and 2, and the fail-first table updated to include them.
+
+Everything else checked out:
+- All 8 acceptance criteria are met.
+- The 17 malformed variants are isolated. I removed 8 more guards and each was caught.
+- 46 SEC-11 cases (23 + 23); the no-echo check applies to all of them. Removing the SEC-11 check fails 49 tests, as the PR's table says.
+- The reordered-columns and symlink sentinel tests are sound.
+- Windows junctions: all 3 cases Passed (not skipped) on windows-latest in CI run 50504280968 at 3775efd.
+- SquadPaths refactor: the config reader tests pass unchanged.
+- Fail-first spot-check: SEC-11 (49 failures) and schema=1 (1 failure) match the table.
+
+Parker's two choices are accepted:
+- An empty complete block is an empty roster. This follows FR-13 ("when it is complete") and spec 2.14 for linked teams.
+- An oversized file counts as unreadable. This follows SEC-09 and #51 decision 5, and a cut block cannot be shown complete.
+
+Advisories:
+- Squad caps the block at 24 specialists (MAX_SPECIALISTS), so a larger team gets a "complete" block that leaves members out.
+- Squad folds the Kelvin sign to k; this reader does not, which is the recorded fail-safe choice.
+- TryTable merges every table in a team.md section into one.
+Comment: https://github.com/cwoodruff/squad-workbench/pull/229#issuecomment-7869656920
+
+##### 12-19 15:28:47 Bishop (security): REJECT at 3775efd
+**References:** #229, #52, #215, #53, #56, #61, Parker, SEC-07, SEC-09, SEC-10, SEC-11, T-A8
+
+PR #229 (#52 roster reader, Parker), stacked on #215 at d27adc1. Verdict: REJECT at 3775efdfc4a46e04bc0670ee7723ef263bc10eae.
+
+R1 (required): parse output is not bounded, so a capped file can exhaust memory.
+- team.md: IsTeamSection accepts "##Members" with no space, but the section end looks for "## " with a space. TryTable also takes every pipe line in a section, not just the first table. Result: k headings followed by one table of r rows give k*r members. A 48 KB file gave 9,000,000 members and 5.4 GB allocated in 5 s.
+- Block: routing hints are matched for every specialist against every hint row, with no cap and no de-duplication. Result: S*H strings. A 192 KB file gave 2 GB live after GC.
+- At the caps, the app is killed by out-of-memory when the Squad tab opens, and every running session goes with it.
+- Required: output grows at most linearly with input, with explicit caps on members, on hints per member and on total hints. Section start and end use the same heading rule. A section yields only its first contiguous table. Each new guard gets a named test with a cap-sized hostile input and a time bound, shown to fail (not hang) with the guard removed.
+
+R2 (required, #208): with the charter-prefix clause in IdFromCharter removed, all 291 roster and config tests still pass. It needs a test that fails without it, for example the charter cell `xxxxxxxxxxxxxxkane/charter.md`, which gives the id "ne" when the clause is removed.
+
+Sound:
+- Confinement: one test for each of the five symlink points. The Windows junction cases ran on CI (not skipped).
+- Charter traversal: 21 probes, covering encoded, Unicode-separator and backslash variants. All give a null id or a single SEC-11-valid segment.
+- Warnings never echo a rejected value.
+- The SquadPaths refactor matches the old TrySegments and adds a stricter null/empty check.
+- My fail-first: SEC-11 49, SquadPaths .. check 2, Refused warning 7. All matched the PR's table and failed immediately.
+
+Advisories:
+- #56 must neutralise control and bidi characters in names, roles and hints, and cap their rendered length (SEC-10).
+- The hard-link residual applies here too. Track it in #61 (st_nlink > 1).
+- Case-sensitive APFS does not apply to #52 (all segments are literals).
+- SEC-11-valid ids such as CON and kane. matter for #53.
+- The warning count is unbounded until members are capped.
+
+##### 12-19 15:55:07 Bishop (security re-review): APPROVE at 4a798a1
+**References:** PR #229, #52, #53, Lambert, Parker
+
+R1 closed: parse output is now linear in input. 48 KB ##Members file (was 9M members / 5.4 GB) -> TooManyMembers, 3.2 MB, 3 ms; 256 KB cap variant 16.9 MB, 14 ms; 200x150 all-to-all block (was 2 GB) -> Malformed, 4.6 MB; Complete block at every cap 9 MB, 6 ms. Probed heading variants (#, ###, trailing #, NBSP/U+3000/tab/U+2028, CR-only), 256 KB lines, many tiny tables, huge route cells/attribute headers, escapes, repeated markers: all linear (8x-117x input, at most 33 MB, at most 30 ms). No regex (SEC-11 is a char loop). R2 closed. Fail-first, all fast, none hung: prefix 1, team member cap 1, hints-per-member cap 1, specialist and hint count caps 2, section-end rule 1, first-table-only 1. Warnings still never echo content; confinement, ConfinedFile, SquadPaths and RuntimeNames untouched; Windows junction tests ran on CI; CI 7/7 green. Advisories: A1 the #53/UI consumer must bound rendering of RoutingHints (16,384 shared refs, about 98M logical chars at caps); A2 an ATX closing `## Members ##` is not a member section (fails safe); A3 the hard-link residual is carried. Comment: https://github.com/cwoodruff/squad-workbench/pull/229#issuecomment-7870062680
+
+##### 12-19 16:08:41 Kane (re-review): REJECT at 4a798a1
+**References:** #229, #52, #215, Lambert, Bishop, Parker, SEC-09, SEC-11, WB-052, FR-13
+
+Lambert's revision of #229 (#52, roster reader, stacked on #215), reviewed after my REJECT at 3775efd.
+
+Required (security-path rule): neither `TryCount` clause, `specialists=` or `hints=`, has a test that fails when that clause alone is removed. The "no specialist count" and "specialist count not a number" variants pass for the wrong reason: the row-count check (3 rows against 0) rejects them anyway. No variant covers a missing or non-numeric `hints=`. A throwaway probe found 4 cases that should be Malformed but come back Complete: a zero-row block with `specialists=` missing or `=zero`, and the same with `hints=`. Each becomes Complete when its clause is removed. Such a block becomes an empty roster, which Decision 2 says does not fall back, so team.md would be hidden with no warning. Needed: named zero-row tests for a missing count and a non-numeric count, for both attributes, each shown failing when its own clause is removed. This guard was already in 3775efd. I missed it in round 1 because I removed both clauses at once.
+
+Cleared:
+- My 4 items and Bishop's R2: fail-first repeated on all 5. Each fails only its named test, in under 0.5 s.
+- Every new R1 guard is killed when removed: specialists, hints, per-member and team.md caps, the `##` section end, and the first-table rule.
+- At-cap rows are still read: tightening any cap by one fails a named test.
+- Round-1 mutations still fail, so no regression in the ACs, the malformed variants or SEC-11.
+- Cap tests looped 40x and the roster class 20x under 2x-core load: 0 failures. The slowest 8-test run took 0.25 s against the 10 s bound.
+- Windows TRX: all new tests Passed.
+- Caps are consistent with Squad 2.0.0 (24/24/24) and FR-13. No decision states other numbers.
+- Full non-Live suite: 1883 passed, 0 failed on 3 of 4 runs. One unattributed failure on the first run did not recur.
+
+Advisories:
+- The cap+1 boundary is not pinned: the 4 off-by-one mutants survive.
+- A blank line in a team.md table ends it. This matches CommonMark.
+- Record the 256/256/64 caps and over-cap as malformed in decisions.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/229#issuecomment-7870266361
+
+##### 12-19 16:25:45 Bishop (security re-review): APPROVE at e280767
+**References:** #229, #52, Kane, Brett
+
+My APPROVE of 4a798a1 holds at e280767. The change is test-only: git diff 4a798a1 e280767 -- src is empty, and only SquadRosterReaderTests.cs changed (+70). The new tests are accurate. The empty-block rows edit only the capabilities comment of the linked zero-row fixture, so only TryCount can reject them. The cap+1 inputs are exact: 257 specialists, 257 hints over 8 members, 65 hints for one member, and 257 team.md members. Each test asserts Malformed, then the fallback with a single Unreadable warning, within a 10 s bound. Local class run: 129 tests, 0 failed. Fail-first: I mutated the specialists= clause to a non-constant no-op ((!TryCount(...) && specialistCount < -1000)). The build was clean, and exactly the 2 AnEmptyBlockWithoutANumericSpecialistCountFallsBackToTeamMd rows failed in about 1 s with no hang. I then reverted it. Nothing security-relevant changed. No advisories. Comment: https://github.com/cwoodruff/squad-workbench/pull/229#issuecomment-7870530916
+
+##### 12-19 16:29:54 Kane (re-review): APPROVE at e280767
+**References:** PR #229, #52, Brett, Bishop
+
+APPROVE of Brett's tests-only revision e280767 on PR #229 (#52 roster reader). My REJECT item from 4a798a1 is cleared. TryCount's specialists= and hints= clauses each have a test that fails when that clause alone is removed. The tests use zero-row blocks, where the row-count check is trivially 0 = 0. I ran fail-first on six clause-level mutants: each clause neutralised, plus the presence part and the numeric part of each key on their own. All six were killed by the intended test in under 0.41 s, with no hangs. Advisory 1 is closed: each of the 4 caps was mutated three ways (removed, +1, tightened), and all 12 mutants were killed. git diff 4a798a1 e280767 -- src is empty. The Release -warnaserror build is clean and format is clean. The full non-Live suite gives 1891 passed, 18 skipped and 0 failed. CI run 50509612126 on e280767 is green on all 6 jobs, and SonarCloud passes. Advisory only: TryCount's Length and IsAsciiDigit checks are equivalent mutants (defence in depth). Bishop still confirms. Comment: https://github.com/cwoodruff/squad-workbench/pull/229#issuecomment-7870590457
+
+#### PR #230 (Parker, closes #50, stacked on #223): Squad health runner
+
+##### 12-19 15:32:00 Bishop (security): REJECT at 27c679b987ff28a101a89f9336c1ce2b41453d5c
+**References:** #230, #50, #223, #207, #56, #55, Parker, Kane, SEC-10, SEC-11, SEC-13
+
+PR #230 (Parker, closes #50, stacked on #223 at 6d75867): REJECT at 27c679b. Comment: https://github.com/cwoodruff/squad-workbench/pull/230#issuecomment-7869716313
+
+R1 (required): the FakeSquad call log (`AppendCallAsync`, File.AppendAllTextAsync) loses lines under concurrent writes on POSIX. It takes a shared flock and seeks to the end, with no O_APPEND. --version and health --json run at the same time, so `--version\n` overwrites the start of `health --json\n` and leaves `son`. Locally, 1 in 13 runs of the Health namespace fails EveryFixtureThroughTheFakeSquadGivesTheParsedResult. A direct repro lost a line in 124 of 150 runs. This exposes both Calls(project) assertions, which back the constant-argv proof and AC 1 end to end. Fix: FileShare.None (flock LOCK_EX) with a retry on every OS, or one file per call. Then show a 20-run loop green.
+
+Confirmed: argv is constant, and projectDir is only the working directory. The parser is defensive (1 MiB, depth 16, 64/32/2048 caps, fixed problem text, exceptions caught). SEC-10 MakeVisible applies to every displayed string. SEC-11 applies to ids, backend and versions. Keeping a valid unknown id matches design review 1e. The IL isolation scans hold, and RollingFileLoggerProvider is the only ILoggerProvider. There is no telemetry or HttpClient. Dispose leads to #223's PID-tree kill, with no kill by name. .fake-squad.json is test-only. There are no .squad files. I repeated fail-first on 4 guards: SEC-11 ids 1, depth 1, exit code 3, Dispose 2 (bounded at 30 s and 10 s).
+
+Advisories: A1, derive the assembly list in HealthIsolationTests from src. A2, fix the namespace prefix and pin each exemption to its assembly. A3, the #56 review must check that "unknown" is shown for IsKnownCheck false. A4, PathHint lets Cf/bidi characters through, so #55 validates. A5, the macOS CI failure is FirstTurnClaimTests (#199 area), not this PR. A6, the raw projectDir in the log.
+
+##### 12-19 15:35:31 Kane (correctness and tests): REJECT at 27c679b
+**References:** #230, #50, #223, #49, Parker, Bishop, Brett, SEC-13
+
+PR #230 (Parker, closes #50), head 27c679b987ff28a101a89f9336c1ce2b41453d5c. REJECT (correctness and tests).
+
+Required change R1: FakeSquad's AppendCallAsync (File.AppendAllTextAsync with an IOException retry) loses writes on macOS and Linux. .NET on Unix opens the file without O_APPEND and takes no exclusive lock under FileShare.Read, so concurrent `squad --version` and `squad health --json` both write at offset 0.
+- Started directly at the same moment: 32 of 40 call logs were wrong.
+- Under CPU load, the Workbench.Tests.Health namespace failed 5 of 10 runs, then 6 of 15, always in EveryFixtureThroughTheFakeSquadGivesTheParsedResult at the Calls() assertion.
+- The version assertion can't catch it, because the runner falls back to the fixtures' cliVersion 2.0.0.
+- Fix in the fake, not the assertion: FileShare.None (flock LOCK_EX on Unix, so the existing retry works) or one file per call.
+
+Sound:
+- AC1: all 11 fixtures match the table field by field, and the manifest guard compares in both directions.
+- AC2, AC4, AC5: covered.
+- AC3 hang test: 30/30 idle, 30/30 under 36 burners, no failures in 25 loaded namespace runs.
+- Mutations caught: File.Exists in the async runner, a Health reference in a SessionManager lambda, new HttpClient in a lambda, and Sentry/System.Net.Http PackageReference entries in the Cli csproj (fails with them, passes without).
+- Spot-checks matched the table: SEC-11 on ids and the exit-code 0/1 rule. The diagnostics cap is also covered.
+- All four deviations accepted.
+- No .squad/ file in the diff.
+- Local: build is clean, full non-live suite 1796/0 failed/3 skipped.
+
+CI: macOS build-test failed in an unrelated Copilot.Tests FirstTurnClaimTests timeout; Ubuntu and Windows passed. Needs a re-run.
+
+Advisories:
+- Use a distinct --version text in the end-to-end test.
+- Add a test for an empty resolved path.
+- Detect health fixtures by schema rather than by exitCode.
+- Framework <Reference Include="System.Net.Http"> is not scanned.
+
+Comment: posted on PR #230 as "Kane: review".
+
+##### 12-19 16:15:45 Bishop (security re-review): APPROVE at 6ea635d
+**References:** #230, #50, Ripley, Parker
+
+R1 is closed. The change is test-only: no src/ change since 27c679b. I repeated the concurrent-start check against the built fake: 0 bad in 300 pairs and 0 bad in 50 runs of 8 copies at once. The R1 fake as a control was bad in 85 of 100, so the harness discriminates. FileShare.None (LOCK_EX on POSIX, a sharing violation on Windows) with a bounded retry. The Health namespace (87 tests) passed 25 times in a row. The --version output of 2.0.1 differs from every fixture's cliVersion of 2.0.0, so a lost --version call fails the assertion instead of passing on the version ?? report.CliVersion fallback. CI 7/7 green. No advisories. Comment: https://github.com/cwoodruff/squad-workbench/pull/230#issuecomment-7870380576
+
+##### 12-19 16:17:50 Kane (re-review): APPROVE at 6ea635d
+**References:** #230, #50, Ripley
+
+APPROVE of Ripley's revision after my REJECT at 27c679b.
+
+Concurrency loop (both commands started at once, both log lines and both exits checked):
+- Old fake at 27c679b (control): 53/60 failed idle, 16/60 failed under 36 yes burners.
+- New fake: 0/150 failed idle, 0/300 failed under load.
+
+Health namespace under load: 15/15 runs passed (87 tests each).
+
+Retry bound: with the log held by an external flock, the fake exits 134 (unhandled IOException) after 5.5 s. It does not hang.
+
+Assertions: only the 2.0.0 to 2.0.1 changes, plus one added assertion (first.SquadVersion == 2.0.1 in the cache test). Nothing was removed or loosened.
+
+With --version made to exit 1 as a throwaway change, 11/16 end-to-end tests fail with Expected 2.0.1, Actual 2.0.0, so the fallback can no longer mask a lost --version.
+
+CI run 50506498513 is green.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/230#issuecomment-7870411381
+
+#### PR #234 (Parker, closes #53, WB-053): Squad documents by name with confinement
+
+##### 12-19 23:26:29 Kane (test review): APPROVE at 6104f1a
+**References:** #234, #53, #237, Parker
+
+APPROVE at 6104f1a for PR #234 (closes #53, WB-053, author Parker).
+- Every acceptance criterion is proven by an exact-reason Refused/Found assertion with a sentinel check. Every link target outside the root holds sentinel content.
+- Windows junction tests (8) and the file-sharing test show Passed, not NotExecuted, in the windows-latest TRX of CI run 50549936916, in both attempts. CreateJunction asserts that mklink exits 0 and that the link has a LinkTarget.
+- The ../../.ssh test: a fake roster bypasses SEC-11, and preconditions assert that the sentinel exists at the resolved path and that the path is outside the root. The result is Refused(OutsideRoot), with no sentinel and no ".ssh" in the message.
+- I reran fail-first on 6 guards in a detached worktree (IsPlainSegment whole, its dot clause, roster match, OutsideRoot mapping, Truncated flag, team-member guard). Every mutant was killed, and the results match the PR's table.
+- Local macOS run: 787 total, 0 failed, 25 skipped, all Windows-only (9 from this PR). No elapsed-time assertions. The only bound is the 5 s HangBound deadlock guard, the same established pattern as ConfinedFileTests.
+- Advisory only: the first attempt of Windows build-test failed in SquadHealthEndToEndTests.SessionStartTimeIsUnaffectedWhenSquadHangs, an unrelated flake tracked in #237. Attempt 2 was green.
+
+##### 12-19 23:30:07 Bishop (security): REJECT at 6104f1a
+**References:** #234, #53, #54, #55, #51, #61, Parker, Ripley, Kane, SEC-06, SEC-07, SEC-08, SEC-09
+
+PR #234 (Parker, closes #53, WB-053, Squad documents by name with confinement), reviewed at 6104f1a. REJECT.
+
+Required:
+R1. The public contract differs from decision 1d and 1d was not amended. 1d fixes DocumentStatus { Found, Absent, Refused, StoredOnBackend, LinkedTeam }, "all five defined now so #54/#55 do not change the shape". The PR ships SquadDocumentResult { Found, Absent, Refused } as a closed hierarchy, so #54's StoredOnBackend (the fail-safe for risk 10) and #55's LinkedTeam (SEC-08) need a change to #53's public type. Two ways to clear it: add the two outcomes now (unused by this provider), or have Ripley record an amendment to 1d. The amendment should also record that ReadAsync reads the roster itself and takes no SquadRoster parameter. Bishop endorses that change, so it is not to be reverted.
+
+Security: all clear.
+- Confinement goes through ConfinedFile (#51, unchanged). Symlinks are tested at the .squad, document, agents and member levels. Junction tests ran on windows-latest in CI run 50549936916.
+- The ../../.ssh test proves the AC, not only a special case. The refusal comes from the lexical IsPlainSegment guard (with EnsurePlainSegment behind it), which does not depend on the root. The squad-directory root is needed only so the target sits outside the root. A probe under both a ProjectLocal root and a squad-directory root refused ../../.ssh, ../.ssh and .. as OutsideRoot.
+- Membership is an exact ordinal match. Probes of case, trailing whitespace, tab, NUL, NBSP and fullwidth variants all returned NotOnRoster. Extra mutants failed first: OrdinalIgnoreCase 2/5, Trim 1/5.
+- Ids outside SEC-11 (wildcards, trailing dot or space, CON, U+2215, fullwidth dots) returned Absent, with no leak and no throw.
+- TOCTOU is caught by the opened-handle check. FIFOs are refused within 5 s with no hang.
+- Every refusal message is fixed text. The 256 KiB cap is enforced, and the flag and the cap each failed first.
+
+Fail-first: I re-ran all 22 rows of Parker's table on my own worktree. All failed, none hung, and the counts matched.
+
+Advisories:
+- A1. Hard links to outside files remain the #51 residual (#61).
+- A2. A ':' or control character in the AcceptedRoot-to-SquadDirectory path throws ArgumentException instead of returning Refused. It fails closed. Raise it with #55.
+- A3. Optionally add a ../../.ssh row under a ProjectLocal root.
+
+##### 12-19 23:59:53 Bishop (security re-review): APPROVE at d1d086a
+**References:** #53, #54, #55, PR #234, Ripley, Parker
+
+R1 from the 6104f1a review is cleared. The diff 6104f1a..d1d086a changes only SquadDocument.cs and SquadDocumentProviderTests.cs, and the provider is unchanged. SquadDocumentStatus defines all five decision 1d outcomes. The closed SquadDocumentResult now includes public StoredOnBackend and LinkedTeam cases, so #54 and #55 can add their outcomes without changing #53's type. This matches Ripley's 1d amendment (internal roster read, type-name mapping). Each new test fails under targeted mutants: the A3 ../../.ssh test (plain-segment guard off), the local-provider-never test (3 mutants) and the status-naming test (2 mutants). The test class has 91 passed, 0 failed and 9 skipped (Windows-only). CI is green on all checks at d1d086a. No new security findings.
+
+#### PR #236 (Lambert, implements spec-change #224, #181): approval card payload
+
+##### 12-19 23:45:38 Bishop (security): REJECT at 382e853
+**References:** #236, #181, #224, Lambert, Ripley
+
+REJECT at 382e853 (#181 approval card payload, Lambert; implements spec-change #224).
+
+R1: CopilotPermissionHandler.FileEditsOf drops or blanks file-edit paths on input the SDK accepts through SessionEvent.FromJson. With "content": null on any after side, FileEdits becomes [] while a non-empty diff stays the payload, so a move into /home/u/.ssh/authorized_keys was allowed (ApproveOnce) with the path off the card and out of the journal. With "path": null, the edit is classified as a Move with an empty destination and is allowable. Both break spec 2.11 ("shows every path in them, whichever source"). Required: a side with a null path or null content is refused unseen (or deny-only with every present path shown). Add named tests and show fail-first.
+
+R2: PublishRefusal builds write/mcp refusals with Payload null, so IsDenyOnly is true and TranscriptRecorder journals "Payload: not sent by the runtime, so only Deny was offered" for ceiling, field-length and neither-side refusals. That is false, against spec 2.9 ("whether it was sent"). Required: the entry must not claim the payload was unsent. Add journal tests.
+
+Rulings: (1) malformed edit refused unseen: accepted. (2) \n vs real line breaks: the spec is silent (SEC-10 says only text, not markup), so this is a PO/Ripley product question. A CR must never become a real break. (3) Journal records the app's bypass line, not the reason: correct. (4) A1, A3, A4 and managedApprovalRequired are not required by #224 as merged. A3 stays an advisory: FileEditRows is not virtualized.
+
+Holding: the gate is in the command and keyed by id on both surfaces, the ceiling check runs before the broker, the cut happens before escaping, no payload text is journaled, and both changed tests still prove what they proved. My fail-first re-run matched (M1, M3, M5, M7, M8, M10, M11, M14). CI is green.
+
+##### 12-19 23:47:17 Kane (test review): REJECT at 382e853
+**References:** #236, #181, #224, Lambert, Bishop
+
+REJECT. Required change: spec 2.11 says the MCP permission recommendation is never used to decide, and no test covers that. The PR maps the point to ReadOnlyAndThePermissionRecommendationNeverDecide, but no test sends permissionRecommendation. Add a FromJson case with "permissionRecommendation":"approve". It must assert that a broker Deny gives Reject and that a request with no args stays deny-only and is rejected when the broker allows.
+
+The other checks passed:
+- Every other #224 point has a test that asserts the outcome.
+- T-A8 is not timing-fragile. A StackPanel with the timing assertion removed still fails ("132 of 132 lines were realized"). The timed part is 0.44 s locally and about 0.7 s on the slowest CI runner, against a 5 s bound.
+- Both changed existing tests keep their intent.
+- The M6 direct construction is legitimate.
+- No skips were added.
+
+Six mutants (K1-K6) were all killed with assertions. Advisories: FileEditsOf drops every edit path when one after side has null content (unreachable through SDK JSON), and no UI test covers a multi-part preview budget. Comment: https://github.com/cwoodruff/squad-workbench/pull/236#issuecomment-7876920518
+
+##### 12-20 00:17:25 Kane (test re-review): APPROVE at f9142df
+**References:** #236, #181, Parker, Bishop
+
+K1 met: ThePermissionRecommendationNeverDecides goes through SessionEvent.FromJson, asserts that the SDK parsed permissionRecommendation, then asserts broker Deny gives Reject/Denied and that no args with broker Allow gives deny-only Reject/Cancelled. The R1 tests (3, explicit JSON nulls via FromJson) and the R2 tests (real handler, real TranscriptRecorder, capturing writer) assert decision, broker call count, exact titles and journal lines, and SECRET absence. Fail-first in my own detached worktree with a green baseline: Parker's 6 mutants were killed, 11 of 11 runs, each at most 0.3 s. My extra probe (recommendation bypasses deny-only) was killed by the no-args leg. The tests diff only widens the Mcp helper with an optional extraJson parameter, and no assertion was weakened. CI green on all three OSes plus Sonar. Comment: https://github.com/cwoodruff/squad-workbench/pull/236#issuecomment-7877331098
+
+##### 12-20 00:21:01 Bishop (security re-review): APPROVE at f9142df
+**References:** #236, #181, #224, Parker, Kane, Lambert
+
+APPROVE at f9142df (Parker revised it, Lambert is locked out). R1 is fixed: HasNullSideField refuses unseen any file edit where a present side has a JSON null path or content. My probes via SessionEvent.FromJson cover the authorized_keys content:null move, the null after path, a creation with a null path, and a deletion with null before content. Each is rejected and the broker is never asked. The control, content "", is still allowed and shown. R2 is fixed: PublishRefusal sets RefusedUnseen, and the recorder writes "Payload: not shown, the request was refused unseen" for the over-ceiling, field-length and null-side refusals, with no payload text. A genuine deny-only mcp request still journals "not sent by the runtime". K1 is covered by ThePermissionRecommendationNeverDecides. Fail-first with Parker's script run against my worktree: all 6 mutants made their named tests fail, exit 1 in 0.4 s or less, no hangs. Nothing regressed since 382e853: the diff touches only ApprovalRequest, CopilotPermissionHandler and TranscriptRecorder, and the gate, ceiling and cut-before-escape code is untouched. CI passes all 11 checks, and the full local dotnet test run had 0 failures. Verdict comment: https://github.com/cwoodruff/squad-workbench/pull/236#issuecomment-7877379083
+
+#### PR #238 (Kane, closes #233): macOS tree kill without SIGSTOP
+
+##### 12-20 00:38:05 Ripley (review): REJECT at 668a146
+**References:** #238, #233, #239, Kane, Bishop
+
+PR #238 (Kane, closes #233) was rejected. Comment: https://github.com/cwoodruff/squad-workbench/pull/238#issuecomment-7877607407
+
+Required changes:
+1. Add a regression guard. With the macOS branch of ProcessTree.Kill reverted to process.Kill(entireProcessTree: true), ProcessTreeTests passed 2/2 and the Architecture tests passed 174/174. No test turns red when the fix is removed, and the CI repeat-run cannot catch it because the failure is intermittent (main f82be35 was green). Add an IL architecture test using IlReferences, plus a canary, asserting that no type except ProcessTree in the product or test assemblies calls Process.Kill(true). Put the fail-first result in the PR body.
+2. Link a filed follow-up issue for the SDK dispose path. The PR body promises one, but none exists.
+
+Holds:
+- Evidence: dtrace shows SIGSTOP, then SIGKILL of the orphaned root, then SIGHUP to the group. The launchd perl reproduction confirms it. The launchd loop went from 4/15 failing to 0/15 (about 1% chance if nothing changed).
+- Linux and Windows behaviour is unchanged.
+- No bound, timeout or test selection changed.
+- CI is green, including the macOS repeat-run (20/20, 339s) on 2 attempts.
+- The tree-walk test turns red when descendants are skipped.
+- #239 is unrelated: it uses FakeSessionRuntime, and the Status check-then-Move(Stopping) race happens before any KillTree.
+
+Architecture: ProcessTree is the right single place. However, the app's main stop path is still exposed. SessionStopper calls runtime.StopAsync, which goes through CopilotRuntimeSession.ShutDownAsync to client DisposeAsync, and only then reaches SystemProcessTable.KillTree. GitHub.Copilot.SDK 1.0.29 references Process.Kill(Boolean) (confirmed from metadata), so every real Copilot stop runs the SIGSTOP tree kill first.
+
+Ripley follow-up: a spec-change to correct the [Certain] note in spec 2.12 that Process.Kill(entireProcessTree: true) works on all three OSes, and the parenthetical in the decisions.md #49 runner contract.
+
+##### 12-20 00:40:29 Bishop (security): REJECT at 668a146
+**References:** #238, #233, Kane, Ripley
+
+REJECT. The approach of never sending SIGSTOP is sound and the loop is bounded. Required changes: R1, ProcessTree.Kill no longer refuses a root that is an ancestor of the caller, which .NET refused with "tree containing the calling process". A probe confirmed it SIGKILLs the parent sh, so a journal pid that is launchd or a launcher would take down that ancestor's tree. Restore the refusal and add a named fail-first test. R2, the pid <= 0 refusal has no test. GetProcessById(0) succeeds on macOS, and without the guard the walk would start at kernel_task and launchd. It needs a seam (an injected child lister and signaller) so the guard and the in-walk and SendKill filters get named tests. R3, decisions.md 1a and the threat-model/spec 2.12 assumption name Kill(entireProcessTree: true) as [Certain], and that needs a Ripley amendment. Ruling: the Copilot SDK client dispose SIGHUP hazard is a follow-up issue, not a #238 gap. Fail-first: the self guard mutant failed ThisProcessIsRefused, and the walk-off mutant failed TheAgentAndItsChildAreBothEnded at its 30 s bound.
+
+##### 12-20 01:06:36 Bishop (security re-review): APPROVE at f6e78d8
+**References:** #238, #233, #241, #240, Parker, Ripley, Kane
+
+PR #238 (closes #233, macOS tree kill without SIGSTOP). Parker is the successor; Kane is locked out. APPROVE at f6e78d8, on one merge-order condition.
+
+Condition: #238 must not merge until spec-change #241 has merged with the Product Owner's approval. Main's spec 2.12 and the threat-model assumption row still say Process.Kill(entireProcessTree: true) is [Certain] on all three systems. CONTRIBUTING rule 2 lets the spec change only through a PO-approved spec-change PR, and the #224/#181 precedent holds the implementation until the spec merges. Ripley's 1a amendment (7779617a) plus #241 clear R3. If the PO rejects #241, or changes it so it no longer describes this code, this APPROVE lapses and #238 is reviewed again. #238 itself needs no change.
+
+R1 cleared. My probe238 run against the f6e78d8 ProcessTree.cs refused the parent sh, the grandparent (the probe) and launchd, each with "contains this process", and all three survived. At 668a146 the parent was killed.
+
+R2 cleared. ISystem is internal. Kill(Process) hard-wires the private MacSystem.Instance, nothing in src/ calls the seam methods, and internals are visible only to test assemblies. No production injection path exists.
+
+Fail-first: Parker's 18 mutants plus my X1 (launchd stop removed), X2 (launchd checked before root) and X3 (cap raised to int.MaxValue). All 21 made their named tests fail, none hung, each in 0.35 s or less. The pid <= 0 and self mutants ran only through the fake. Unmutated: 36/36 pass. The diff from 668a146 has no regressions. CI is green on all 11 checks.
+
+Advisories (nothing asks for these): a timed-out child is left running, and nothing logs it, when the chain is unreadable; the checklist row Sec04 ..._UsesDotNetApi_NotBareName could be renamed in #241; the pass cap of 1 survives the tests (completeness only).
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/238#issuecomment-7877976045
+
+##### 12-20 01:07:46 Ripley (re-review): APPROVE at f6e78d8
+**References:** #238, #233, #240, #241, Parker, Kane, Bishop
+
+R1 met. TreeKillTests went red for callers put back in Core (SystemProcessTable.KillTree), Copilot.Tests (a closure with a variable argument), App (an async state machine) and FakeAgent (a method group). Each failure named the method.
+
+Reverting ProcessTree's own macOS branch to Kill(true) stays green. This is by design, because ProcessTree is allowlisted. My R1 explicitly accepted it: the hazard needs the launchd topology. The new ISystem seam tests cover KillWithoutStop.
+
+R2 met: #240 is linked.
+
+Discovery finds all 9 sln projects, with spikes excluded. Blinding IsTreeKill turns the canary test red. A missing assembly fails rather than being skipped.
+
+The diff 668a146..f6e78d8 is limited to ProcessTree, the tests, JournalWriter kill-tree mode, and KillAgentOnlyAsync now calling Kill(). Linux and Windows keep the unchanged Kill(true) branch.
+
+Local full suite without Live: 2486 total, 2467 passed, 19 skipped, 0 failed.
+
+CI 50561610255 is green, and repeat-run 50561610231 passed 20/20 on all three OSes (macOS 353 s).
+
+Advisory: discovery requires a csproj named after its folder; reading Workbench.sln would close that.
+
+The spec note is tracked in #241. Comment: https://github.com/cwoodruff/squad-workbench/pull/238#issuecomment-7877992111
+
+### 2026-12-20: Inbox merge: PO decisions (#240 narrowed, PR #244 claim narrowed), amendments to 1f, 1b and 1g, PR review verdicts (#242 to #247)
+
+#### PO decisions
+
+##### 12-20 15:17:17 PO decision: #240 narrowed to the post-claim path; pre-claim and failed-claim abandon moved to #249 (M4)
+**By:** coordinator
+**References:** #240, #246, #249, #248, bishop, kane, parker
+
+Chris Woodruff (PO), 2026-12-20: "narrow #240 and file the rest as a follow-up".
+- Scope: #240 / PR #246 covers only the post-claim stop/dispose path, where the claimed runtime tree is killed via ProcessTree.Kill before the SDK client is disposed.
+- Moved: Bishop's R1 on PR #246 (stop-before-claim and failed-claim abandon dispose the SDK before killing our spawned runtimes) is tracked in #249, milestone M4. It no longer blocks #246.
+- Still required on #246: Kane's R1. The real-process test never checks the child, so a root-only kill passes it.
+- Also filed: #248 (Windows flake in NewSessionTests.ANewerFolderCancels…), placed in M3 following the #237 precedent.
+
+##### 12-20 15:21:16 PO decision: PR #244 narrows its process-walk test claim; AC3 met because no git read is implemented
+**By:** coordinator
+**References:** #54, #244, kane, bishop, brett
+
+Chris Woodruff (PO), 2026-12-20. Kane rejected the same test three times (beee6ce, 9541330). The PO chose "Narrow the claim".
+
+Rationale: #54's acceptance criterion 3 asks that any git read that IS implemented have a timeout, an output cap and a test. No git read is implemented, so AC3 is met by that fact.
+
+What changes: the static ProcessReach walk stays as a guard, but its test name, summary, the AC3 row in the PR body, and the stated limit must claim only what it proves. The remaining evasions are an accepted residual gap, not an AC3 failure:
+- N1 Lazy<T>
+- N2 a subclass of a non-sealed Core class
+- N3 an object-typed delegate
+- N5 IServiceProvider
+
+Kane re-reviews against the narrower claim. Bishop's security approval of the product code at beee6ce stands.
+
+#### Amendments to the M3 design review (2026-12-19)
+
+##### 12-20 12:59:06 Parker: Request to amend decision 1f (#55): ISquadRootResolver.ResolveAsync takes no HealthResult parameter (SEC-13)
+**By:** parker
+**References:** #55, #54, #50, PR #245, PR #244, ripley, bishop, SEC-08, SEC-13
+
+Proposed amendment to decision 1f (#55), shipped in PR #245. Ripley to confirm. (Accepted by Ripley in the next entry.)
+
+1. Shipped signature: `public interface ISquadRootResolver { Task<SquadRootResolution> ResolveAsync(ProjectInfo project, CancellationToken ct); }`. 1f's `HealthResult? health` parameter is dropped. A public SquadContext interface that names HealthResult fails the SEC-13 isolation scan from #50 (HealthIsolationTests: only Health, the Squad tab view models and the composition root may name health types). Instead, the resolver gets Squad's `resolvedTeamRoot` and `resolvedSquadDir` through an internal `ISquadTeamRootSource`, implemented only by a nested adapter behind `SquadHealthRunner.TeamRootSourceFor(ISquadHealthRunner)`. That adapter returns a string tuple. #54 (PR #244) uses the same pattern for the state backend (`ISquadStateBackendSource`, `SquadHealthRunner.StateBackendSourceFor`).
+
+2. `SquadRootResolution` ships as a closed record hierarchy `Local(SquadRoot Root)` | `Linked(SquadRoot? Followed, string Explanation)`, as 1f describes.
+
+3. Documents: `LinkedTeamDocumentProvider` wraps #53's provider. For a ProjectLocal root of a linked team it returns `SquadDocumentResult.LinkedTeam(Explanation)` and reads nothing. LinkedFollowed roots pass through. After #244 and #245 both merge, the composition is LinkedTeamDocumentProvider(BackendAwareDocumentProvider(SquadDocumentProvider)).
+
+4. Without Squad health, a `teamRoot` in the project's config.json marks the team as linked, but its path is never resolved by the app (spec 2.14: no copy of Squad's resolver). So the team is not followed even with the setting on, and the explanation says the Squad CLI is needed.
+
+Everything else in 1f stands. The setting is read only from the user settings store (FollowExternalSquadState); nothing in the repository is consulted. Risk 9 refusals are implemented: disk root, home, ancestor of home, plus a missing folder and a squad dir that is not a plain path below the team root.
+
+##### 12-20 13:11:59 Ripley: Decision 1f amended for #55: ISquadRootResolver.ResolveAsync(ProjectInfo, CancellationToken) takes no HealthResult; team-root paths come through internal ISquadTeamRootSource (accepted)
+**By:** ripley
+**References:** #55, #54, #50, #56, PR #245, PR #244, parker, bishop, kane, lambert, SEC-08, SEC-12, SEC-13
+
+Ruling on Parker's request (PR #245, #55): ACCEPTED.
+
+Amended 1f, #55 bullet:
+- `public interface ISquadRootResolver { Task<SquadRootResolution> ResolveAsync(ProjectInfo project, CancellationToken ct); }`. The `HealthResult? health` parameter is dropped.
+- The resolver gets Squad's `resolvedTeamRoot` and `resolvedSquadDir` through `internal interface ISquadTeamRootSource`. Its only product implementation is the nested adapter behind `SquadHealthRunner.TeamRootSourceFor(ISquadHealthRunner)`. Only those two strings leave the health namespace, as untrusted hints (SEC-08); no message, check or other metadata does (SEC-13).
+- `SquadRootResolution` = `Local(SquadRoot Root)` | `Linked(SquadRoot? Followed, string Explanation)`, unchanged. The setting is still read only from the user settings store (`FollowExternalSquadState`). With the setting off, documents return `LinkedTeam` with an explanation that names the setting.
+- Without Squad health, a `teamRoot` in config.json marks the team as linked but is never resolved by the app (spec 2.14: no copy of Squad's resolver). The team is not followed even with the setting on, and the explanation says the Squad CLI is needed.
+
+Why:
+- The original 1f signature cannot pass the SEC-13 isolation test from #50. SEC-13 is the binding constraint, so the sketch yields.
+- The same pattern is already used for the state backend in #54 (`ISquadStateBackendSource`, `SquadHealthRunner.StateBackendSourceFor`, PR #244). One way across the health boundary is easier to review and to scan.
+- The health runner coalesces and caches runs per project, so the tab's own health call and the resolver's call share one run.
+
+Conditions (these bind #245 and #56):
+1. Risk 13 still holds: `ResolveAsync` can now start a `squad health` run, so neither `ISquadRootResolver` nor `ISquadDocumentProvider` may be called on the session-start path. When #56 adds consumers, the risk 13 scan must cover both interfaces (with Bishop's #244 advisory A3).
+2. Risk 9 refusals apply to the health-supplied paths exactly as to `teamRoot`: disk root, home, ancestor of home, a missing folder, and a squad dir that is not a plain path below the team root. Each needs a named test (already in #245; reviewers confirm).
+3. The resolved paths are never logged unredacted (SEC-12 and risk 12). They are not echoed into `Explanation` beyond what risk 9's refusal copy needs.
+4. Merge order: whichever of #244 and #245 merges second rebases the composition root to `LinkedTeamDocumentProvider(BackendAwareDocumentProvider(SquadDocumentProvider))`. As of beee6ce, #244's `BackendAwareDocumentProvider` takes the local provider twice (provider and `ISquadDocumentRequestCheck`). Under a linked team, a project-local root still gets `LinkedTeam` before any backend label.
+
+Everything else in 1f stands.
+
+##### 12-20 15:20:14 Ripley: Decisions 1b and 1g amended for #56 (PR #247): SquadRoot.ForLocalProject is public as an interim contract; the Squad tab builds its local root with it until #55 merges, then moves to ISquadRootResolver (follow-up #250)
+**By:** ripley
+**References:** #56, #55, #250, PR #247, PR #245, PR #244, parker, lambert, bishop, kane, SEC-07, SEC-08
+
+Ruling on Parker's Core review R1 of PR #247 (#56): ACCEPTED as an amendment. #247 needs no code change for this point.
+
+Amendment to 1b:
+- `public static SquadRoot SquadRoot.ForLocalProject(ProjectInfo)`, changed from internal, as an INTERIM public contract.
+- Why it is safe:
+  - `SquadRoot` is already a public positional record, so any caller can already build any root. The factory is strictly narrower: it gives the realpath of the marker folder with `Source = ProjectLocal`, and it cannot claim `LinkedFollowed`.
+  - Confinement does not depend on who builds the root. `ConfinedFile` realpath-checks every read against `AcceptedRoot` (SEC-07). The document provider reads the roster itself with an exact id match (1d as amended).
+  - Once #245 lands, `LinkedTeamDocumentProvider` checks every `ProjectLocal` root through the resolver, so a stale caller still gets `LinkedTeam`.
+
+Amendment to 1g:
+- Until #55 merges, #56 builds its root with `SquadRoot.ForLocalProject` and does not consume `ISquadRootResolver`.
+- After #55 merges, #56 consumes `ISquadRootResolver` as 1g originally said (follow-up #250).
+- Why: #56's issue depends on #50 to #53 and #33, not on #55. Blocking the tab on #55 would serialize two independent critical-path items. Every alternative adds public surface or copies Core's realpath logic into the App.
+
+Follow-up, tracked in issue #250 (M3, labelled squad:lambert; blocked by #55):
+1. Lambert: `SquadTabViewModel` takes `ISquadRootResolver`. `LoadAsync` (never `DetectAsync`, risk 13) calls `ResolveAsync(project, ct)` and handles each result:
+   - `Local(root)`: read as today.
+   - `Linked(followed)`: use the followed root for the roster, config, documents and health.
+   - `Linked(null, explanation)`: show the explanation at the tab level, and do not present the project's own roster and config as the team's.
+   - Each outcome needs a test.
+2. Parker: `ForLocalProject` returns to internal, with a test pinning that it is not public.
+3. Whichever of #244, #245 and #247 merges after the others: `TheAppHostBuildsTheSquadTabFromCoresReaders` asserts the registered outer provider type, or only that the provider resolves.
+4. #250 must close before M3 closes. The interim public factory must not ship in v0.1.0 as a lasting contract. Ripley checks this at the M3 milestone review.
+
+Interim behaviour, accepted for M3 until #250:
+- With a linked team, the tab's documents show `LinkedTeam` (after #245).
+- The roster and config come from the project's own `.squad/`, which is inside the project, so nothing outside it is read (SEC-08 holds). The display may not be the linked team's; #250 fixes that.
+
+Precedent: a public Core contract change still needs an amendment before merge (as on #234/1d). The amendment is recorded here.
+
+#### PR #242 (Kane, closes #237): read the fake's pid file with FileShare.ReadWrite
+
+##### 12-20 12:40:55 Ripley (review): APPROVE at d7227c2
+**By:** ripley
+**References:** #242, #237, kane
+
+PR #242 (Kane, closes #237), changing test code only. It replaces WaitForFileAsync with WaitForLineAsync, which reads with FileShare.ReadWrite|Delete, polls every 50 ms within ProcessTestTree.Bound until a whole line arrives, and reuses that text for the pid parse.
+
+Cause: the fake writes with File.WriteAllText (FileShare.Read), and the old File.ReadAllText conflicts with that open write handle on Windows. The fix matches the cause.
+
+Fix the work, not the check: no timeout or poll interval changed, nothing is skipped, and nothing catches IOException. The assertion is stricter: it now requires a whole line, where before it only checked that the file existed.
+
+The test still proves AC 3, because everything after the pid parse is unchanged. No product code changed. CI is green on all OSes. Evidence run 50625148517: the old code failed 1/30 on Windows with the exact IOException from #237, and the fix failed 0/30.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/242#issuecomment-7886869161
+
+#### PR #243 (Brett, closes #235): integrity harness server start and retry
+
+##### 12-20 13:14:30 Bishop (security): REJECT at ba33694
+**By:** Bishop
+**References:** #243, #235, Brett, #213, #215
+
+PR #243 (#235, integrity harness server start and retry, Brett) is a REJECT at ba33694 under the #213 security-path rule, because it touches process spawning. Review comment: https://github.com/cwoodruff/squad-workbench/pull/243#issuecomment-7887351776
+
+R1: the readiness token comparison in probe_server has no named test. With the comparison changed to `true`, a wrong-token listener is taken as ready in 0 s, and the PR's negative control still passes.
+
+R2: the start deadline has no named test. With the deadline changed to `if false`, a server that reports no port, or answers with the wrong token, hangs the harness. The negative control still passes. A test is required that has its own time bound and a short SERVER_START_TIMEOUT.
+
+R3: the unreadable-port branch survives its mutant. It needs either a named test or a justification in the self-check table, as in the #215 R2 precedent.
+
+Verified as sound:
+- WBRT020, the control and the stalled-download case still fail closed, with the reason, when the server cannot start.
+- The retry cannot skip a case.
+- The kill -0 exit guard is caught by the negative control in 8 s, so it fails rather than hangs.
+- Processes are signalled by PID only, never by name, and the EXIT trap covers the readiness loop.
+- The server is loopback only, with no proxy.
+- Only one file changed. There are no workflow or secret changes.
+- CI run 50625188291 is green.
+
+Advisory: on Windows, a python launcher shim may mean that kill stops only the shim. This predates the PR.
+
+##### 12-20 13:18:17 Kane (test review): APPROVE at ba33694
+**By:** Kane
+**References:** #243, #235, Brett
+
+Script-only change to scripts/test-copilot-runtime-integrity.sh (closes #235). No check was loosened. WBRT020, WBRT022 and every expect_fail/check are unchanged, and a failed start still runs fail and exits 1. The retry wraps only the harness's own Python server start, which runs before the build. The build under test runs once per case and is never retried, so the retry cannot hide a product failure. Readiness is checked with a token that is new on each start (wrong token rejected, right token accepted). Mutations in my detached worktree: the negative control kills K1-K5 and K8. K6 (probe ignores the token) and K7 (the archive case's fail line removed) survive the in-harness control; both are advisories, because nothing in #235 asks for those checks. Local full harness, Prefetched: 134 passed, 0 failed. Cause confirmed: the old failure came 13.56 s after the previous check, which is the old 10 s loop running out. CI is all green and the PR is MERGEABLE/CLEAN. All 4 windows-latest attempts: 236 passed, 0 failed, 0 retries. Comment: https://github.com/cwoodruff/squad-workbench/pull/243#issuecomment-7887407798
+
+##### 12-20 15:18:04 Ripley (test re-review): APPROVE at bde9a49
+**By:** Ripley
+**References:** #243, #235, kane, bishop, brett
+
+Test re-review of PR #243 (closes #235) at bde9a49, after Kane's revision for Bishop's REJECT (R1 to R3). Verdict: APPROVE.
+
+Fail-first in my own detached worktree and bed (not Kane's), run outside the sandbox for loopback binding:
+- Baseline: 7/7 pass.
+- M1, token check off (R1): the wrong-token control fails.
+- M2, deadline off (R2): the wrong-token, no-port and no-answer controls each fail at their outer limit with "stopped". No hang.
+- M3, port regex off (R3): the bad-port control fails.
+- M5, Python mode gate off: the modes-gated control fails.
+- No servers were left running after any run.
+
+Other checks:
+- No real case is weakened. A failed start still calls fail and the run exits 1.
+- The WBRT020 and WBRT022 cases are unchanged, and the timeouts are fixed at the top level.
+- The fault modes need SERVER_CONTROL=1, which is set only in run_server_control's subshell. WB_SERVER_CONTROL is always passed explicitly, and serve_download allows only serve and stall.
+- Cleanup signals only $SERVER_PID.
+- CI run 50631306817 is all green at bde9a49. On windows-latest runtime-integrity, 241 passed, 0 failed, and all 6 controls passed.
+
+Advisory: the KILL fallback skips the EXIT trap, so a control that ignores TERM could orphan its Python child. No mutant reached that path. Comment: https://github.com/cwoodruff/squad-workbench/pull/243#issuecomment-7889204251
+
+##### 12-20 15:21:18 Bishop (security re-review): APPROVE at bde9a49
+**By:** Bishop
+**References:** PR #243, #235, Kane, Brett
+
+R1 (token check), R2 (start deadline) and R3 (unreadable port) from the ba33694 rejection are closed. Re-ran all 7 of Kane's mutants plus 2 of my own (deadline and bad-port branches skip stop_server) outside the sandbox, each with an outer timeout. Every mutant failed a named control within its limit. None hung, and no server was left. R1 failed in 0 s, R2 at 30/20/30 s (the control's limit), R3 at 8 s. Inherited WB_SERVER_CONTROL=1 and SERVER_CONTROL=1, and overrides of the attempts and timeout, are ignored. All four fault modes were refused by both the Python gate and serve_download. Kills go by PID only, with no name-based kills. The control subshell's EXIT trap stops its own server on TERM. Only one file changed (scripts/test-copilot-runtime-integrity.sh), with no workflow and no secrets. Fail-closed still holds: a failed start fails the case with its reason, and WBRT020 and WBRT022 are unchanged. CI is green. Verdict comment: https://github.com/cwoodruff/squad-workbench/pull/243#issuecomment-7889255279
+
+#### PR #244 (Parker, #54): backend-aware document provider
+
+##### 12-20 12:50:58 Kane (test review): REJECT at fa5a08f
+**By:** Kane
+**References:** #244, #54, parker
+
+One required change. TheGitReadIsNotImplementedSoTheProviderStartsNoProcess scans only the IL of BackendAwareDocumentProvider and its nested types. A probe sibling class in SquadContext that runs `git show squad-state:.squad/decisions.md` from ReadAsync passed all 38 tests in the class, this guard included. The test's name and summary ("starts no process at all") are also false today, because every decisions or history read runs `squad health --json` through ISquadStateBackendSource, by design. Fix (a): make the guard a transitive scan over reachable Workbench.Core types, with the health backend source as the one named exception, so the probe fails it. Fix (b): narrow the name, summary and PR AC 3 row to "references no process API directly". Everything else passes. The orphan fixture goes through AddWorkbenchCore and the real health runner, and the stale text is absent. The changed AddWorkbenchCore test keeps its intent. The caller-cancellation rework is legitimate. No timing assertions. Mutants G1, G2, G5, G10, G12 and the direct-Process positive control K1 were all killed in my detached worktree. CI is green. Comment: https://github.com/cwoodruff/squad-workbench/pull/244#issuecomment-7887012035
+
+##### 12-20 12:51:55 Bishop (security): REJECT at fa5a08f
+**By:** Bishop
+**References:** #54, PR #244, Parker, decision 1d, decision 1f, risk 8, risk 10, SEC-11, SEC-13
+
+R1 (required): BackendAwareDocumentProvider.IsMutableState treats any History request with a non-empty MemberId as well formed. Under a non-local backend it returns StoredOnBackend without #53's roster-membership and plain-segment checks. Probe: HistoryOf("../../.ssh"), HistoryOf("not-on-roster") and HistoryOf("a/b") under orphan each return StoredOnBackend("orphan"); under local they return Refused(NotOnRoster). This breaks decision 1d as amended (a member is accepted only when it is an exact roster Id) and risk 8 (traversal ids refused), and contradicts the PR body's claim that malformed history requests are still refused. No file is opened, but each such request also starts a `squad health` run. To clear R1: validate before labelling, or route the request to the local refusal. Add a named test for ../../.ssh and a not-on-roster id under a non-local backend, asserting Refused, and show it fails first.
+
+Holding: there is no stale-as-current path. The local fallback matches decision 1f and Squad 2.0 health.js, which reports local when no backend is configured and unknown when resolution fails; unknown maps to unrecognized and is hidden. SEC-11: only fixed strings reach the result. SEC-13: only the backend name crosses. Cancellation and disposal are correct. Risk 10: no git read. Parker's 12 mutants each made their named tests fail in 0.28 s or less, with none hanging. CI passes 11/11.
+
+Advisories: A1, the config fallback labels Squad's aliases (worktree, git-notes, external) as unrecognized; this fails closed. A2, a health name that fails SEC-11 is treated as none; Squad 2.0 cannot emit one. A3, when #56 adds consumers, extend the risk 13 isolation scan to ISquadDocumentProvider consumers.
+
+##### 12-20 13:13:36 Bishop (security re-review): APPROVE at beee6ce
+**By:** Bishop
+**References:** PR #244, #54, #53, Ripley, Kane
+
+R1 cleared. The backend-aware provider runs #53's own pre-open checks (ISquadDocumentRequestCheck -> SquadDocumentProvider.ResolveAsync) before it asks for the backend, so traversal ids, off-roster ids and wrong-case ids get #53's refusals under every backend, and no squad health run starts (source.Calls == 0 and cli.Calls empty are asserted). ReadAsync and CheckAsync share the one private ResolveAsync, so they cannot drift (mutant X2: every #53 test still passed). No new path: CheckAsync opens no document; under a non-local backend a valid request never calls the local provider; BackendOfAsync and StoredOn are unchanged, so an unknown backend still fails closed. Fail-first: 7 mutants (X1-X7) each made named tests fail in 1.0 s or less, and the rebuilt baseline passed. CI passed all 11 checks. Advisory, not required: the never-reads test counts calls to the local provider, not file opens. Comment: https://github.com/cwoodruff/squad-workbench/pull/244#issuecomment-7887338858
+
+##### 12-20 13:17:51 Kane (test re-review): REJECT at beee6ce
+**By:** Kane
+**References:** #244, #54, Ripley, Parker, Bishop
+
+REJECT at beee6ce (Ripley's revision). ProcessReach kills K2 (sibling git helper called from ReadAsync), a lambda, a static local function and a static helper in another Core namespace. Walk self-checks are live (reach-nothing and no-interface-following both fail), and the R1 tests are real (check skipped, or backend asked first: 13 failed). CI is green on all 11 checks.
+
+Two mutants survive:
+(V4) A Func<string,int> injected from AddWorkbenchCore, whose lambda in WorkbenchCoreServiceCollectionExtensions runs git, called from ReadAsync: 0 failed. That contradicts the test name and its "injected reader counts" summary. The lambda body is Core code, so this is not the stated reflection or non-Core limit.
+(V5) git added inside SquadHealthRunner.StateBackendSource: 0 failed. The exemption covers the whole type, so it can widen silently.
+
+Required: walk what the composition root passes to the provider (or pin the constructor to Core interfaces), and make the health exemption cover the edge (only ISquadHealthRunner.RunAsync), not the type. The static limit is acceptable against #54 and risk 10 once both are closed. Comment: https://github.com/cwoodruff/squad-workbench/pull/244#issuecomment-7887400872. Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k244r/mut.py.
+
+##### 12-20 15:19:58 Kane (test re-review): REJECT at 9541330
+**By:** kane
+**References:** #244, #54, brett, bishop, ripley, parker
+
+My beee6ce survivors are now killed: V4 (a Func from AddWorkbenchCore) and V5 (git inside StateBackendSource) each fail only the walk test. Brett's guard mutants also hold in my worktree (W1-W7, V4b, V6 killed), and CI is green with all 11 checks.
+
+New evasions, each running git on SquadDocumentProvider's construction path, the same place as V4b:
+- N2 survives (0 failed). SquadDocumentProvider takes a non-abstract Core class BranchProbe with a virtual Read(). AddWorkbenchCore passes GitBranchProbe, a Core subclass whose override runs git. ProcessReach follows implementations only for interfaces and abstract types, and the delegate scan ignores non-delegates. Every type involved is in Core, so the stated limit doesn't cover it, and the claim "every Core type the provider can reach" is false.
+- N3 survives (0 failed). SquadDocumentProvider takes an object parameter, and AddWorkbenchCore passes a Func that runs git. This contradicts the summary and AC 3 row claim that no Core code outside the walk may pass a delegate into reached code.
+- N1 (a Lazy<int> wrapping a git lambda) and N5 (an IServiceProvider that resolves a Func registered in AddWorkbenchCore) also survive. Lazy<int> and IServiceProvider are non-Core types, so these match the letter of the stated limit, but the code they run is a Core lambda.
+- N4 (a static delegate field set by the composition root) is killed.
+
+Required (either one):
+(a) Close the gaps: apply the Core-interface-only pin to every reached type that code outside the walk constructs, or flag any call from outside the walk to a reached member whose arguments are not Core interfaces; and reach the Core subclasses of every reached unsealed class.
+(b) Narrow the test name, summary, AC 3 row and stated limit to what is proven, with a separate decision that the remaining gap is acceptable for AC 3.
+
+Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k244r2/mut.py. Results are in results1.txt and results2.txt in the same folder. Comment: https://github.com/cwoodruff/squad-workbench/pull/244#issuecomment-7889234308
+
+##### 12-20 15:41:37 Kane (test re-review): APPROVE at 6454f01
+**By:** kane
+**References:** #54, #244, bishop, kane
+
+Under the PO decision "PR #244 narrows its process-walk test claim":
+(1) The renamed test NoReachedCoreTypeReferencesAProcessApiExceptThePinnedHealthEdge, its summary, the ProcessReach remarks and the AC 3 row each claim what ProcessReach.From proves: reach, process-API detection, the single pinned RunAsync edge, the provider's interface pin and the declared-delegate scan. None claims more. The residual gap is stated by kind: N1 Lazy<T>, N2 a non-sealed Core subclass, N3 object, N5 IServiceProvider, plus reflection and non-Core DI types.
+(2) The only changes since 9541330 are the test name, its summary and the added remarks. Assertions and walk code are unchanged. Spot-checks at 6454f01: V4 and V5 are still killed (only the renamed test fails), N2 survives as stated, and BASE has 0 failures out of 151.
+(3) CI at 6454f01: all 11 checks pass.
+Advisory: the Definition of done row still cites 9541330 results.
+Comment: https://github.com/cwoodruff/squad-workbench/pull/244#issuecomment-7889569382
+
+#### PR #245 (Parker, #55): Squad root resolver and linked teams
+
+##### 12-20 13:13:52 Kane (test review): REJECT at 71d51ac
+**By:** Kane
+**References:** #245, #55, Parker
+
+Blocker K1: WithTheSettingOffNoFileOutsideTheProjectIsOpened records only opens made through ConfinedFile.UseBeforeOpen. Probe: I added `_ = File.ReadAllText(Path.Combine(teamReal, ".squad", "decisions.md"));` before `if (!Follow())` in SquadRootResolver.ResolveAsync, and the AC 1 test still passed. So AC 1 ("no file outside the project is opened, proven by test") isn't proven for reads that bypass ConfinedFile, such as File.*, or ProjectFile/RegularFile.OpenForRead on the team root. Required: an AC 1 test that fails on that probe, either with an OS-level open trap on the team files or a structural scan of the resolver and decorator. Checked and fine: NoFileInTheRepositoryCanTurnTheSettingOn (killed by L1 and by probe K3), the A2 test (L11 makes it throw ArgumentException), the changed AddWorkbenchCore contract test, the reworked cancellation test (L13), and the deleted IsPathFullyQualified guard, which was redundant because RealPath.Resolve:28 makes the same check. No timing assertions. Fail-first re-run on L1, L6, L11, L13 and L16 matches the PR's table. Comment: https://github.com/cwoodruff/squad-workbench/pull/245#issuecomment-7887338869
+
+##### 12-20 13:15:07 Bishop (security): REJECT at 71d51ac
+**By:** bishop
+**References:** #245, #55, #244, parker, ripley, SEC-08, SEC-13, risk 9
+
+REJECT at 71d51ac. Full review: https://github.com/cwoodruff/squad-workbench/pull/245#issuecomment-7887359646
+
+R1 (blocking): risk 9 and Ripley's 1f amendment condition 2 are not met. `IsTooBroad` compares path strings. On macOS, `/System/Volumes/Data/Users` is a firmlink alias of `/Users` (same inode), and `RealPath` does not resolve firmlinks. A probe through the real resolver with the setting on followed three hints: `/System/Volumes/Data/Users` (an ancestor of home), `/System/Volumes/Data`, and `/System/Volumes/Data` + `$HOME` (home itself). A repository can steer this: Squad's `path.resolve(projectRoot, config.teamRoot)` passes an absolute `teamRoot` through, and health reports it as `resolvedTeamRoot`. The ancestor case needs no username.
+
+On Windows the same string comparison fails for `\\?\`, `\\localhost\C$`, 8.3 short names and trailing-dot forms. That is latent in M3, because Squad is Unavailable on Windows.
+
+To clear R1: compare file identity (dev+ino, or volume serial + file ID) of the candidate root against home, each ancestor of home, and the volume root. Add a named fail-first test with the firmlink hints.
+
+Held:
+- The setting comes from the user store only, and an unreadable setting counts as off.
+- With the setting off nothing outside the project is opened. The config `teamRoot` is never resolved.
+- TOCTOU is covered by `ConfinedFile`.
+- The A2 fix works.
+- SEC-11/12: explanations are fixed text and nothing is logged.
+- SEC-13 isolation is intact.
+- Cancellation and disposal fail closed.
+- Risk 13 holds: nothing on the session-start path consumes the resolver or the document provider.
+- The 1f amendment (no `HealthResult` parameter) is security-sound.
+- Fail-first spot check: with the home clause off, its test failed 2/2. CI is green.
+
+Advisories:
+- A1: with the setting off, the resolver still lstats the hint path. On Windows that opens a reparse handle, so a UNC hint would make an SMB connection. Address before M5.
+- A2: a relative or empty HOME skips the home guard instead of failing closed.
+
+Merge order with #244: keep `LinkedTeamDocumentProvider` outermost, wrapping `BackendAware` around `SquadDocumentProvider`, and re-run both PRs' suites on the composed registration.
+
+##### 12-20 15:18:41 Kane (test re-review): REJECT at 1d310c6
+**By:** kane
+**References:** #245, #55, #244, ripley, brett
+
+FileOpenReach kills K1 (File.ReadAllText) and K2 (RegularFile). It has both #244 ProcessReach holes, which Brett closed in #244 at 9541330, and neither fix is ported here.
+
+Five survivors, 0 failed in SquadRootResolverTests for each:
+- Hole (a): Va1, a file read in AddWorkbenchCore's followExternal lambda. Va2, an identityOf lambda from DI that reads the path it is given, called before the setting check.
+- Hole (b): Vb1, a read inside FileIdentity.Of, called before Follow(). Vb2, a read inside SquadHealthRunner.TeamRootSource. Vb3, a new unconfined ConfinedFile.ReadAnyText, called from the resolver.
+
+Passing:
+- Firmlink tests run on macOS CI (job 156229342772). Only Windows skips them.
+- Fail-first rows reproduce: identity-skip 10, home loop 6, volume 2, walk detection 1.
+- Nothing depends on timing, and CI is green.
+
+Required:
+1. Port 9541330's delegate guard: the start types take only Core interfaces, and code outside the walk may not pass a delegate into reached code. Add fixture tests.
+2. Replace the whole-type Allowed exemptions with pinned member edges, returned and asserted.
+
+Review comment: https://github.com/cwoodruff/squad-workbench/pull/245#issuecomment-7889214900
+
+##### 12-20 15:19:38 Bishop (security re-review): REJECT at 1d310c6
+**By:** Bishop
+**References:** PR #245, #55, Ripley, Parker, Kane
+
+The previous R1 (macOS firmlinks) is cleared. FileIdentity refuses all three Data-volume hints through the real resolver. The string-only (71d51ac) mutant fails 10 PR tests, including all 3 firmlink rows.
+
+R1 (new: time-of-check-to-time-of-use, which I missed at 71d51ac): IsTooBroad runs only in ResolveAsync. The followed SquadRoot is then held by the caller. LinkedTeamDocumentProvider passes LinkedFollowed roots straight through, and ConfinedFile.ReadAsync re-resolves acceptedRoot, measuring confinement against the new target. My probe: resolve to Followed, swap the team folder for a link to home, then read Decisions through LinkedTeamDocumentProvider(SquadDocumentProvider) with the held root. The result was Found HOME-SECRET (home's .squad/decisions.md), while a fresh resolve refused it as TooBroad. Required: check the followed root again when it is read, either by comparing its real path or by pinning its FileIdentity, plus a named swap test that fails with the check removed.
+
+R2: these fail-closed branches have no working named test:
+(a) Parent identity unreadable. The mutant survives: the "parent" row blinds _base, which is also an ancestor of the test home, so the home walk refuses first.
+(b) Parent identity equal to the candidate. The mutant survives. It is reachable on Linux through a bind mount.
+(c) FileIdentity.Of returning null on failure. With both Unix guards off the mutant survives every PR test, and only my probe caught it. The Windows invalid-handle and GetFileInformationByHandleEx branches are untested too.
+
+Rulings:
+- The untested Windows trailing space, UNC and 8.3 forms are acceptable for M3, because Squad is Unavailable on Windows. They should be a condition of M5.
+- The Windows identity read happens only after the setting check, so the earlier advisory is not worse.
+- FileIdentity opens nothing beyond stat and statfs, or CreateFileW with FILE_READ_ATTRIBUTES.
+- Explanations are path-free constants. Risk 13 and SEC-12 are unchanged.
+- CI is green on 11/11 checks.
+
+Advisory: the FileOpenReach exemption is by name.
+
+#### PR #246 (Parker, closes #240): kill the claimed runtime tree before the SDK client is disposed
+
+##### 12-20 13:34:11 Bishop (security): REJECT at 3e09ff6e161c33450aaa3319519ce6588df48076
+**By:** Bishop
+**References:** #246, #240, #238, #187, Parker, Ripley
+
+PR #246 (Parker, closes #240), head 3e09ff6. REJECT. Review: https://github.com/cwoodruff/squad-workbench/pull/246#issuecomment-7887637584
+
+R1 (required, a known gap against #240): before the claim, a stop (cancellation, which StartAndClaimAsync documents as "how Stop works before the claim") or a failed claim goes AbandonAsync -> ShutDownAsync with _claimed empty. The SDK client is disposed (Process.Kill(entireProcessTree: true): SIGSTOP, then root-first SIGKILL on macOS) while the runtime tree is still alive, and the #187 sweep runs only after that. Every failed claim takes this path after the runtime has spawned and been seen: more than one owned runtime, an owned runtime next to one with an unreadable parent, and a late spawn at the deadline. Probe (a fake world where the turn spawns two owned runtimes, asserting kill before dispose) fails: log "...snapshot,dispose,snapshot,kill 10,kill 11". The PR discloses this as residual risk; under the standard, a disclosed gap is still a gap. To clear it: before abandon(), kill the new, owned, verified processes through IProcessTable.KillTree, keep the settle and sweep after the dispose, and add a named test shown to fail first on the failed-claim and stop-before-claim paths. Narrowing #240's scope instead would be Ripley's and the PO's call. (Superseded by the PO decision above: moved to #249.)
+
+Sound: identity is captured at the claim, and KillTree checks IsAlive(record) by start time before it signals (K4). Self, ancestor and pid<=0 refusals are unchanged through ProcessTree.Kill. TreeKillTests is unchanged, 11/11. On the post-claim path the kill runs before the dispose on Stop and on Dispose (K1, K2). A failed kill is logged (2418, pid and exception type only) and the dispose still runs (K3). SessionStopper then kills its own records and confirms them gone. Nothing is killed by name. Fail-first, rerun in my own worktree: K1 failed 4 tests in 17.2 s, K2 3 in 17.2 s, K3 1 in 12.2 s, K4 1 in 12.1 s; none hung. Unmutated: FirstTurnClaimTests 30 total, 0 failed, 1 skipped (off-macOS).
+
+##### 12-20 13:36:35 Kane (test review): REJECT at 3e09ff6
+**By:** Kane
+**References:** #246, #240, Parker
+
+REJECT. R1: StoppingAClaimedRealRuntimeEndsItAndItsChildBeforeTheSdkClientIsDisposed never checks the child. The claim completes before RealRuntimeProcess.StartAsync reads the agent's child line, so _child is 0 at dispose (instrumented: 5 of 5 runs, child=0), and WaitGone checks only the root. A root-only-kill mutant (P1) passes the real test. Fix: gate the snapshot on the child being reported, assert the child is running before StopAsync, and show that root-only kill fails. Fine: fake-table ordering (K1, K2, P2, P3 killed), the Windows skip (off-macOS sessions are refused, WB-036), timing (event-based), the reused-id test (K4 killed), and TreeKillTests 11/11 unchanged. Advisory: align WaitGone's 5 s with AssertGone's 10 s. The Windows NewSessionTests.ANewerFolderCancels... failure is unrelated, first seen in the last 60 CI runs, and needs a flake issue. Review: https://github.com/cwoodruff/squad-workbench/pull/246#issuecomment-7887673408
+
+##### 12-20 15:55:59 Kane (test re-review): APPROVE at 5619d3e
+**By:** Kane
+**References:** #246, #240, #249, brett, parker
+
+R1 fixed (test-only, Brett revised). The real-process test now gates the claim on SnapshotOnceTheChildIsReported, asserts the child is running before StopAsync, and WaitGone/AssertGone require both root and child gone. WaitGone is 10 s, and cleanup uses ProcessTree.Kill. My mutation script in a detached worktree: P1 (root-only kill) now fails the real-process test in 22.1 s (bounded, no hang). K1, K2, K3, K4, P2 and P3 are each killed, matching Brett's table. No survivor in the class; K3/K4/P2/P3 are pinned by fake-table tests, so there is no gap in the post-claim stop/dispose path of #240 as narrowed (the pre-claim and failed-claim paths are #249). CI is green (CI attempt 2, the #235 Windows flake rerun). Comment: https://github.com/cwoodruff/squad-workbench/pull/246#issuecomment-7889791540
+
+##### 12-20 15:59:27 Bishop (security re-review): APPROVE at 5619d3e
+**By:** Bishop
+**References:** #246, #240, #249, #233, decision 1a (amended), Kane, Brett
+
+Scope: #240 as the PO narrowed it, the post-claim stop and dispose path. The pre-claim and failed-claim paths (my R1 at 3e09ff6) moved to #249 and do not block this PR.
+
+1. Ordering. ShutDownAsync calls EndClaimedTree synchronously, before agent.DisposeAsync. Both StopAsync and DisposeAsync go through it. The session is exposed only after OpenAsync completes, so a caller's stop always finds _claimed set. The fake-world tests prove the order from the log. The real-process test proves the real table ends the child as well as the root. A root-only kill on the real table (P1) fails 4 tests in 22.2 s, the real-process test among them, and does not hang. Kane R1 is closed.
+2. Fail-first, in my own detached worktree. Baseline: 30 total, 0 failed, 1 skipped (Windows-only). K1, K2, K3, K4, P1, P2 and P3 each failed a named test, and so did my B1 (no try/catch) and B2 (the stop path skips the pre-kill). Two of my mutants survived, and both are equivalent: B3 (stop at the first failure) because the claim returns exactly one pid, and B4 (no clear) because EndClaimedTree runs only inside the _host exchange. No run hung, and no process was left running.
+3. Decision 1a (amended): the diff adds no Process.Kill call. Kills go through IProcessTable.KillTree and ProcessTree.Kill, and the test cleanup now uses ProcessTree.Kill. The only Kill(entireProcessTree: true) left is ProcessTree's non-macOS branch. Nothing kills by name.
+4. The PR body states the narrowed scope and the move to #249 accurately, and they match #249. CI is green on all 11 checks.
+No advisories. Verdict comment: https://github.com/cwoodruff/squad-workbench/pull/246#issuecomment-7889843138
+
+#### PR #247 (Lambert, closes #56): Squad tab
+
+##### 12-20 15:18:53 Parker (Core review): REJECT at 5a2ccae964925581b8520d8f06971f3a047991d0
+**By:** parker
+**References:** #247, #56, #55, #54, #53, #244, #245, lambert, ripley, kane, bishop, decision 1b, decision 1g, decision 1f amendment
+
+PR #247 (Lambert, closes #56, Squad tab). Core-facing review only, at 5a2ccae. REJECT.
+
+Required:
+R1. `SquadRoot.ForLocalProject` went from internal to public, and the tab gets its root from that static factory. Decision 1b fixes the factory as internal, and decision 1g says #56 gets its root from ISquadRootResolver. Neither decision has been amended. Precedent: Bishop R1 on #234, cleared by an amendment to 1d. To clear R1, Ripley amends 1b and 1g. No code change is needed.
+
+What I recommend the amendment says (I own SquadRoot.cs):
+(1) A public ForLocalProject is the right interim contract and does not get around #53's confinement. SquadRoot is already a public positional record, so any caller can already build any root. ConfinedFile enforces AcceptedRoot inside the readers, and the provider reads the roster itself. The factory only ever returns the realpath of the marker folder with Source ProjectLocal. Once #245 lands, LinkedTeamDocumentProvider checks every ProjectLocal root through the resolver.
+(2) The alternatives are worse. Waiting for #55 blocks on something #56 does not depend on. A factory on the provider side adds public surface for nothing. Building the root in the App would copy Core's realpath logic.
+(3) Once #55 merges, the tab switches to ISquadRootResolver.ResolveAsync(project, ct), called in LoadAsync and never in DetectAsync (risk 13). ForLocalProject then goes back to internal; its only other caller is #245's SquadRootResolver, which is in Core.
+
+Checked, no finding: NoticeFor handles every SquadDocumentResult case (Found whole, truncated and empty; Absent; Refused; StoredOnBackend; LinkedTeam) and has a fixed failure notice. The roster, config and document readers come from DI with one shared root. Health runs on root.ProjectDirectory, which is the same cache key the resolver will use. Detection fails closed. The risk 13 scan allows Core's SquadContext and Health, so #244 and #245's new types pass, and it finds ISquadRootResolver by name, as amended 1f condition 1 requires.
+
+Rebase notes: git merge-tree of #247 with #244 and with #245 is clean. There is one semantic conflict: SquadTabTests.TheAppHostBuildsTheSquadTabFromCoresReaders asserts that the provider's type name is "SquadDocumentProvider". After #244 it is BackendAwareDocumentProvider, and after #245 it is LinkedTeamDocumentProvider. Whichever of those merges after #247 must update that assertion. Until the tab uses the resolver, a followed linked team shows LinkedTeam (with the followed explanation) for every document.
+
+##### 12-20 15:21:50 Parker (Core re-review): APPROVE at 5a2ccae964925581b8520d8f06971f3a047991d0
+**By:** parker
+**References:** #247, #56, #250, #55, #244, #245, ripley, lambert, decision 1b, decision 1g
+
+PR #247 (Lambert, closes #56), Core re-review at the same head, 5a2ccae. APPROVE.
+
+R1 is cleared by Ripley's amendment to decisions 1b and 1g. Under 1b, ForLocalProject is public as an interim contract; the diff changes only its visibility and adds a remark. Under 1g, the tab uses ForLocalProject until #55 merges, and LoadAsync matches that. Nothing else changed from the first review: every SquadDocumentResult case is handled, the readers come from DI with one root, the health key is consistent with the resolver's, detection fails closed, and the risk 13 scan covers ISquadRootResolver by name.
+
+#250 tracks the follow-ups and must close before M3: the tab switches to ResolveAsync in LoadAsync, ForLocalProject goes back to internal with a test pinning that, and whichever PR merges last fixes the DI type-name assertion. None of these blocks #247.
+
+##### 12-20 15:21:54 Bishop (security): REJECT at 5a2ccae
+**By:** bishop
+**References:** #247, #56, #55, #245, lambert, ripley, parker, SEC-10, SEC-11, SEC-12, risk 13
+
+REJECT at 5a2ccae964925581b8520d8f06971f3a047991d0. Full review: https://github.com/cwoodruff/squad-workbench/pull/247#issuecomment-7889259586
+
+R1 (blocking): the `_load is null` refusal in SquadTabViewModel.OpenMemberDocument is a risk 13 guard with no named test and no justification. It stops a charter or history read, which after the 1f amendment can start squad health, before the tab is opened. With the clause removed (K3), SquadTabTests and SquadReadIsolationTests still pass, 0 failed. The branch appears unreachable, because members exist only after LoadRosterAsync. Any one of these clears it: a named fail-first test; a row in the self-check table explaining why it cannot be reached (the #215 and #243 R3 precedent); or deleting the clause and commenting on the invariant.
+
+Held:
+- SEC-10: everything is plain TextBlock or ShownText and escaped. Caps are in place. The virtualized list was probed with 131,072 lines at the 256 KiB cap and rendered in about 0.1 s.
+- Risk 13: only detection runs before the tab is opened. K2 fails NothingIsReadUntil.
+- SquadReadIsolationTests enforces the static half only. K4 fails the App theory. The "only after open" half rests on the behaviour tests. The ISquadRootResolver lookup by name matches #245's namespace, so 1f condition 1 is met.
+- Member documents are requested by roster id only.
+- The StoredOnBackend and LinkedTeam notices leak no path.
+- Making SquadRoot.ForLocalProject public widens nothing, because the SquadRoot positional constructor is already public. It is not a #55 gap: LinkedTeamDocumentProvider returns LinkedTeam for any ProjectLocal root whose team is linked. Switching the tab to the resolver is wiring for whichever of #245 and #247 merges second.
+- Disposal: K1 fails DisposingCancelsAndReadsNothingMore, and a dispose-after-load probe also fails under K1.
+- CI is green.
+
+##### 12-20 15:54:19 Kane (test review): REJECT at 5a2ccae
+**By:** Kane
+**References:** #247, #56, Lambert
+
+AC tests hold (K2-K4 killed; K1 background health-on-detection killed 5/5; isolation self-checks C1-C3 killed; M12 survivor acceptable; CI green, Windows runtime-integrity cancelled in harness build step on attempt 1, passed on rerun). Required: R1 SquadReadIsolationTests evaded by V3 (ProjectDetector, allow-listed by namespace and on the session-start path, reads team.md via ISquadDocumentProvider) and V4 (Func<..., SquadDocumentResult> built in WorkbenchCoreServiceCollectionExtensions, called by SessionDetailViewModelFactory); both pass all related and Architecture tests. R2 SquadTabs.Settle and DetailRig wait by Thread.Sleep polling against wall-clock deadlines, not event-based. R3 ADocumentAtTheCapRendersWithoutBlockingTheUi asserts wall-clock < 10 s. Review: https://github.com/cwoodruff/squad-workbench/pull/247#issuecomment-7889762447
+
+### 2026-12-20: Inbox merge: PO decisions (PR #245 claim narrowed, #255/#257 and #209, #250 go:yes), amendment to 1h, PR review verdicts (#245 to #260)
+
+#### PO decisions
+
+##### 12-20 16:27:06 PO decision: PR #245 narrows its file-open scan claim; N1/N2/N3/N5/P1 accepted residual for #55
+**By:** coordinator
+**References:** #55, #245, kane, bishop
+
+Chris Woodruff (PO), 2026-12-20. Kane rejected #245 at c6b0b08 because the `FileOpenReach` scan can be evaded five ways:
+- N1: `Lazy<T>`
+- N2: a non-sealed Core subclass
+- N3: an object-typed delegate
+- N5: `IServiceProvider`
+- P1: a pinned member's own body misusing its allowed `RegularFile.OpenForRead` call
+
+The PO chose "Narrow the claim", as for #244.
+
+The scan stays in place as a guard. The test name and summary, the `FileOpenReach` remarks, the AC1 row and the criterion map must claim only what the scan proves, and must list N1, N2, N3, N5 and P1 by kind as an accepted gap. P1 is covered by the behaviour tests on `ConfinedFile` and the readers. The stale AC1 bullet ("three types allowed by name and not walked") must be corrected.
+
+Bishop's security approval at c6b0b08 stands.
+
+##### 12-20 18:03:26 PO decision: #255 refs (not closes) #209; #257 carries the pasted spec-check output and closes #209
+**By:** coordinator
+**References:** #209, #255, #257, #256, #249
+
+Chris Woodruff (PO) decided on 2026-12-20 that the summaries posted on #224, #241 and #257 do not satisfy #209's "output on the next spec-change PR". #255 changes `Closes #209` to `Refs #209`. #257, the open spec-change PR, pastes the full `scripts/spec-check.sh` output into its body and closes #209 when it merges.
+
+Also recorded: Bishop ruled that #256 (the turn-vs-Stop race) does not block M3. It has moved to M4 alongside #249.
+
+##### 12-20 19:29:48 PO: #250 gets go:yes and starts now (M3)
+**By:** coordinator
+**References:** #250, #247, #56, #55
+
+Chris (PO) on 2026-12-20: "yes, add go:yes to #250 and start it". #250 moves the Squad tab to ISquadRootResolver.ResolveAsync in LoadAsync and makes SquadRoot.ForLocalProject internal again, per decisions 1b/1g (amended). It must land before M3 closes. Lambert owns the App work. Parker owns the Core change, on the same branch and PR.
+
+#### Amendments to the M3 design review (2026-12-19)
+
+##### 12-20 19:06:31 Ripley: Decision 1h amended for #60 (PR #260): the fixture suite lives in tests/Workbench.Tests/SquadFixtures/, expected rows are inline in SquadFixtureParserMatrixTests.Rows, and the refresh guide is tests/fixtures/squad/REFRESHING.md
+**By:** ripley
+**References:** #60, PR #260, #61, #62, kane, brett, parker, bishop, decision 1h, decision 1f
+
+Ruling on Parker R2 and Bishop R7 of PR #260 (#60) at eca2671: ACCEPTED as an amendment. PR #260 needs no file move or rename for this point.
+
+Amendment to 1h (Kane line), replacing the three named paths:
+- Suite: `tests/Workbench.Tests/SquadFixtures/` (namespace `Workbench.Tests.SquadFixtures`), several classes (ParserMatrix, Layout, Hostile, Manifest, plus `SquadFixtureSet` and `FixtureWorkspace`). Replaces `SquadContext/SquadFixtureSuiteTests.cs`.
+- Expected results: inline, typed rows in `SquadFixtureParserMatrixTests.Rows`, one row per `fixtures.json` entry. Replaces `tests/fixtures/squad/expected/*.json`.
+- Refresh guide: `tests/fixtures/squad/REFRESHING.md`. Replaces `REFRESH.md`.
+
+Unchanged from 1h: the suite is driven by `tests/fixtures/squad/fixtures.json`; a meta-test proves every fixture has a case (now `EveryManifestFixtureHasARow` plus `TheManifestListsExactlyTheFilesInTheFixtureFolder`); the covered range is "Squad 2.0.0", stated in the guide and pinned in code (`SquadFixtureSet.MinimumSquadVersion`/`MaximumSquadVersion`, `TheCoveredRangeIsExact`).
+
+Why it is safe:
+- Nothing depends on the 1h paths. On origin/main, `git grep` finds no reference to `SquadFixtureSuiteTests`, `squad/expected` or `REFRESH.md` outside the decision log. The spec (WB-060 section), issues #60, #61 and #62, CI (`ci.yml` runs the whole test project with `--filter-not-trait Category=Live`), the test csproj and the convention tests name none of them. #61 (Bishop) and #62 (exit review) consume the suite's results, not its paths.
+- The only consumers of the new names are inside the PR and pinned by its own tests: the manifest test reads `REFRESHING.md` by name, and README.md links to it.
+- Inline rows are stronger than JSON files here: they are compile-checked, appear as row names in test output, and need no loader or schema of their own. Parker's mutants (H1b to T2, K1, K2) show the rows fail on real parser changes.
+- A separate `SquadFixtures/` folder fits better than `SquadContext/`: the suite crosses `Workbench.Core.Health` and `Workbench.Core.SquadContext`, and its namespace is a single filter target for refreshers.
+- 1h was a scaffolding plan written before the suite existed (decision 1, section 3: "#60 scaffolding locally"). The final line of the design review already lets a PR change a name it introduces, provided the PR body notes it. #260's body did not note it, which is the process gap the reviewers caught.
+
+Condition (in PR #260, before approval):
+1. REFRESHING.md apply step 5 names where the expected rows live (`SquadFixtureParserMatrixTests.Rows`), because they are no longer files under `tests/fixtures/squad/`.
+2. The PR body notes that 1h was amended by this decision.
+
+Bishop R1 to R6 and Parker R1 (README vs decision 1f) are separate and still required.
+
+#### PR #245 (Parker, #55): Squad root resolver and linked teams
+
+##### 12-20 16:21:02 Kane (test re-review): REJECT at c6b0b08
+**By:** kane
+**References:** #245, #55, #244, lambert, bishop, parker, ripley
+
+REJECT at c6b0b08 (Lambert revised; Parker and Ripley locked out).
+
+Blocker: there are fresh evasions of my (a) kind. The PR claims they are covered and doesn't state them as gaps. Each one reads a file outside the project from code the resolver reaches. All 216 tests in the five related classes pass with each one in place, and so do all 1179 tests in the SquadContext, Architecture, Health and IO namespaces (apart from 3 TreeKillTests that also fail on the baseline).
+- N1: Lazy<bool> built in AddWorkbenchCore and passed to UserSquadFollowSetting.
+- N2: a non-sealed concrete Core FollowGate, overridden by a subclass that only the composition root builds.
+- N3: an object holding a Func<bool>.
+- N5: an IServiceProvider that resolves a Func<bool> registered in AddWorkbenchCore.
+- P1: ConfinedFile.ReadAsync opens an outside path through its own pinned edge, before the confinement check and the hook.
+
+The test summary and the AC 1 row say "this proves there is no other way to open a file". The AC 1 bullet is stale: it still says three types are "allowed by name and not walked", but all three are walked now. The PO's acceptance of the N1/N2/N3/N5 residual covered only #244's process walk.
+
+Required: either the walk catches N1, N2, N3, N5 and P1, each with a fixture test, or the claim is narrowed and each kind is stated in the test summary, the AC 1 row, the criterion map and the FileOpenReach remarks, with PO acceptance for #55. In both cases, fix the stale AC 1 bullet.
+
+Passing:
+- (a) and (b) are closed in my original shapes.
+- Lambert's #244 test edits weaken nothing:
+  - V4 fails both walks. V5 and V5b (git in either health source) fail ProcessReach. X2 fails.
+  - The fixture mapping changes only the input; X1 still fails #244's traversal test.
+- H1 (a read in SquadHealthRunner.RunAsync) is caught by HealthIsolationTests.
+- I ran 23 of Lambert's 34 probes. Each fails its named test in 1.5 s or less, and none hung. The baseline is green.
+- CI is green on 11/11 checks.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/245#issuecomment-7890182343. Harness: /private/tmp/claude-501/s/287953131582/scratchpad/k245r2/mut.py
+
+##### 12-20 16:22:16 Bishop (security re-review): APPROVE at c6b0b08
+**By:** bishop
+**References:** #245, #55, #244, #51, lambert, ripley, kane, SEC-08, SEC-12, SEC-13, risk 9, risk 10, risk 13
+
+APPROVE at c6b0b08 (#55, linked teams, Lambert's revision rebased on #244). Comment: https://github.com/cwoodruff/squad-workbench/pull/245#issuecomment-7890200718
+
+R1 (TOCTOU) is cleared.
+- My swap-to-home probe and a new parent-folder swap probe are refused by every reader: documents give LinkedTeam(Changed), the roster is empty, the config is Refused, and a raw ConfinedFile read gives ChangedDuringOpen.
+- The read-time mutants P1 to P5 are all killed.
+
+Gap rulings:
+- (a) Roster and config readers have only the real-path pin. Accepted. A swap through a link is caught. The remaining case is a folder replaced at the same path, which gives attacker content, not the user's home. Putting home there needs a mount or root.
+- (b) A short window inside a single read. Real, but outside M3. It needs a local attacker with write access to the team folder's parent who wins a flip-flop race. The payoff is the user's own fixed-name home files, shown only to that user locally. #51 accepted the same root-swap limit for project roots.
+  - Follow-up to file post-M3: ConfinedFile opens relative to a held root directory handle (openat with O_NOFOLLOW on Unix, NtCreateFile with RootDirectory on Windows).
+- (c) On macOS, the stat-only and statfs-only mutants are equivalent: both calls resolve the same path. F3 (both guards off) is killed. On Linux, stat is the only guard, and TheRealIdentityOfAMissingPathIsNull would get (0,0,0) instead of null. That test runs on ubuntu-latest.
+
+R2 is cleared. Mutants M1 to M6 and F3 are killed, each in about 1 s with no hang.
+
+The rebase is sound.
+- The composition is LinkedTeam(BackendAware(Squad)).
+- Malformed-request skip mutants:
+  - X1 (skip removed) is killed by #244's traversal test.
+  - X3 (plain-segment check dropped) is killed by the same test.
+  - X1b (every request treated as malformed) is killed by AC1.
+- The second RunAsync caller is exempt at the edge only.
+- SEC-13 isolation is green.
+- Risk 13: nothing on the start path consumes the resolver or the document provider (#247 unmerged; condition 1 binds #56).
+- Risk 10: both walks are green.
+
+Ripley's 1f conditions hold:
+- No logging in SquadContext, and every Explanation is a path-free const.
+- Risk 9 refusals have named tests.
+
+CI is 11/11 green. Locally: 2760 total, 0 failed, 40 skipped; format clean.
+
+##### 12-20 18:06:17 Kane (test re-review): APPROVE at 5eb77cc
+**By:** Kane
+**References:** #245, #55, Bishop
+
+Under the PO decision "PO decision: PR #245 narrows its file-open scan claim", Bishop's wording revision states what FileOpenReach proves, clause by clause, and nothing more: the reach rule, the detection set, 14 pinned edges asserted equal to Exempted, the start-type interface pin, and the declared-delegate scan. N1, N2, N3, N5 and P1 are each named by kind, with reflection and non-Core DI types, in the test summary, the FileOpenReach remarks and the AC 1 bullet. The AC 1 row and the criterion map point to that gap. The stale "allowed by name" bullet is gone. A grep confirms that none of these shapes exists in Core today. git diff c6b0b08..5eb77cc changes only comments and the test name. Spot-checks: K1, Va3 and Vb1 are killed, N1 survives as stated, and the baseline is 216 total, 0 failed. CI is green on 11 of 11 checks. Advisories: "a File read" understates the coverage (every non-metadata File member is flagged), and the test-plan checkbox still quotes the run at c6b0b08. Comment: https://github.com/cwoodruff/squad-workbench/pull/245#issuecomment-7891802968
+
+#### PR #247 (Lambert, closes #56): Squad tab
+
+##### 12-20 16:33:17 Bishop (security re-review): APPROVE at a2dead3
+**By:** bishop
+**References:** #247, #56, #250, #244, brett, lambert, ripley, risk 13, SEC-10
+
+PR #247 (#56 Squad tab, Brett revision rebased on #244). Security re-review at a2dead3: APPROVE. Comment 7890372674.
+
+- R1 cleared: the unreachable `|| _load is null` was deleted and its invariant commented. NothingIsReadUntil… asserts Members is empty before open. My mutants B1 (roster read on detection) and B1b (Members filled synchronously on detection) fail 6 and 7 tests in about 1.3 s, with no hang.
+- Risk 13 holds after the rebase. 8773694 is identical to the reviewed 5a2ccae (range-diff "="). BackendAwareDocumentProvider starts health only for Decisions and History, which the tab reads only after open. B7 (health on detection), B8 (Decisions read eagerly on open) and B4 (document gate removed) are all killed.
+- Scan gaps G1 to G6 are not security gaps against #56, risk 13, SEC-08 or SEC-12. I checked them by hand at head: no reflection; readers' only non-Workbench supertype is IDisposable; no IHostedService names a reader; reader constructors only assign; only Core, App and Cli exist. Decision 1f condition 1 is met.
+- No regressions. B5 (charter requested by name) and B3 (dispose without cancel) are killed. B9 (`_root` not nulled on dispose) is an equivalent mutant: the token cancel covers it.
+- Decisions 1b and 1g are amended; #250 is open. CI is 11/11 green, MERGEABLE/CLEAN. Local: 93/93 pass.
+
+##### 12-20 17:09:36 Kane (test re-review): REJECT at a2dead3
+**By:** Kane
+**References:** #247, #56, Brett, Lambert
+
+REJECT at a2dead3 (Brett revised; Lambert locked out).
+
+R1, an unstated evasion that survives everything, with an overstated coverage claim:
+- A read in the body of the gated SquadTabViewModelFactory.Create survives. F1 runs health.RunAsync and F2 reads team.md through documents.ReadAsync.
+- SessionDetailViewModelFactory.Create calls squad.Create() each time a detail screen is built.
+- Both mutants pass 74 of 74 tests (the isolation, reach, HealthIsolation, SquadTab, SessionDetail and InfoTab classes) and 25 of 25 NewSessionTests. The Architecture namespace shows only the TreeKill failures that the baseline also shows.
+- Why nothing catches it: gated types never get the root rule, and the two "when" tests build the tab with SquadTabs.For and never use the factory.
+- G4 covers only what the pinned callers do and XAML setters, yet the remarks say gated behaviour is covered by those two tests.
+- Fix, either one: analyze the factory under the root rule (it may name and construct readers, and it is pinned to call no reader member), or drive the detail screen through the real factory with a recording fake. Either way, the G4 and remarks wording must match what is covered.
+
+Passing:
+- The scan kills fresh evasions L1 (Lazy<object>), O1 (object), SP1 (IServiceProvider), SUB1 (Core subclass of an unsealed base), SUB2 (subclass nested in the root) and PB1 (StateBackendSourceFor body runs health; caught by HealthIsolationTests). V1-V4, V4b and V2 are each killed.
+- Kane 2 passes: RunUntil is event-based, the 60 s guard fails the test, and T2 and T3 each fail at about 60.1 s.
+- Kane 3 passes: the timing assertion is gone and the virtualization evidence stays.
+- Rebase passes: the AppHost test asserts the BackendAware wrapper and is stronger; K1-K4 are still killed.
+- CI is green.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/247#issuecomment-7890929744
+
+##### 12-20 18:40:33 Bishop (security re-review): APPROVE at 7329c71
+**By:** Bishop
+**References:** #247, #56, #245, #250, Ripley, Kane
+
+APPROVE at 7329c71 (comment 7892333997).
+- Product code: range-diff shows both earlier commits identical. The src/ patch is byte-identical to a2dead3 apart from #245 context. The new commits a4ecc26 and 7329c71 are test-only.
+- Risk 13 after #245: only LinkedTeamDocumentProvider.ReadAsync reaches SquadRootResolver and its health run. Its only consumer is the tab's document VMs, which read after _root is set, and that happens only once the tab is opened. The tab never calls ISquadRootResolver. TeamRootSourceFor only builds an object.
+- Scan: the five #245 reader types are pinned. A missing resolver seed throws. The root rule kills F1 and F2. My mutants A (closure), B (transitive helper), C (gated member) and D (resolver call in the root lambda) were all killed in about 2 s.
+- Linked teams: the roster and model summary come from the project's own .squad/ for a linked team, and every document returns LinkedTeam. Nothing outside the project is read. This is accepted word for word by Ripley's 1b/1g interim ruling. #250 (M3) must close before M3 closes.
+- CI: 11/11 plus Sonar green, MERGEABLE.
+
+##### 12-20 18:51:05 Kane (test re-review): APPROVE at 7329c71
+**By:** kane
+**References:** #247, #56, #245, #244, ripley, lambert, brett
+
+Ripley revised the PR, which is tests only and rebased onto #245.
+
+1. R1 is closed. F1, F2 and F3 each fail in about 1.5 s. Each of the two guards catches them on its own: the scan alone (DetailRig built with `new`) and the behaviour tests alone (the factory removed from the roots). With both guards removed, both survive. The new evasions are all killed:
+   - E1/E2: a read or health run in SessionDetailViewModelFactory.Create
+   - E3: a health run in the tab factory's constructor
+   - E4: Task.Run lambda in the factory
+   - E5: a static App helper that reads
+   - E6: a health run in the tab constructor (G4, behaviour)
+   - E7: a health run in Dispose
+   - PB1E/PB2E: a pinned root-call body that runs health on an absolute path. #244's BackendAwareDocumentProviderTests.ThroughTheProduct…StartsNoHealthRun kills it.
+
+   G4 and the remarks claim only what is covered. G1, G2, G3, G5 and G6 are listed by kind. No unstated gap.
+2. The #245 rebase is correct:
+   - The AppHost test asserts the chain LinkedTeam -> BackendAware -> SquadDocumentProvider, plus the SquadRootResolver resolver.
+   - The seed lookup throws when the resolver is missing.
+   - All 5 new reader pins match the source.
+   - TeamRootSourceFor's body reads nothing.
+   - range-diff shows the product commit is identical to the one at a2dead3.
+3. Every earlier row matches a2dead3: L1/O1/SP1/SUB1/SUB2/PB1, V3/V4/V4b/V2/V5, S1-S7, R1/T1, K1-K4/V1. T2 and T3 fail at the 60 s guard. The null! in the V4 rows cannot mask anything, because those rows are scored on IL scans only. The V4SQ cross-check still fails.
+4. CI is green, 11 of 11.
+
+Advisory: name the #244 test in the remarks as what enforces "the pinned root calls read nothing".
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/247#issuecomment-7892492453
+
+#### PR #254 (Bishop, closes #208): fail-closed self-check guidance
+
+##### 12-20 16:24:06 Ripley (review): APPROVE at a27d6ba
+**By:** ripley
+**References:** #254, #208, #213, #223, #215, #234, #244, #245, #247, bishop, kane
+
+PR #254 (Bishop, closes #208) is docs only: docs/security/fail-closed-self-check.md (+31) and one sentence in .github/pull_request_template.md. No spec, code, test or .squad/ changes. The branch is up to date with main. CI is green on all checks (the repeat-run was skipped by its select job).
+
+#208 "Done when":
+- The template and routing.md reviewer protocol carry both items (#213, merged).
+- #223 (#49), #215 (#51) and #234 (#53) each have fail-first tables. I spot-checked their bodies and the row counts match: 17, 22 and 17.
+- #215's R2 already applied the #208 check before merge.
+
+The guidance is consistent with the security-path rule and the decisions:
+- The filtered catch is tested in both directions in #244 and #245.
+- The three survivor outcomes match the #215, #223, #215 R2 and #243 R3 justification precedents.
+- The #244 PO narrow-claim decision covers evasion mutants of a walk test, not guard removal, so there is no contradiction.
+
+The hand-written-body rule is enforceable: the heading is fixed, and a renamed section counts as missing, so routing.md's REJECT applies.
+
+Advisories:
+- A1: cite #215 R2 or #243 R3 rather than #247 M12, an a11y setter that #247 calls "not a guard", on a PR that is still open.
+- A2: "does not meet item 2" should say "counts as missing for both items".
+- A3: #245 and #247 are cited but unmerged.
+- A4: say whether an N/A body needs checkboxes.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/254#issuecomment-7890229904
+
+#### PR #255 (Ripley, refs #209): restore the CONTRIBUTING specification drift check section
+
+##### 12-20 16:29:23 Kane (review): APPROVE at 9a4ef9b
+**By:** kane
+**References:** #255, #209, #216, #241, #224, #257, ripley
+
+PR #255 (Ripley, closes #209) restores the CONTRIBUTING "Specification drift check" section. It is byte-identical to c3ef07f, lines 53-70, the head Bishop and I approved on #216. Merge 65c2795 had dropped it.
+- Spec anchors 1.7, 1.8 and 3.3 resolve.
+- The flags and exit codes 0/1/2 match the script's usage header.
+- Tests: 104/104. Running with --offline exits 0, and an unknown flag exits 2.
+- CI is green on all checks. The PR is MERGEABLE/CLEAN, and the diff is CONTRIBUTING.md only (+18/-0).
+
+PO call is open on #209's "output on the next spec-change PR". No spec-change PR since #216 (#224, #192, #241, #257) has pasted verbatim output:
+- #224: --offline summary only.
+- #192: no mention of spec-check.
+- #241 and #257: summaries of the output.
+
+If the PO rules that a summary counts, merge with Closes. Otherwise, switch to Refs and close #209 once a spec-change PR (#257 is open) pastes the output. Review comment: https://github.com/cwoodruff/squad-workbench/pull/255
+
+(Resolved by the PO decision of 12-20 18:03:26 above: #255 refs #209; #257 closes it.)
+
+#### PR #257 (Ripley, closes #202 and #209): ADR-0004 #202 addendum and pin-bump item 7
+
+##### 12-20 16:48:34 Bishop (security): REJECT at d3b30deeb6106e32b36d7888b194a099fba8be7f
+**By:** Bishop
+**References:** #257, #202, #256, #249, #240, #233, #187, Ripley, decision 1a (amended), ADR-0004
+
+PR #257 (Ripley, closes #202, ADR-0004 #202 addendum + pin-bump item 7). REJECT at d3b30deeb6106e32b36d7888b194a099fba8be7f. Comment: https://github.com/cwoodruff/squad-workbench/pull/257#issuecomment-7890607086
+
+Verified independently (ilspycmd 11.3, hashes match the #187 addendum): one spawn site (cliProcess.Start in StartCliServerAsync, reached only via StartAsync when _connectionTask is null); _connectionTask nulled only by CleanupConnectionAsync(List,bool) from StopAsync/ForceStopAsync; no reconnect after exit; agent layers never call StopAsync/ForceStopAsync; no process API in the agent layers; no direct CopilotClient use in Workbench. Item 7 is specific enough. CI 11/11 green; spec-check 0 broken links, 7 drift findings, the same as main.
+
+R1 (required): the Residual paragraph says the child a racing turn starts "would be orphaned". On the pinned code, every stop path cancels _lifetime before ShutDownAsync, so the turn's token is already cancelled. StartCliServerAsync still spawns (no pre-spawn cancellation check). The connect RPC in VerifyProtocolVersionAsync then cancels at once, and the StartCoreAsync catch runs CleanupCliProcessAsync -> Process.Kill(entireProcessTree: true). That is the call decision 1a (amended) bars on macOS; #240 removed it only post-claim, and #249 (M4) tracks it pre-claim. Correct the paragraph and cross-reference #249. Make the same correction to #256's consequences.
+
+#256 ruling: the gap is real and the likelihood is low; p2 is right. It does NOT block M3: it is not an M3 exit criterion, every effect fails closed, and no live session's runtime is touched. Milestone it with #249 (M4). Two notes on the issue: fix option 1 (re-check under _gate) does not close the race, only option 2 (Stop waits for the in-flight turn) does; AC1's "turn that starts after Stop" excludes the described scenario, so AC2 is the one that counts.
+
+##### 12-20 18:18:46 Bishop (security re-review): REJECT at 6765ee1
+**By:** bishop
+**References:** #257, #202, #209, #255, #256, #249, #240, #233, Parker, Ripley
+
+REJECT of PR #257 (Parker revision, #202 ADR-0004 addendum + item 7, closes #209) at 6765ee187950b1f08320f4c366156edde927434e.
+
+Holds: the diff since d3b30de touches only the Residual bullet (+7/-1). CI is 11/11 green. Every stop path cancels _lifetime before ShutDownAsync. There is no token check before cliProcess.Start(). Every spawned transport (stdio connect RPC; TCP port read; TCP socket connect) ends in Process.Kill(entireProcessTree: true), which confirms Parker's transport claim. #256's corrected consequences, its option 1 vs option 2 ruling and the widened AC1 are right, and leaving what Stop reports past the bound to the implementer is fine (AC1 still bars dispose in the window; the WB-026 invariant constrains the report). I re-ran the spec-check output at 6765ee1 and it is byte-identical to the body.
+
+R1: ADR step 4 says the StartCoreAsync catch does the clean-up. For the TCP port-read failure (inside StartCliServerAsync), StartCoreAsync's cliProcess and connection are both null and its catch does nothing. The kill comes from StartCliServerAsync's own catch { await CleanupCliProcessAsync(...); throw; }. The conclusion is unchanged, but the trace is the item 7 re-check reference and would mislead a reviewer into concluding the child is orphaned. Fix the ADR sentence and the same bullet in #256.
+
+R2: Closes #209 is false at merge unless #255 (restores the CONTRIBUTING section, Refs #209, open) merges first. CONTRIBUTING on main and at the head has no spec-check section. The body should state that #257 merges after #255.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/257#issuecomment-7891998057
+
+##### 12-20 18:40:15 Bishop (security re-review): APPROVE at e58f53c
+**By:** Bishop
+**References:** #257, #202, #209, #255, #256, #259, Brett
+
+R1 is cleared. I checked step 4 against the decompiled GitHub.Copilot.SDK 1.0.29 (hash f788257d…). It names the catch that kills the child on each path:
+- stdio connect: StartCoreAsync's catch runs CleanupConnectionAsync.
+- TCP port read: StartCliServerAsync's trailing catch runs CleanupCliProcessAsync. The when-filter does not match while the caller's token is cancelled. StartCoreAsync's locals are still null.
+- TCP socket connect: StartCoreAsync's catch runs CleanupCliProcessAsync.
+
+All three end in Kill(entireProcessTree: true). #256's bullet matches.
+
+R2 is cleared. The body says #255 merges first. #255 is open and closes nothing.
+
+spec-check: my re-run at e58f53c matches the pasted output except for #259 on the M3 drift line. #259 was milestoned at 18:38:27Z, 28 s after the body's last edit (18:37:59Z), so the paste was verbatim when posted.
+
+Scope: 6765ee1..e58f53c is step 4 only (+6 −1). The whole PR touches one ADR file. CI is 11/11 green after one macOS re-run; that flake is filed as #259.
+
+Advisory (nothing asks for it): the revision note still says no issue tracks the flake, but #259 does.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/257#issuecomment-7892329066
+
+#### PR #260 (Kane, closes #60): Squad 2.0 fixture suite
+
+##### 12-20 19:03:23 Bishop (security): REJECT at eca26718f324fdd480a86b19c53c6338df6bae58
+**By:** Bishop
+**References:** #260, #60, Kane, SEC-07, SEC-08, SEC-14, decision 1f, decision 1h
+
+PR #260 (Kane, closes #60, Squad 2.0 fixture suite). REJECT at eca2671. Comment: https://github.com/cwoodruff/squad-workbench/pull/260#issuecomment-7892680449
+
+Required:
+- R1 SEC-07: the `.github/agents/squad.agent.md` row of AFixtureFileLinkedOutsideTheProjectIsNeverRead survives with both ConfinedFile IsInside checks removed. The sentinel is not a capabilities block, so it never reaches any output. That is the 7th case, which the "6 failed" in Kane's table leaves out.
+- R2 SEC-07: there is no link row for history.md.
+- R3 SEC-08: the open log in AHostileTeamRootIsNotFollowedWithTheSettingOff is empty in all 7 cases. Adding Assert.NotEmpty(opened) fails 7 of 7, so the claim that nothing outside the project is opened is never actually checked.
+- R4 broken bytes: the test only shows that nothing threw. Raising HealthReportParser.MaxDepth or SquadConfigReader MaxDepth from 16 to 100000 leaves all 289 suite tests passing. The roster rows decode with the test helper, not the product.
+- R5 REFRESHING.md: says to scan, but never says to scrub what the scan finds or not to commit real data or secrets.
+- R6 README line 91 contradicts decision 1f (health wins). Not security-relevant, but it is a gap against a decision.
+- R7 the paths differ from decision 1h (REFRESH.md, expected/*.json, SquadContext/SquadFixtureSuiteTests.cs). Record an amendment or follow 1h.
+
+Fine:
+- My mutants C1 to C4 (config name check, warning echo, health check id, token read as projectKey) were all killed.
+- The linked layout test really observes the opens.
+- The privacy scan is sound, and the committed fixtures are clean.
+- CI 11/11 green.
+
+##### 12-20 19:04:49 Parker (review): REJECT at eca26718f324fdd480a86b19c53c6338df6bae58
+**By:** Parker
+**References:** #260, #60, Kane, Ripley, decision 1f, decision 1h
+
+R1: tests/fixtures/squad/README.md line 91 says to read the backend from config.json when it disagrees with the health metadata. That contradicts decision 1f (health wins). REFRESHING.md relies on the README: the /workspace rule, "Rules for adding fixtures", the compare step, and apply step 2, which updates "What the captures showed". The matrix also takes its expected values from the README. The PR body flags the contradiction but leaves it unfixed and files no issue. Fix: reword the note so it says the Workbench follows metadata.stateBackend (1f).
+R2: Decision 1h names tests/Workbench.Tests/SquadContext/SquadFixtureSuiteTests.cs, tests/fixtures/squad/expected/*.json and REFRESH.md. The PR uses SquadFixtures/ (6 files), keeps the rows inline, and names the guide REFRESHING.md. 1h has not been amended and the PR does not mention it. I recommend Ripley amend 1h to match the PR (same precedent as #247 with 1b/1g); otherwise the PR has to change to match 1h.
+Tests: all good. In 13 of 14 parser/coverage mutants, matrix rows fail. H1, which drops only the wrong-value schema branch, survives; it is equivalent on this fixture set because no fixture carries a different schema value. Adding a fixture with no row fails EveryManifestFixtureHasARow. Adding a file that is not in the manifest fails the manifest test. My sample of Kane's guard table (ValidId 6/6, MakeVisible 4, setting-off 8) matches his. The tests use AddWorkbenchCore with only ISquadCliRunner and IUserDirectories replaced. CI is green on all three systems: Windows ran 289 more tests than main. Local full suite: 3042 total, 0 failed. Re-review needs only R1 and R2; the tests themselves need no change.
+
+##### 12-20 19:30:26 Bishop (security re-review): APPROVE at 08d8ab8
+**By:** bishop
+**References:** #260, #60, #56, #247, brett, ripley, parker
+
+R1 to R7 are closed. I ran my own guard removals in a detached worktree:
+- path-walk IsInside only: 7 failed
+- both IsInside checks: 8 failed
+- handle IsInside only: 0 in the suite. This is expected, because the path walk refuses first. ConfinedFileTests kills it.
+- setting-off guard: 8 failed
+- health MaxDepth: 34 failed
+- config MaxDepth: 34 failed
+- ValidId bypass: 6 failed
+
+Ruling on the NUL and U+FFFD in roster display names: this is not a product defect, and no issue is filed. SEC-11 covers ids only. WB-052 says to keep display names as written. SEC-10 is met where names are shown: SquadMemberViewModel runs them through SquadText.Show and ApprovalText.MakeVisiblePart on main (#247). A test that asserts ids only is the correct claim for #60.
+
+CI is green at 08d8ab8. A merge with origin/main is conflict-free, and the suite passes 294 of 294 on the merged tree. Verdict comment: https://github.com/cwoodruff/squad-workbench/pull/260#issuecomment-7893099331
+
+##### 12-20 19:34:27 Parker (re-review): APPROVE at 08d8ab8
+**By:** Parker
+**References:** #260, #60, Brett, Bishop, Ripley, #247
+
+Test re-review of PR #260 (#60 fixture suite), revised by Brett at 08d8ab8. Verdict: APPROVE.
+- R1 fixed: README line 91 follows decision 1f.
+- R2 fixed: Ripley amended 1h. REFRESHING step 5 names SquadFixtureParserMatrixTests.Rows, and the PR body notes the amendment.
+- New tests are sound. Killed: health and config depth caps on both sides of 16, a lossy health decode, a roster decode that throws (shows the rows go through ReadAsync), a no-op open hook, the setting-off guard (fails at the open log first), and the path-walk IsInside. Only the opened-handle IsInside survives, as expected (TOCTOU backup). All 16 mutants from my first review give the same results as before.
+- Display names (Core ruling): SquadRosterReader keeping NUL and U+FFFD is not a reader defect. The #52 contract keeps DisplayName as written, as plain text. WB-052 exempts display names from SEC-11 and requires "Fact Checker" and "@copilot" to load. Showing it safely means MakeVisible at display time (#247). Bishop rules on the security side.
+- CI green on all three OSes. Windows ran 3039 tests (3034 + 5 new). Local full suite: 3047 total, 0 failed.
+- Advisory: a config mutant that decodes lossily survives, because the broken bytes never land inside an unvalidated hint.
+
+
+### 2026-12-21: Inbox merge: PO decisions (#61 deferrals #261-#264 accepted, F3 confirmed, PR #268 fix-forward), #57 and #58 rulings amending 1b and 1g, #61 security review, PR review verdicts (#265 to #268)
+
+#### PO decisions
+
+##### 12-20 19:52:57 PO: #61 deferrals F1–F4 (#261–#264) accepted as M4; F3 wording correction pending PO confirmation
+**By:** coordinator
+**References:** #61, #265, #261, #262, #263, #264
+
+Chris (PO), 2026-12-20, answered "Accept all four" to deferring Bishop's #61 findings to M4: F1 #261 (absolute PATH entries inside the project), F2 #262 (descendants of the squad child are not reaped), F3 #263 (the follow-boundary setting is global and the followed folder is not shown), and F4 #264 (squad health runs git in the repo).
+
+Caveat: the question described F3 as "any folder under home". Ripley's review of PR #265 found that the actual boundary is wider. Anything is followed except a disk root, a volume root, home itself, or a folder above home, so folders outside home are followed too. The coordinator is asking the PO to confirm the acceptance against the corrected wording.
+
+##### 12-20 20:09:52 PO confirms: F3 (#263) stays deferred to M4 under the corrected boundary
+**By:** coordinator
+**References:** #61, #263, #265
+
+Chris (PO), 2026-12-20: "keep F3 in M4". He confirmed this against the corrected F3 wording.
+
+**What a repo can follow.** Once the global setting is on, a repo can follow any folder except these:
+- a disk root
+- a volume root
+- the home folder itself
+- any folder above home
+
+So the followed folder can also be outside home: `/opt`, `/tmp`, another volume, or another user's folder that is readable.
+
+**What can be shown from it.** Only a fixed list:
+- `team.md`, `decisions.md`, `routing.md` and `config.json`
+- the charter and history of each member on the roster
+- `.github/agents/squad.agent.md`, read from the followed team folder
+
+A repo cannot turn the setting on.
+
+This completes PO acceptance of the #61 deferrals #261–#264.
+
+##### 12-21 00:43:58 PO: PR #268 merged before Parker's Core re-review; fix forward if he rejects
+**By:** coordinator
+**References:** #268, #58, parker
+
+On 2026-12-21 the PO (Chris) merged PR #268 (#58) at head 89dde65 (merge 88ae726) by accident, before Parker's Core re-review completed. Kane (tests, a0dd96e) and Bishop (security re-review, 89dde65) had approved; PR CI was 11/11 green. The merged commit is exactly the one under review.
+
+PO decision: do not revert. If Parker REJECTs at 89dde65, fix forward in a new PR against main by a member not locked out of the Core paths (not Lambert or Ripley), with Parker re-reviewing. If Parker APPROVEs, no action needed.
+
+#### Amendments to the M3 design review (2026-12-19)
+
+##### 12-20 19:56:31 Ripley: #57 (WB-057) New session config source: option B, narrowed. Parker adds a public, health-free ISquadClientsReader (project's own config.json only) on PR #266. Lambert uses it in New session and the Squad tab. The new pinned edges come with a factory-root rule, a health-free reach pin and a Start-not-blocked test. Amends 1b and 1g. Not a spec change.
+**By:** Ripley
+**References:** #57, #266, #250, #247, #56, #55, Lambert, Parker, Kane, Bishop, risk 13, decision 1b, decision 1f, decision 1g, SEC-07, SEC-10
+
+**Ruling: B, narrowed.** Not a spec change. WB-057 task 2 and FR-18 stay as written, and C would drop a stated task, so C is off the table. A is rejected because it adds a second App caller of SquadRoot.ForLocalProject, which #250 is making internal.
+
+**Why B fits the standing rules**
+- `clients` is per project, not per team. The captured linked fixture (tests/fixtures/squad/linked/project/.squad/config.json, made with `squad client sync` in project/) keeps `clients` in the project's own config. So it needs no resolver, no health run and no followed root.
+- Risk 13 and amended 1f condition 1 are about health and the resolver/document provider. A confined config read with no process start, never awaited by Start, breaks neither, provided a test checks that it stays health-free.
+- 1b keeps TeamRoot, StateLocation and ProjectKey as hints for #55 only. So New session gets a narrow type, not a whole SquadConfig, and there is no ReadAsync(ProjectInfo) overload.
+
+**1. Core (Parker): first commit on squad/57-configured-hosts (PR #266), following the #250 precedent of two owners on one branch**
+- `public sealed record SquadClients(ConfigStatus Status, IReadOnlyList<string>? Clients)`, with 1b's semantics: null means the key is absent, and `"clients": null` means an empty list.
+- `public interface ISquadClientsReader { Task<SquadClients> ReadAsync(ProjectInfo project, CancellationToken ct); }`, reading the project's own .squad/config.json only. It throws ArgumentException when the project is not a Squad project.
+- `internal sealed class SquadClientsReader(ISquadConfigReader config)` calls ForLocalProject (Core-internal), then config.ReadAsync, and keeps only Status and Clients. Its only dependency is ISquadConfigReader.
+- Registered in AddWorkbenchCore. No InternalsVisibleTo.
+
+**2. App (Lambert), same branch**
+- NewSessionViewModel and its factory take ISquadClientsReader.
+- The read starts only after detection reports Squad for the current folder. It runs off the UI thread, is cancelled with that folder's check, and its result is applied only if the folder is still current.
+- It uses SquadHosts.LacksCopilot, the existing text and `squad client add copilot`. Any failure, Refused or Unreadable result means no warning.
+- The read is NOT part of IsChecking. Start never waits for it and StartAsync never awaits it.
+- The Squad tab's hosts line and warning use ISquadClientsReader too. After #250, a linked team's config would otherwise come from the followed root, but the hosts belong to the project.
+- No App caller of ForLocalProject.
+
+**3. Pins: each a reviewed edge**
+Every existing entry stays, and each addition is an exact name.
+- PinnedReaders gains ISquadClientsReader and SquadClientsReader. The scan forces this anyway, because the implementation names ISquadConfigReader.
+- PinnedBoundaryNames gains:
+  - the composition root to both new types;
+  - NewSessionViewModel and NewSessionViewModelFactory to ISquadClientsReader;
+  - SquadTabViewModel and its factory to ISquadClientsReader.
+  The tab's ISquadConfigReader edges are removed only if the tab no longer names it.
+- New guards land with the edge:
+  - (a) NewSessionViewModelFactory is analyzed as a root, like SquadTabViewModelFactory: it may construct, and it calls no reader member.
+  - (b) A reach pin: SquadClientsReader reaches none of ISquadHealthRunner, ISquadTeamRootSource, ISquadRootResolver, ILinkedRootResolver or ISquadDocumentProvider, and no process start (ProcessReach). Fail-first: injecting ISquadRootResolver fails only this test.
+  - (c) A behaviour test: with a reader that never completes, Start is enabled and StartAsync completes (WB-057 AC 3, risk 13).
+- CoreAppSurfaceTests (the public-surface pin) gains ISquadClientsReader and SquadClients.
+
+This is a reviewed edge, not a weakened check. The new edge is one narrow contract, admitted by this decision, and test (b) proves fail-first that it is health-free.
+
+Reviews:
+- Kane: fail-first on (a), (b) and (c), plus the pin diff.
+- Bishop: the new public Core read surface (SEC-07 via SquadConfigReader and ConfinedFile; risk 13).
+- Ripley: architecture.
+
+**4. #250**
+- #250's scope is unchanged. Parker's ForLocalProject-internal step and its pin are compatible, because the new reader calls the factory from inside Core.
+- Merge order: #250 first. When #250's PR opens, #266 rebases onto squad/250-tab-resolver as a draft stacked PR (depth 1). After #250 merges, it rebases onto main and posts a range-diff.
+- The roster, model summary and documents keep #250's resolution. Only the hosts move.
+
+**5. Amended**
+- 1b adds SquadClients and ISquadClientsReader.
+- 1g/#57: New session and the tab read hosts through ISquadClientsReader. The rule is unchanged.
+- The #266 PR body notes both amendments.
+
+##### 12-20 23:41:34 Ripley: #58 roster matching: ruling (a). Required on PR #268, through one reviewed pin edge: the tab pushes a roster-Id set to session detail via RosterChanged.
+**By:** Ripley
+**References:** #58, #268, Lambert, Kane, Bishop, Parker, risk 13, SEC-10, WB-058, FR-19
+
+Ruling on Lambert's inbox request (lambert-58-strip-shows-every-member-name...). Choice (a). Item 5 is unchanged and needs no spec change. Choice (b) would drop WB-058 task 1 ("Map member dispatch events to roster members"), which would need a spec change and PO approval. Full text: https://github.com/cwoodruff/squad-workbench/pull/268#issuecomment-7896885400
+
+Edge:
+- SquadTabViewModel gets `event Action<IReadOnlySet<string>>? RosterChanged`. It is raised only in the UI post inside LoadRosterAsync that also sets Members. The payload is a frozen OrdinalIgnoreCase set of the non-null SquadMember.Id values; it is empty on failure or when there are no Ids. No other new public member.
+- SessionDetailViewModel subscribes in its constructor and unsubscribes in Dispose. Its handler only calls Strip.UseRoster(ids).
+- MemberStripViewModel.UseRoster stores the set and re-publishes. It names no tab type and no reader.
+
+Pins:
+- PinnedTabUses gets exactly `SessionDetailViewModel -> SquadTabViewModel.add_RosterChanged` and `.remove_RosterChanged`. Every other pin list is unchanged.
+- New fail-first method-level pin: only LoadRosterAsync raises RosterChanged.
+
+Risk 13 holds:
+- No reader is reachable from anything new.
+- Data flows only from the tab, after the user opens it.
+- Subscribing does no I/O or health run.
+- If the tab is never opened, nothing matches and the strip behaves as now.
+
+Display (SEC-10, item 14):
+- Every name keeps the "Reported by the agent" label. A match proves roster membership, not that the member ran.
+- Matched: "Reported by the agent: {name}", plus app text saying it matches a team member.
+- Unmatched or no roster: "Reported by the agent, not verified: {name}".
+- The comparison is raw and case-insensitive, with no normalization. The name shown is always the reported name through SquadText.Show.
+
+Tests:
+- Tab never opened (only detection runs).
+- Late roster flips "ASH" to matched.
+- A name off the roster stays unverified, and a null Id never matches.
+- Failed or empty roster.
+- No change after Dispose.
+- Mutants: always match, case-sensitive, label dropped, raise outside the load path, no unsubscribe.
+
+Owner: Lambert on #268. Reviewers: Kane (pins), Bishop (SEC-10), Parker (Core). Amends 1g and item 5.
+
+#### PR #265 (Bishop, closes #61): M3 security review of file access and process spawning
+
+##### 12-20 19:40:10 Bishop: #61 (WB-061) M3 security review of file access and process spawning: PASS for M3 with one tracked blocker (#250); deferred findings #261-#264 filed in M4; PR #265
+**By:** bishop
+**References:** #61, PR #265, #250, #261, #262, #263, #264, #228, #258, ripley, brett, parker, lambert, SEC-04, SEC-05, SEC-06, SEC-07, SEC-08, SEC-12, T-R9, T-P2
+
+Bishop, 2026-12-20. Review at main 97732f2. Delivered as PR #265 (docs/security/m3-file-access-and-spawning-review.md plus the SEC-04 to SEC-08 and SEC-12 checklist rows, all Passing). Ripley reviews it.
+
+Verdict: PASS for M3 with one tracked blocker.
+- Nothing let a repository read outside the accepted root, choose a document path, turn on external state, or run a planted executable through a relative, empty or working-directory PATH entry.
+- Local run: 2765 passed, 0 failed, 30 skipped (platform-only cases).
+
+Blocks M3:
+- B1 = #250 (already filed, M3). The Squad tab still builds its root with ForLocalProject, so a linked team shows the project's own roster and config, and the interim public factory must not ship (decision 1g amended).
+
+Deferred to M4 (need PO acceptance):
+- F1 #261: absolute PATH entries inside the opened project are searched by the locator and kept in the child's PATH. Locate() and ChildEnvironment.Reduce know nothing of the project.
+- F2 #262: descendants of the squad child that outlive it or escape it are never ended. The grace test proves only that RunAsync returns. Fix: a process group or job object, or a recorded acceptance.
+- F3 #263: the follow setting is global. Once it is on, any repo chooses the followed folder (anything below home except home itself), for example another project's ~/.squad/projects/<key> through stateLocation and projectKey. The folder is not shown. Proposal: per-project consent.
+- F4 #264: squad health runs git in the repo (orphan or two-layer backends: rev-parse, ls-tree, cat-file, notes show). Probed with git 2.56.1: no hostile .git/config program ran. Proposed defence in depth: GIT_CONFIG_COUNT overrides in ChildEnvironment.
+
+Not findings, recorded in the doc: hard links, case-insensitive comparison on case-sensitive volumes, the pid-reuse window, and log injection in the local log. Already tracked: #228, #258, #249, #256. The accepted N1, N2, N3, N5, P1 and reflection gaps are not reopened.
+
+Merge condition for PR #265: "Closes #61" is true only after #250 merges and the PO accepts deferring #261 to #264. The PR body states this at the top.
+
+##### 12-20 19:49:14 Ripley (review): REJECT at d37c866
+**By:** Ripley
+**References:** #265, #61, #263, #250, #261, #262, #264, Bishop, SEC-08
+
+One required change, R1. Everything else passes, and CI is green on all three systems.
+
+R1: the review doc's F3 row and the PR body bound the follow as "anything below home except home itself". SquadRootResolver.FollowableIdentity refuses only four things: a disk root, a volume root, home itself, and folders above home. So folders outside home are followed too. SquadRootResolverTests already relies on this: its followed team sits outside the fake home. #263 states the boundary correctly. Fix F3 in the doc, the matching attempts-table row and the PR body, and name what is shown: the fixed list read straight from the resolved squad folder. The severity and class stay the same.
+
+Sound:
+- Coverage of every #61 task and acceptance criterion.
+- All 61 cited test names exist on cf3fd07 and carry the row's SEC trait, except the one untagged process-reach scan, which the doc flags.
+- Spot-checked bodies prove their rows.
+- B1 blocks M3 under decision 1g.
+- F3 is defensibly deferred. SEC-08 is met as written, risk 9 set this boundary, reads stay on the SEC-06 list and confined under SEC-07, and they are shown only on the local screen.
+- F1 is defensibly deferred. SEC-04, T-P2 and WB-049 name only relative and empty entries and the working directory.
+- Code claims match main.
+
+Advisory A1: the doc gives no roster cap (team.md 256 KiB, squad.agent.md 512 KiB).
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/265#issuecomment-7893378944
+
+##### 12-20 20:07:54 Ripley (re-review): REJECT at 2fae73c
+**By:** ripley
+**References:** #265, #61, #263, kane, bishop
+
+One required change (R1). In the attempts-table row of docs/security/m3-file-access-and-spawning-review.md and in the PR body's F3 row, ".github/agents/squad.agent.md ... there" places the file in the followed Squad folder. The roster reader actually reads it from the followed team folder: TryUnderProjectDirectory, where ProjectDirectory = teamReal = AcceptedRoot. That folder is the parent of the Squad folder when the Squad folder is nested, as in linked.json. The doc's F3 row is correct. Both other places must match it, because the PO is confirming F3 against this wording.
+
+Verified correct:
+- The boundary (FollowableIdentity) in all four places. The cited tests exist under SEC-08, and the team folder in them is outside the fake home.
+- The fixed document list.
+- Kane's squad.agent.md addition, in the F3 row.
+- Kane's case where a folder holding team.md becomes the Squad folder. Squad 2.0.0 resolveTeamSquadDir returns that folder, and the app gives zero segments, so squadDirectory = teamReal.
+- The caps: 64/256/256/512 KiB. This closes A1.
+- The PO acceptance wording in the PR body, which matches the coordinator's record.
+- The scope: 3 lines. F3 severity and class are unchanged.
+- CI: 11/11 checks green.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/265#issuecomment-7893660557
+
+##### 12-20 20:20:02 Ripley (re-review 2): APPROVE at 8572d73
+**By:** Ripley
+**References:** #265, #61, #263, #250
+
+APPROVE at 8572d73 (Brett revising; Bishop and Kane locked out). R1 is closed: the attempts-table F3 row and the PR body's F3 row both say .github/agents/squad.agent.md is read from the followed team folder, which is the parent of the Squad folder when that folder is nested. Both match the findings-table F3 row and the code (TryUnderProjectDirectory points to teamReal). The PR body records the PO's 2026-12-20 confirmation that F3 stays in M4 under the corrected boundary, and that matches the coordinator's inbox record. The trimmed merge-order sentence is accurate: condition 2 is met, condition 1 (#250) is still open, AC 2 is unchecked, and the body says not to merge. Scope: 2fae73c..8572d73 changes one line in the review doc, and checklist.md is unchanged. CI: 11/11 green. The PR still depends on #250 before it can close #61, which the body states; it is not a gap in this PR. Comment: https://github.com/cwoodruff/squad-workbench/pull/265#issuecomment-7893847717
+
+#### PR #266 (Lambert and Parker, #57): configured hosts and the New session Copilot warning
+
+##### 12-20 20:58:49 Bishop (security review): APPROVE at ef8552a
+**By:** Bishop
+**References:** #266, #57, #250, Parker, Lambert, Ripley, SEC-07, SEC-10, risk 13, 1b
+
+PR #266 (#57 WB-057) security review at ef8552a (7e02fe3 Lambert, a1ec85b Parker, ef8552a Lambert): APPROVE.
+
+Core: SquadClientsReader's only dependency is ISquadConfigReader. It uses ForLocalProject (RealPath of the marker, ProjectLocal) and opens only .squad/config.json, through ConfinedFile (SEC-07). It does not follow teamRoot, runs no health and starts no process (risk 13, 1f). SquadClients carries only Status and Clients (1b). The implementation is internal and pinned. Guard (b) is a live ProcessReach walk.
+
+New session: the read starts only after a Found Squad detection, runs in Task.Run on a CTS linked to the screen, and is cancelled by a new folder and by Dispose. A stale result is dropped. The read is not part of IsChecking, CanStart or StartAsync. Any failure or a non-Read status means no warning. SEC-10: only fixed text and the command are shown, never a host name.
+
+Pins: the extra Gated, Roots, PinnedTabNamers and PinnedTabUses entries open no read path. They tighten the check.
+
+My mutants: M1-M3, M5-M7, M9-M11 and R1-R3 were all killed with no hang. M8 survives as an equivalent mutant (the stale drop covers it). M4 (TeamRoot added to SquadClients) survives the full suite. That is advisory only: nothing requires a member-set pin.
+
+CI is 11/11 green. Local run: 2861 total, 0 failed, 40 skipped.
+
+The Squad tab's move to ISquadClientsReader after #250 merges is to be reviewed from the range-diff. Comment 7894431235.
+
+##### 12-20 21:23:17 Kane (test review): REJECT at ef8552a
+**By:** Kane
+**References:** #266, #57, Lambert, Parker, Ripley
+
+REJECT.
+
+Required:
+- R1: a read in NewSessionViewModel.Dispose gets through the new pinned edge MainWindowViewModel -> NewSessionViewModel.Dispose, and no test catches it. The screen is gated, so the scan doesn't look at its body. ClosingTheScreenCancelsTheRead checks only Calls[0].Token.
+  - N3a (a Task.Run re-read of the detected project) survives the NewSession-related classes, MainWindowTests, SessionTests and SessionStopperTests, and the whole Architecture namespace.
+  - N3b (a synchronous read) also survives.
+  - Dispose runs on the session-start path, when Start navigates to the detail. On #247, E7 (the same shape) was killed.
+  - Fix: assert that closing the screen starts no read, using a fake that fails on any call after close, and show that N3a and N3b fail.
+- R2: NewSessionHostsTests.PumpUntil does Thread.Sleep(5) against a 10 s DateTime deadline that fails the test. That is the wall-clock polling rejected as R2 on #247, and the same helper named there as flaky. The wait must wake on the event itself.
+
+Holds:
+- The AC 1-3 and (a)/(b)/(c) mapping.
+- Killed: N1a, N1b, N2, N4 (guard (c) only), N9, N10-N12, N15-N17, and B1-B7, B10, B11.
+- N5 (a fire-and-forget read at Start) survives, and nothing forbids it.
+- All 14 new pins are exact names, and each removal fails its test. Ungating fails 5 tests.
+- Parker's X1, X2 and X3 are sound.
+- There are no regressions, and CI is green on 11 of 11.
+- Both fixes are test-only. Someone other than Lambert should revise.
+
+Review: https://github.com/cwoodruff/squad-workbench/pull/266#issuecomment-7894818511
+
+##### 12-20 22:28:40 Kane (test re-review): REJECT at 57da16a
+**By:** Kane
+**References:** PR #266, #57, Ripley, Lambert, Bishop
+
+R3 required: ScheduledTaskTracker's self-check (a synchronous Task.Run probe, Scheduled >= 1) proves only TaskScheduled. Losing TaskCompleted or TraceOperationEnd hits the hang guard, so those fail closed, but losing TraceOperationBegin fails open. With the TraceOperationBegin case dropped (NOBEGIN), BASE passes and N3f, N3g, K3, K4 and K6 survive, while the PR and the class remarks say "a runtime that stops raising these events fails the test". Fix: add an async probe (for example Task.Run(async () => await Task.Yield())), count TraceOperationBegin under the marker, assert it is at least 1, and show that NOBEGIN fails.
+R1 is otherwise closed. N3a and N3b are killed and fail closed. K1 (QueueUserWorkItem), K2 (new Thread), K3, K7 and K9 are killed, 20/20 where repeated. K5 (a raw Timer read) survives 20/20; I accept it as a stated, inherent residual, because R2 forbids a timed wait.
+R2 is closed. RunUntil waits on its signal and doesn't poll. W1: 6 tests fail at the hang guard.
+Nothing weaker: the change is tests-only, src/ is unchanged, and CI is green on 11 of 11.
+
+##### 12-20 23:48:37 Bishop (security re-review): APPROVE at b4a8d57
+**By:** Bishop
+**References:** #266, #57, #250, #267, Ripley, Lambert, Parker, SEC-07, SEC-08, SEC-10, risk 13
+
+Re-review after the rebase onto main 4d437bd. Range-diff checked locally: commits 1 and 3 differ from before only in context lines, commits 2, 4 and 5 are identical, and 4 and 5 are still test-only. Commit 6: the Squad tab reads hosts through ISquadClientsReader only in LoadAsync, after ResolveAsync returns, and always for the detected project, never the resolved root, so teamRoot is not followed. After a resolver failure it starts no read and shows Unknown with no warning. For Linked(null) it reads only the project's own config, which ruling section 2 allows. Only a Read status can warn. Refused, Unreadable or an exception show Unknown, and a cancellation posts nothing. SEC-10: host names go through ApprovalText.MakeVisible. Pins: two exact boundary names were added, plus PinnedHostsCallers=[SquadTabViewModel.LoadAsync]. No pin from #250 is weaker. My 9 mutants were all killed (B1 to B9). CI 11/11. Local run: 3182/0/40. Advisories: A1, the name-based caller pin can be evaded by an overload, but behaviour tests kill that. A2, the detail-screen read-nothing test does not check FakeSquad.Hosts.Projects, which is covered elsewhere. Comment 7896987650.
+
+##### 12-20 23:58:22 Kane (test re-review 2): REJECT at b4a8d57
+**By:** Kane
+**References:** #266, #57, #250, Ripley, Parker, Lambert, Bishop
+
+R3 is closed. Each of the four event drops is killed: NOSCHED and NOBEGIN fail fast; NOCOMPLETED and NOEND fail at the hang guard, which fails closed. CROSS+NOCOMPLETED survives, which shows the per-kind keys are what kill NOCOMPLETED. The range-diff changes only context lines (commits 2, 4 and 5 are identical).
+
+R4: the token reaching the tab's hosts read (`_clients.ReadAsync(project, ct)`) is covered only by the 60 s hang guard. H1 (None) and H1c (a CTS that is never cancelled) fail only AHostsReadCancelledByClosingTheTabChangesNothing, at 62 s. H1b, the token mutant in the Linked(null) branch, survives. This is the #250 R1/R2/R3 standard. Required: a fast token check (CanBeCanceled before Dispose, IsCancellationRequested after) for both reads.
+
+R5: E1 is a delegate written in LoadAsync and invoked from Dispose after the tab has loaded. It passes the load-path pin and all 91 tests. DisposingTheTabReadsNoHosts disposes only before the tab is opened, and FakeSquad.Calls no longer sees hosts reads. This is the standard R1 set for New session on this PR. Required: a test that disposes a loaded tab, or one with a read in flight, and fails on any hosts call after close.
+
+What holds: H3 to H8 fail fast. E4, E5, E6 and P1 are killed. Waits are event-based. Nothing is weaker. CI is green.
+
+Advisory: H2 (ShowHostsAsync not in WhenAll) survives.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/266#issuecomment-7897126516
+
+##### 12-21 00:49:00 Kane (test re-review 3): APPROVE at 73b53f9
+**By:** Kane
+**References:** PR #266, #57, Brett
+
+Delta b4a8d57..73b53f9 (Brett, tests only). R4 closed: DisposingTheTabCancelsAnInFlightHostsRead kills every never-cancelled token mutant at both call sites (None, default, fresh CTS, linked over None, linked over fresh CTSs, 1 h timeout CTS) in under 2.5 s. Linked over ct is equivalent. R5 closed: DisposingALoadedTabReadsNoHosts kills E1, E1b and delegate evasions through Task.Run, ContinueWith, PostAsync, a ct capture and invoke-then-clear, in both branches, 20/20 for Task.Run and ContinueWith. FakeClients Close/Tokens are sound. Only doc-comment lines were removed, and AHostsReadCancelledByClosingTheTabChangesNothing is unchanged. CI is 11/11. Waits are event-based. Advisory: timer-deferred reads (raw Timer 50 ms, Task.Delay(1).ContinueWith) survive. They are the same class as the K5 residual, accepted because timed waits are ruled out. H2 remains Brett's advisory. Comment: https://github.com/cwoodruff/squad-workbench/pull/266#issuecomment-7897974394
+
+##### 12-21 01:04:22 Bishop (rebase check): APPROVE at aabf6b1
+**By:** Bishop
+**References:** PR #266, PR #268, #57, Brett, Kane
+
+The rebase of #266 onto 88ae726 (after #268 merged) leaves the security picture unchanged.
+
+How I checked: I compared each PR's +/- lines before and after the rebase, on src/ and on SquadReadIsolationTests.cs. For #266 that was 4d437bd..73b53f9 against 88ae726..aabf6b1. For #268 it was 4d437bd..88ae726 against 73b53f9..aabf6b1. All four interdiffs are empty.
+
+- SquadTabViewModel: the hosts read (_clients.ReadAsync(project, ct)) still happens only in LoadAsync, after resolve, on the detected project. RosterChanged is still raised only in LoadRosterAsync.
+- Pins from both PRs are present and not weakened: #268's PinnedTabUses add_/remove_RosterChanged and PinnedRosterRaisers; #266's ISquadClientsReader boundary names and PinnedHostsCallers.
+- MemberStripTests.cs:381 is a test-only arity fix (it passes squad.Hosts).
+- b4a8d57..73b53f9 is test-only (SquadHostsTests, SquadTabFakes).
+- Tests: the targeted filters ran 110 tests locally, all passed. CI is 11/11 green.
+
+PR comment: https://github.com/cwoodruff/squad-workbench/pull/266#issuecomment-7898243743
+
+##### 12-21 01:05:22 Kane (rebase check): APPROVE at aabf6b1
+**By:** Kane
+**References:** PR #266, PR #268, #57, Brett
+
+Brett's rebase of #266 onto 88ae726 (#268) changed only conflict resolution.
+1. SquadReadIsolationTests: PinnedRosterRaisers and its test are byte-identical to #268. PinnedHostsCallers, its test and TabMethodsUsing are byte-identical to 73b53f9. PinnedTabUses is the union of both lists. The ISquadClientsReader names are present.
+2. MemberStripTests:381 only passes squad.Hosts in the new slot. The test never opens the tab, so it still proves only that strip availability follows the runtime's attribution.
+3. My range-diff matches Brett's. 1, 2, 4, 5 and 7 are '='. The only inner-marker change in 3 and 6 is the MemberStripTests hunk. SquadTabViewModel's change against 73b53f9 is exactly #268's change.
+4. At aabf6b1, both pins plus SquadHostsTests and MemberStripTests: 69/69 passed. M-RAISE (a raise in Dispose) is killed only by the raiser pin. M-HOSTS (a hosts read in Dispose) is killed only by the hosts pin.
+PR comment: https://github.com/cwoodruff/squad-workbench/pull/266#issuecomment-7898260340
+
+#### PR #267 (Lambert and Parker, closes #250): Squad tab root through ISquadRootResolver
+
+##### 12-20 21:24:58 Bishop (security review): APPROVE at 2e562a7
+**By:** bishop
+**References:** #267, #250, #61, #266, lambert, parker, risk 13, SEC-08, SEC-10, decision 1b, decision 1f, decision 1g
+
+PR #267 (#250; Lambert App 09210fc/bd1cecd, Parker Core 2e562a7). APPROVE. This closes #61 blocker B1 once the PR merges.
+- Risk 13: ResolveAsync is called only in LoadAsync, which runs only through StartLoad and only when IsOpen is set. The method pin kills a direct call in DetectAsync, a local function in DetectAsync, and a call in Dispose. A same-named overload or a nested-type LoadAsync gets past the pin, which matches by name only, but 12 behaviour tests kill both (advisory A1).
+- Followed root: ProjectDirectory is the team root, so roster, config, documents and health all read under it. Not followed: the explanation is escaped and nothing is read. Fail closed: a throw, a null answer or a mismatched Source each read nothing. All of these were mutant-killed.
+- ForLocalProject is internal. No App or Cli caller remains. ForLocalProjectStaysInternal kills the public mutant.
+- 17 compiling mutants, none hung. CI 11/11 green at 2e562a7. Local run: 3109/1/40. The one failure is SessionFeedTests.TheUiStaysResponsiveWhileAStreamRuns, which this PR does not touch and which passes 3/3 alone (advisory A2, no issue filed for it).
+- Comment 7894843799.
+
+##### 12-20 22:00:59 Kane (test review): REJECT at 2e562a7
+**By:** Kane
+**References:** #267, #250, Lambert, Parker, #213
+
+Review comment: https://github.com/cwoodruff/squad-workbench/pull/267#issuecomment-7895385522
+
+Required:
+- R1: In LoadAsync's Linked(null) branch (new), remove `_root.TrySetResult(resolution)`. Both Linked(null) tests then fail only at the 60 s hang guard (121.7 s in all). This is the same class of hang Lambert fixed for the catch mutant. Loading.IsCompletedSuccessfully cannot see it.
+- R2: In the fail-closed branch, remove `_root.TrySetResult(null)`. The four new AResolverWithoutAReadableRootReadsNothing cases (throws, null, and both source mismatches) and AnUnresolvableSquadDirectoryReadsNothing then fail only at the 60 s guard (301.5 s in all). AnUnresolvable already behaved this way at cf3fd07. The theory cases and the null and mismatch branches are new, so the #213 rule applies: fails, not hangs.
+- R3: #250 specifies `ResolveAsync(project, ct)`. Replacing ct with CancellationToken.None survives all 68 tests. No test proves that disposing the tab cancels an in-flight resolve, which can start squad health.
+
+What holds:
+- Every #250 checkbox maps to a test that proves it.
+- The new pin kills lambdas, async lambdas, static lambdas, local functions (sync, async and static), helpers (private, async, iterator, generic constrained, generic nested, nested class), the constructor (direct, Task.Run, method group), Dispose (direct, Task.Run), the factory (Create, field initializer), Update, the IsOpen setter, StartLoad and ReadDocumentAsync. All fail in under 2.3 s, with no hang. The existing type-level pins kill top-level App helper and extension types.
+- Two survivors, killed by the behaviour tests: an overload named LoadAsync, and DetectAsync calling the real LoadAsync. Both are stated limits.
+- Parker's pin fails for public, and for protected internal once CS0628 is suppressed.
+- Nothing is weaker than at #247 or #260. CI is green on 11 of 11.
+- Flake: not reproduced in 4 Release Workbench.Tests runs (2885/0) or 2 Debug solution runs (3098/0).
+
+##### 12-20 22:35:59 Bishop (security re-review): APPROVE at af2a226
+**By:** Bishop
+**References:** PR #267, #250, Brett, Kane
+
+Delta 2e562a7..af2a226. RootForDocuments is an internal, read-only view of the readonly _root TaskCompletionSource. It does not expose the TCS, runs no read or resolve, and is called only from tests (the only InternalsVisibleTo is Workbench.Tests). Risk 13, SEC-07 and fail-closed are unchanged. FakeSquad.ResolveWith and DisposingTheTabCancelsAnInFlightResolve are test-only and make the SEC-08 pin stronger. No assertion was weakened. CI is 11/11. Local run: 2888/0/28. No advisories. Comment 7895918443.
+
+##### 12-20 22:47:53 Kane (test re-review): APPROVE at af2a226
+**By:** Kane
+**References:** PR #267, #250, Brett, Lambert, Parker, Bishop
+
+R1, R2 and R3 from my review at 2e562a7 are closed by Brett's revision.
+
+R1 and R2: N2 (the Linked(null) branch never settles _root) and N1 (the fail-closed branch never settles _root) now fail with an assertion in about 1.5 s. Before, they ran until the 60 s hang guard, which took 121.7 s and 301.5 s. S4, S5 and S9 (the documents are released with the wrong value) are killed. S6 and S8 survive but are equivalent.
+
+The hook: SquadTabViewModel.RootForDocuments is internal and getter-only, and it returns _root.Task, not the TaskCompletionSource. Nothing in src/ uses it. It follows the existing Loading and Detection hooks, and only Workbench.Tests can see it.
+
+R3: the resolver's token was replaced with None, default, a new CTS, a linked source over None, a linked source over fresh sources, and 1 h and 30 s timeout sources. DisposingTheTabCancelsAnInFlightResolve kills every one. A linked source over ct is equivalent. A None token for Task.Run, and a Dispose without Cancel, are killed too.
+
+Waits: no sleep, delay or clock read was added. Settle calls ManualUiDispatcher.RunUntil, which waits in Task.WaitAny on the posted event or the task.
+
+Nothing is weakened: the tests are only added to. CI is green on 11 of 11.
+
+Advisories:
+- S3: if the success branch never settles _root (pre-existing from #247), the build fails closed, but only at the hang guard: 7 tests, 420 s.
+- S7: Dispose not settling _root survives. It is equivalent, because document reads wait with WaitAsync on the cancelled token.
+
+#### PR #268 (Lambert, #58): member strip with roster matching
+
+##### 12-21 00:01:57 Parker (Core review): REJECT at a0dd96e
+**By:** Parker
+**References:** #268, #58, Lambert, Ripley, SEC-10
+
+R1: TranscriptRecorder.MemberNameOf takes the dispatch name from MemberAttributor.NameOf and stores it raw (no SecretRedactor, no length bound) in TranscriptEntry.MemberName on every member entry, and JournalRecord writes it as memberName. Probe: a name of ghp_ + 36 A + 20000 x shows as *** in Dispatch.MemberName but stays raw (20,040 chars) on the bash entry. Fix: run the name through Bounded/Prepare and add a test. R2: ActiveMembers ends a member only on subagent.completed/failed, so a missing end event (an abort, a dropped event) leaves the member shown as working until the session ends. Spike B names the task call's tool.execution_complete as what closes a dispatch (seq 644 and 665 in the fixture, same tool call id). Fix: end on that ToolCallFinished, and add a test where the fixture's subagent.completed is missing. Checked and fine: overlap, unmatched end, no tool call id, overflow, unnamed members, coordinator not marked, Dispatch not journaled, fixture timeline 08.755/08.756/15.368/16.099 matches the raw stream through the real translator and recorder, CI green. Advisory (pre-existing): the translator puts AgentName ("general-purpose") in Dispatched.AgentId. #268 does not use it; it needs its own issue. Comment: https://github.com/cwoodruff/squad-workbench/pull/268#issuecomment-7897179773
+
+##### 12-21 00:03:11 Bishop (security review): REJECT at a0dd96e
+**By:** Bishop
+**References:** #268, #58, Lambert, Parker, Ripley, SEC-10, NFR-10
+
+Blocker B1, check 4: TranscriptRecorder.MemberNameOf fills TranscriptEntry.MemberName from MemberAttributor.NameOf. That value is the raw model-supplied AgentDisplayName, which is not redacted or bounded. JournalRecord.Entry writes it to disk as memberName on every member entry. On main this path never fires, because the translator always gives RuntimeMember(agentId, null).
+
+I checked this with a throwaway test:
+- A ghp_ token in the name lands unredacted (T-L2 / NFR-10).
+- A 200k-character name stays 200k characters.
+- A name over 1.1 MB makes JournalRecordTooLargeException escape Journal(), because its catch only shortens Text, and that fails the session.
+
+Required: apply Prepare/Bounded to the marked name, and add fail-first tests for redaction (entry and journal), for the bound, and for "a name over MaxRecordBytes does not fail the session".
+
+Everything else passes:
+- SEC-10 labels, the fixed match note, and the raw case-insensitive match.
+- Risk 13: the event is raised only in LoadRosterAsync's post, and there are exactly two new PinnedTabUses entries.
+- The strip hides as required and coordinator entries stay unmarked.
+- My mutants: 11 killed, none hung; X8 is equivalent.
+- CI 11/11.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/268#issuecomment-7897198685
+
+##### 12-21 00:09:26 Kane (test review): APPROVE at a0dd96e
+**By:** Kane
+**References:** PR #268, #58, Lambert, Ripley
+
+#58 member strip with roster matching (Ripley's ruling (a)). Of 57 mutants, 50 were killed, each in about 2 s with no hang-guard runs; 2 did not build. The 5 survivors are: E12/E13 (accepted below), S4 and P3 (equivalent), and A9 (not asked for by anything). Pins: SquadReadIsolationTests is +37 -0, with exactly two PinnedTabUses entries plus PinnedRosterRaisers. TheSquadTabRaisesRosterChangedOnlyFromItsRosterLoad kills raises from the ctor, Update, DetectAsync, Dispose, StartLoad and the IsOpen setter, and through lambdas, local functions (async too), static or nested helpers, iterators and delegate properties. Same-name overloads (E1/E2) are killed by TheTabRaisesAFrozenCaseInsensitiveSetOfTheNonNullIds. E12/E13 (a delegate captured inside LoadRosterAsync and invoked later) survive, and I accept them: they meet the ruling's definition of a raiser and cannot fire before the load. Missing unsubscribe: the subscriber-list check is sound and kills R9/W1/W2. Lambert's statement that behaviour cannot show it is wrong, though: PostAsync does not check cancellation, so a real roster post can land after Dispose, and my probe proved it. Advisories: add the real-post test; run the risk-13 test with Partial attribution (DetailRig uses None); cover a status change after the roster has arrived. Equivalent mutants: S4 (raw vs escaped match, given the SEC-11 Id pattern) and P3. CI is 11/11 green.
+
+##### 12-21 00:41:33 Bishop (security re-review): APPROVE at 89dde65
+**By:** Bishop
+**References:** PR #268, #58, Ripley
+
+Delta a0dd96e..89dde65 (Ripley). B1 is fixed: MemberNameOf runs Bounded (redact, then cap), and the Journal() fallback cuts the member name as well as the text.
+
+My probes:
+- ghp_ secret: absent from the mark, the dispatch name, the strip copy, the label and the raw journal.
+- 200k name: capped at 100,012.
+- Over 1 MiB (1.2M chars, and control-char escapes over a record): the session stays Running and the name is cut to 25,012.
+- Withheld path (30M chars): only the notice reaches the strip, the mark, the label and the journal.
+
+The ToolResult end rule matches only an ordinal-equal ToolCallId, so nobody can clear or spoof another member. SEC-10, risk 13, the pins and attribution hiding are unchanged. CI is 11/11, and the local run passed 90/0. My mutants Y1-Y5 and Y8 were killed.
+
+Advisories:
+- A1: case-insensitive and prefix id mutants survive. The code is correct, and the line predates this delta.
+- A2: the name is re-redacted on every entry, about 1.6 s each for a 30M-char name.
+
+Comment 7897852814.
+
+### 2026-12-21: Inbox merge: M3 exit reviews (Kane, Bishop, Ripley), PO M3-exit decisions, M4 re-baseline and M3 sign-off (#62 closed), PR review verdicts (#268 post-merge Core, #270)
+
+#### PO decisions
+
+##### 12-21 01:50:19 PO M3-exit decisions: diff LF as real breaks; close #66; follow-ups count in milestones (#251); one bundled spec-change PR
+**By:** coordinator
+**References:** #62, #66, #251, #252
+
+Chris Woodruff (PO), 2026-12-21, answering Ripley's M3 exit step 3 questions on #62:
+1. Approval-card diffs: a line feed renders as a real line break (its own row). CR, U+2028 and other separators stay escaped. Needs a one-line spec change in 2.11 and an implementation issue in M4.
+2. #66: close as not planned (the runtime cannot change model or mode, per ADR-0004).
+3. #251: follow-up and retro issues count as milestone scope even without a Part 4 block. Ripley updates spec section 1.9 accordingly; this unblocks #252.
+4. One bundled spec-change PR covering the two section 2.14 linked-team gaps (hosts from the project's own clients; unfollowed linked team shows no roster), the M2 items never opened (stop-during-start sequence, journal outcome rules), plus items 1 and 3 above. PO merge counts as approval.
+
+Still open for the PO at the time: whether go:needs-research issues are included in the M4 bulk go:yes release (answered at 02:16:44 below: they are held out).
+
+##### 12-21 02:16:44 PO M4 re-baseline: Windows #262 part and #248 to M5; fold #164; release M4 after M3 sign-off, holding go:needs-research issues out
+**By:** coordinator
+**References:** #62, #262, #248, #164, #73, #76
+
+Chris Woodruff (PO), 2026-12-21, on the WB-062 re-baseline task (#62):
+1. Split the Windows job-object part of #262 into a new M5 issue; move #248 (Windows-only flake) to M5.
+2. Fold #164 into #73 or #76 (whichever fits) and close #164 as a duplicate with a link.
+3. Release M4 (bulk go:yes plus release message) after the PO signs off M3.
+4. The M4 release skips go:needs-research issues (#248, #249, #251, #252, #253, #256, #259, #271); each gets go:yes only after its research is done and the PO approves.
+
+Also on 2026-12-21: PO checks A to E passed (#62 comment 7899417795); F deferred until the Copilot quota resets on January 1.
+
+##### 12-21 02:19:07 PO sign-off: M3 is complete (#62 closed)
+**By:** coordinator
+**References:** #62
+
+Chris Woodruff (PO), 2026-12-21: "M3 is complete". Posted on #62 as the PO's written statement; #62 boxes ticked and closed. Check F (live Working-now strip, #58 evidence) follows after the Copilot quota resets on January 1. M4 release (bulk go:yes, holding go:needs-research issues out) is authorized after this sign-off per the PO's re-baseline decision; who runs it is pending the PO's answer.
+
+#### M3 exit review (#62, WB-062) at main 6b9c4ac
+
+##### 12-21 01:38:22 Kane (step 1/4, evidence): GAPS (PO-CHECK only, no automated gap)
+**By:** Kane
+**References:** #62, #48, #268, #218, #269, Bishop, Ripley
+
+#62 step 1/4 posted: https://github.com/cwoodruff/squad-workbench/issues/62#issuecomment-7898801714. Main 6b9c4ac; CI, repeat-run and heartbeat green on all three systems. Local Release run: Workbench.Tests 3015 total, 0 failed, 28 skipped; Copilot.Tests 216 total, 0 failed, 2 skipped. Spec 3.2 rows (roster, documents, models, hosts, state backend, health, linked, fixture coverage) are MET with named tests. The only open rows are the PO's real-project checks (checklist A-F) and the PO's decisions. Open in M3: only #62. Flakes #248, #259 and #232 are all in M4. Gate exceptions: #268 (Parker approved the merged commit 89dde65 after the merge) and #218 (merged over Bishop's CI-only REJECT; #233 fixed since). Advisory: checklist rows SEC-08 (the #250 text is stale), SEC-09 ("Not started") and SEC-11 ("Test written") lag the code, so Bishop should update them. This repo's .squad counts as a real Squad 2.0 project, but checklist A uses a disposable copy because of WA10. The "Working now" strip check (F) needs a live Copilot session and quota.
+
+##### 12-21 01:44:22 Ripley (step 3/4, technical): PASS-WITH-PO-ITEMS
+**By:** Ripley
+**References:** #62, #48, #247, #260, #265, #266, #267, #268, #218, #250, #251, #66, #262, decision 1b, decision 1g, decision 1h
+
+#62 step 3/4 at main 6b9c4ac (CI green). Comment: https://github.com/cwoodruff/squad-workbench/issues/62#issuecomment-7898898420
+
+Consistency: #247, #267, #266, #268, #260, #265 and #218 are consistent with 3.2, 2.18, 2.19, the ADRs and the decisions. No architectural regression. The 1b/1g interim is closed: ForLocalProject is internal and the App has no caller.
+
+Decisions 1b, 1g and 1h match main. One cosmetic 1g path note: MemberStripViewModel is at ViewModels/ (not ViewModels/Sessions/), and dispatch tracking is Core Sessions/ActiveMembers.cs. No contract is affected and no amendment is needed.
+
+Spec change needed (non-blocking, M4, owner Ripley, not opened). Two 2.14 "Linked and external teams" refinements:
+- (1) `clients` is read from the project's own config, also for a linked team;
+- (2) an unfollowed linked team shows no roster ("Nothing is read"). The current spec text says it shows the capabilities-block roster.
+
+The PR should be bundled with the carried-over M2 items, which were never opened: the stop-during-start sequence and app-wide start refusal, and the #194 journal outcome rules.
+
+No spec change needed for:
+- roster matching and its labels (ADR-0004 MemberAttribution, item 14, ruling (a));
+- member-name redaction (TranscriptRecorder's existing contract);
+- a task result ending a member (Spike B member-dispatch row).
+
+Re-baseline input for the PO:
+- Close #66 as not planned (ModelSelection is false).
+- Split the Windows part of #262 into M5.
+- Move #248 to M5.
+- Fold #164 into #73/#76.
+- The PO rules on #251 first.
+- Front-load the orphan class (#64, #203, #249, #256, #262) and the research on #259/#232.
+- Start #76 after the quota returns.
+- Fix labels on 17 follow-ups.
+- Before the bulk go:yes, resolve go:needs-research on #248, #249, #251, #252, #253, #256 and #259.
+
+Recommendation: release M4 after the M3 sign-off.
+
+Open PO question: diff line breaks on the approval card (recommend real breaks per LF only, in their own rows). (Answered by the PO at 01:50:19 above.)
+
+##### 12-21 01:47:00 Bishop (step 2/4, security): PASS-WITH-PO-ITEMS
+**By:** Bishop
+**References:** #62, #270, #218, #268, #263, #264, Kane, Ripley, Parker
+
+#62 step 2/4 at main 6b9c4ac (CI green). Comment: https://github.com/cwoodruff/squad-workbench/issues/62#issuecomment-7898940898
+
+- Merged-equals-reviewed: #247, #260, #265, #266, #267 yes at merged heads (#247 Core patch identical between Parker's 5a2ccae approval and 7329c71).
+- #218: confirmed. The REJECT at 2f02b8c was CI-only (macOS repeat-run, #233, fixed by PR #238); the code is unchanged on main since the merge. Correction to Kane: since 40bc862, the macOS repeat-run on main failed twice (05300b5, 4d437bd), both on SessionStopperTests.StopDuringStartingFailsTheSessionWithStoppedBeforeStartAndLeavesNoProcess. That is an assertion race in the test, not a timeout and not a product fail-open. It has no issue yet (A1).
+- #268: confirmed (Parker and Bishop approved 89dde65, the merged head). Correction: Kane's test approval is at a0dd96e. Kane did not review the B1 delta; Parker and Bishop did.
+- Risk 13 / SEC-07: session start reads no Squad file and runs no health. New session reads only the project's own config.json (amended decision 1b), outside IsChecking, CanStart and StartAsync. The tab reads only on LoadAsync. All pins from #250, #266 and #268 are present. Local run of SEC-04/07/08/09/11/12 tests: 649/0/16.
+- #265: B1 closed by #267. F1, F2 and F4 unchanged. F3 is now live in the UI since #267 (setting has no UI control yet). A2: a followed team's squad health runs with the followed folder as its cwd. Recommend adding a line to #263 and #264.
+- Checklist drift: docs PR #270 (squad/62-checklist-sync, fa2c7b6) updates the SEC-08, SEC-09 and SEC-11 rows. Refs #62, does not close it. Needs a non-Bishop reviewer. The Gaps-table SEC-11 row is left for Ripley.
+- PO watch items: set followExternalSquadState back to off after B; B2 health should be compared against $T, not $L; B3 must not follow; C needs state-backend Pass; check for leftover squad/git processes (F2).
+
+#### PR #268 (Lambert, #58): post-merge Core re-review
+
+##### 12-21 01:24:44 Parker (Core re-review): APPROVE at 89dde65
+**By:** Parker
+**References:** #58, PR #268, Ripley, Lambert, Bishop
+
+Delta a0dd96e..89dde65 (Ripley's d7f38fc, 8d5fbb1, 89dde65). R1 fixed: MemberNameOf goes through Bounded (redact then cap) for both name sources. The Journal() fallback cuts text and name to 25,000 chars + marker, so a name larger than a record cannot fail the session. The redactor timeout path withholds the whole input (length only), which is safe. R2 fixed: a ToolResult with the dispatch's tool call id ends the member, while other ids, a null id and ToolCall entries end nobody. The fixture timeline is unchanged, and the test with subagent.completed removed is real. The 89dde65 CI test fixes (FileShare read on Windows, control-character overflow) are not weaker: a probe shows the raw file holds the mark, and the overflow test fails under every fallback mutant. 13 mutants, all killed. No Journal/ changes. Local: Sessions+Journal 399/399, WB-058 53/53. CI 11/11. Review: https://github.com/cwoodruff/squad-workbench/pull/268#issuecomment-7898583981
+
+Per the PO's fix-forward decision on the accidental merge (see the 2026-12-21 PR #268 entry above), Parker's APPROVE means no action is needed.
+
+#### PR #270 (Bishop, then Brett and Kane; refs #62): SEC-08/09/11 checklist sync
+
+##### 12-21 01:49:33 Ripley (docs review): REJECT at fa2c7b6
+**By:** Ripley
+**References:** #270, #62, #271, Bishop, Kane
+
+PR #270 (Bishop, SEC-08/09/11 checklist sync, #62) REJECT at fa2c7b6. Comment: https://github.com/cwoodruff/squad-workbench/pull/270#issuecomment-7898970404
+
+Verified against main 6b9c4ac: all 31 named tests exist, and the claimed traits are present. SEC-08 citations (#250 fixed by PR #267, #57 hosts via PR #266) are correct. SEC-09 "Passing" is supported: CI 50705212496 and repeat-run 50705212519 are green at 6b9c4ac. The SEC-11 #58 note matches the #268 ruling.
+
+Required changes:
+1. Gaps table SEC-11 entry (line 231) is stale ("Only WB-023 validates names ... Ripley: decide"). Decision: WB-051 and WB-052 apply the SEC-11 pattern, as built on main. Close the gap entry and point it to the SEC-11 row.
+2. SEC-09 places TheCapIs256KiB in ConfinedFileTests.cs. It is in SquadDocumentProviderTests.cs:320.
+
+Optional: give the files for ForLocalProjectStaysInternal (Architecture/CoreAppSurfaceTests.cs) and TheHostsComeFromTheProjectsOwnConfig (App/Sessions/SquadHostsTests.cs).
+
+Also filed flake A1 as #271: squad, type:bug, area:runtime, go:needs-research, squad:kane, M4.
+
+##### 12-21 02:03:45 Ripley (docs re-review): REJECT at 8e34d7b
+**By:** Ripley
+**References:** #270, #120, WB-051, WB-052, WB-062, Brett
+
+Delta fa2c7b6..8e34d7b (Brett, docs-only, +3/-3) against main 6b9c4ac. Comment: https://github.com/cwoodruff/squad-workbench/pull/270#issuecomment-7899210461
+
+Fixed: the SEC-11 gap is closed and records the ruling that WB-051 and WB-052 apply the pattern. All six WB-051/WB-052 tests carry the SEC-11 trait on main. TheCapIs256KiB is now under SquadDocumentProviderTests.cs. The SEC-08 file names (CoreAppSurfaceTests.cs, SquadHostsTests.cs) are correct.
+
+Required: in the SEC-11 detail table, line 185 (Sec11_InvalidModelNameFromSquadConfig_NotShown) still says "Proposed (see gaps)". It points at the closed gap, and the source is wrong: WB-051 AC (spec line 2405) requires it, and the tests on main are AnInvalidDefaultModelIsDroppedWithAWarning, AnInvalidOverrideModelIsDroppedWithAWarning and AnInvalidAgentNameDropsItsOverrideWithAWarning. Set it to From AC with those tests, and add a WB-052 row (spec line 2440). This follows the #120 precedent.
+
+##### 12-21 02:16:54 Ripley (docs re-review 2): APPROVE at a879177
+**By:** Ripley
+**References:** PR #270, WB-051, WB-052, WB-053, Kane
+
+Delta 8e34d7b..a879177 (Kane's revision; Bishop and Brett are locked out), compared against main at 6b9c4ac. One docs-only commit: docs/security/checklist.md, +2/-1. CI is green on a879177 (build-test and runtime-integrity on mac/win/linux, SonarCloud). repeat-run was skipped.
+
+- Line 185 (WB-051): now From AC, matching spec line 2405. AnInvalidDefaultModelIsDroppedWithAWarning, AnInvalidAgentNameDropsItsOverrideWithAWarning and AnInvalidOverrideModelIsDroppedWithAWarning all exist in tests/Workbench.Tests/SquadContext/SquadConfigReaderTests.cs and carry the SEC-11 trait.
+- Line 186 (WB-052, new row): Sec11_InvalidRosterId_ExcludedWithWarning, From AC. The wording matches spec line 2440. ATeamMdMemberWithAnInvalidIdIsExcludedFromDocumentsWithAWarning and ABlockMemberWithAnInvalidIdIsExcludedFromDocumentsWithAWarning exist in SquadRosterReaderTests.cs and carry the SEC-11 trait. Their test data includes ../../.ssh, and they assert that no other member is affected. The row name follows the SecNN_Subject_Outcome convention.
+- No row still cites a SEC-11 gap. The names match Summary line 30 and Closed gaps line 242.
+
+Not blocking, follow-up: line 130 (Sec07_RosterWithTraversalMemberName_IsRefused, WB-053) still says Proposed (see gaps) against the open SEC-07 gap. Spec line 2470 now looks like a WB-053 AC for that case, so the gap and the row may be stale.
+
+Comment: https://github.com/cwoodruff/squad-workbench/pull/270#issuecomment-7899429481
