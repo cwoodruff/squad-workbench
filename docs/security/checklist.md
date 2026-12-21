@@ -182,7 +182,8 @@ Owning issue: WB-023 ([#23](https://github.com/cwoodruff/squad-workbench/issues/
 |---|---|---|---|
 | `Sec11_InvalidAgentName_NeverReachesRuntime`: names with spaces, a leading `-`, control characters, path separators and 65 characters are ignored with a warning | Validation before use as an argument | WB-023 | From AC |
 | `Sec11_ValidNames_Accepted`: boundary cases for `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (1 and 64 characters) | The pattern is applied exactly | WB-023 | Proposed |
-| `Sec11_InvalidModelNameFromSquadConfig_NotShown`: `defaultModel` and `agentModelOverrides` from `.squad/config.json` that fail the pattern are not shown or used | Validation before display | WB-051 ([#51](https://github.com/cwoodruff/squad-workbench/issues/51)) | Proposed (see gaps) |
+| `Sec11_InvalidModelNameFromSquadConfig_NotShown`: `defaultModel` and `agentModelOverrides` from `.squad/config.json` that fail the pattern are not shown or used. Built as `AnInvalidDefaultModelIsDroppedWithAWarning`, `AnInvalidOverrideModelIsDroppedWithAWarning` and `AnInvalidAgentNameDropsItsOverrideWithAWarning` (`SquadContext/SquadConfigReaderTests.cs`) | Validation before display | WB-051 ([#51](https://github.com/cwoodruff/squad-workbench/issues/51)) | From AC |
+| `Sec11_InvalidRosterId_ExcludedWithWarning`: a roster member whose id fails the pattern, including a traversal id such as `../../.ssh`, is excluded from document access with a warning, and no other member is affected. Built as `ATeamMdMemberWithAnInvalidIdIsExcludedFromDocumentsWithAWarning` and `ABlockMemberWithAnInvalidIdIsExcludedFromDocumentsWithAWarning` (`SquadContext/SquadRosterReaderTests.cs`) | Validation before use as an id | WB-052 ([#52](https://github.com/cwoodruff/squad-workbench/issues/52)) | From AC |
 
 ### SEC-12: reduced environment for the health probe
 
