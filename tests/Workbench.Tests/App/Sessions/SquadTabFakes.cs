@@ -138,12 +138,16 @@ internal sealed class FakeSquad : IProjectDetector, ISquadRootResolver, ISquadRo
 
 /// <summary>
 /// An <see cref="ISquadClientsReader"/> for Squad tab tests: it records each project it is asked
-/// about and answers with <see cref="Answer"/>, throws <see cref="Throws"/>, or defers to
-/// <see cref="With"/>.
+/// about and the token it was given, and answers with <see cref="Answer"/>, throws <see cref="Throws"/>,
+/// or defers to <see cref="With"/>. After <see cref="Close"/>, a call is also recorded in
+/// <see cref="CallsAfterClose"/> and fails, so a test can show that disposing the tab starts no read.
 /// </summary>
 internal sealed class FakeClients : ISquadClientsReader
 {
     private readonly ConcurrentQueue<ProjectInfo> _projects = new();
+    private readonly ConcurrentQueue<CancellationToken> _tokens = new();
+    private readonly ConcurrentQueue<ProjectInfo> _afterClose = new();
+    private volatile bool _closed;
 
     public SquadClients Answer { get; set; } = new(ConfigStatus.Absent, null);
 
@@ -155,9 +159,25 @@ internal sealed class FakeClients : ISquadClientsReader
     /// <summary>The projects asked about, in order.</summary>
     public IReadOnlyList<ProjectInfo> Projects => [.. _projects];
 
+    /// <summary>The tokens the reads were given, in order.</summary>
+    public IReadOnlyList<CancellationToken> Tokens => [.. _tokens];
+
+    /// <summary>Calls made after <see cref="Close"/>: a read the disposed tab started.</summary>
+    public IReadOnlyList<ProjectInfo> CallsAfterClose => [.. _afterClose];
+
+    /// <summary>From now on every call is a failure, recorded in <see cref="CallsAfterClose"/>.</summary>
+    public void Close() => _closed = true;
+
     public Task<SquadClients> ReadAsync(ProjectInfo project, CancellationToken ct)
     {
         _projects.Enqueue(project);
+        _tokens.Enqueue(ct);
+        if (_closed)
+        {
+            _afterClose.Enqueue(project);
+            return Task.FromException<SquadClients>(new InvalidOperationException("The tab read the hosts after it was disposed."));
+        }
+
         if (With is { } answer)
         {
             return answer(project, ct);

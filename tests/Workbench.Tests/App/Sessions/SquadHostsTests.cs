@@ -326,6 +326,84 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
         Assert.Null(vm.HostsWarning);
     }
 
+    /// <summary>
+    /// The hosts read is given the load's token, for every kind of team: it can be cancelled while the
+    /// tab is open, and disposing the tab cancels it. The token is checked straight after Dispose, so a
+    /// read given <see cref="CancellationToken.None"/> or a token nothing cancels fails at once rather
+    /// than at a hang guard. A read cancelled this way leaves the line as it was and starts no other read.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TeamKinds))]
+    public void DisposingTheTabCancelsAnInFlightHostsRead(string kind)
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        ResolveAs(squad, kind);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = new TaskCompletionSource<SquadClients>(TaskCreationOptions.RunContinuationsAsynchronously);
+        squad.Hosts.With = (_, ct) =>
+        {
+            ct.Register(() => read.TrySetCanceled(ct));
+            started.TrySetResult();
+            return read.Task;
+        };
+        var vm = SquadTabs.For(ui, squad);
+        vm.Update(FakeSessionManager.Info(SessionId.New(), workingDirectory: "/work/project"));
+        SquadTabs.Settle(ui, vm.Detection);
+        vm.IsOpen = true;
+        ui.RunUntil(started.Task);
+
+        var token = Assert.Single(squad.Hosts.Tokens);
+        Assert.True(token.CanBeCanceled, "The hosts read was not given the load's token, so closing the tab cannot stop it.");
+        Assert.False(token.IsCancellationRequested);
+
+        squad.Hosts.Close();
+        vm.Dispose();
+
+        Assert.True(token.IsCancellationRequested, "Disposing the tab did not cancel the hosts read.");
+        Assert.True(read.Task.IsCanceled);
+        SquadTabs.Settle(ui, vm.Loading);
+        Assert.True(vm.Loading.IsCompletedSuccessfully);
+        Assert.Empty(squad.Hosts.CallsAfterClose);
+        Assert.Single(squad.Hosts.Projects);
+        Assert.Equal(SquadTabViewModel.NotOpenedText, vm.HostsText);
+        Assert.Null(vm.HostsWarning);
+    }
+
+    /// <summary>
+    /// Risk 13 and #247 E7: disposing a tab that has loaded its hosts starts no further hosts read, for
+    /// every kind of team, and neither does opening it again. The reader fails any call after it is
+    /// closed, so a read started from Dispose is caught however it was set up during the load.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TeamKinds))]
+    public void DisposingALoadedTabReadsNoHosts(string kind)
+    {
+        var ui = new ManualUiDispatcher();
+        var squad = new FakeSquad();
+        ResolveAs(squad, kind);
+        squad.Hosts.Answer = new(ConfigStatus.Read, ["claude"]);
+        var vm = SquadTabs.For(ui, squad);
+        Open(ui, vm);
+        Assert.True(vm.Loading.IsCompletedSuccessfully);
+        Assert.Single(squad.Hosts.Projects);
+        Assert.Equal("claude", vm.HostsText);
+
+        squad.Hosts.Close();
+        vm.Dispose();
+        Assert.Empty(squad.Hosts.CallsAfterClose);
+
+        vm.IsOpen = false;
+        vm.IsOpen = true;
+        SquadTabs.Settle(ui, vm.Loading);
+        ui.Drain();
+
+        Assert.Empty(squad.Hosts.CallsAfterClose);
+        Assert.Single(squad.Hosts.Projects);
+        Assert.Equal("claude", vm.HostsText);
+        Assert.Equal(SquadHosts.WarningText, vm.HostsWarning);
+    }
+
     // ---- The view: hosts, warning and command; untrusted names shown literally (SEC-10) ----
 
     [Fact]
@@ -410,6 +488,15 @@ public sealed class SquadHostsTests(HeadlessSetup headless) : IDisposable
             window.Close();
         }
     });
+
+    /// <summary>Makes <paramref name="squad"/>'s resolver answer for a local team, a followed linked team or one not followed.</summary>
+    private void ResolveAs(FakeSquad squad, string kind) =>
+        squad.Resolution = kind switch
+        {
+            "local" => null,
+            "linked-followed" => _ => new SquadRootResolution.Linked(FakeSquad.FollowedRoot(_tree.Outside), "Followed."),
+            _ => _ => new SquadRootResolution.Linked(null, "Not followed."),
+        };
 
     /// <summary>A tab over <see cref="_tree"/> with Core's real config and hosts readers, opened and loaded.</summary>
     private SquadTabViewModel Opened()
